@@ -36,3 +36,29 @@ Tidak ada fork yang menyebut SM8850, Adreno 840, Snapdragon 8 Elite Gen 5, Hyper
 minimum). Pada SM8850 (2 core ~4,6 GHz + 6 core ~3,6 GHz) hasilnya 2P + 6E, jadi iOS melihat
 2 core performa saja dan frame thread GPU tidak di-pin (`< 4`). Ini disengaja untuk 2P+6E,
 dan menurut fork hetianming bisa merugikan pada chip yang 6 core "E"-nya sebenarnya cepat.
+
+## Cara kerja iDroid (dari `docs/architecture.md` dan kode, commit e74136f)
+- `ikernel` (C++20, arm64 statis) menggantikan kernel XNU. Syscall iOS (`svc #0x80`)
+  dicegat `seccomp` dan dijawab ikernel: BSD, Mach trap/IPC/MIG, kqueue, IOKit.
+- Tiap proses iOS adalah proses Linux (`fork`) anak dari app, dengan UID dan sandbox app.
+  Status bersama (port, pesan, tabel proses, surface) ada di satu arena shared memory.
+  Anak ikernel memakai `PR_SET_PDEATHSIG=SIGKILL`: bila induknya mati, semuanya mati.
+- Firmware iOS diunduh app dari CDN Apple (sekitar 11 GB), dibongkar oleh `fwprep` (Go),
+  dan dyld shared cache disiapkan (PAC dimatikan atau ditulis ulang). Tidak ada kode Apple
+  di repo.
+- Perangkat keras dideskripsikan, bukan diemulasi: registry IOKit dibuat dari device tree.
+  GPU: Metal diterjemahkan ke Vulkan (`reims-vgpu` + `metal2vulkan`, proses `gpu-host`).
+  Suara lewat driver milik iDroid di dalam iOS (`guest/audio`) ke `audio.sock`.
+- `Kernel.java` memulai ikernel dan memantaunya (`ExitReport`). `Kernel.killAll()`
+  membunuh ikernel dan proses GPU milik app sebelum boot baru atau saat berhenti.
+- Jetsam: ikernel sengaja melepas proses guest saat memori host menipis (#508).
+
+## Kategori fork yang terlihat
+1. Rebrand/optimasi umum: iDroid-plus (hmascs), iDroid-Plus (lqy...), CodeByArnob/iDroid.
+2. Per perangkat atau GPU: idroid-fuxi (Adreno 740), iDroid-MT6878, iDroid-Mali-G57-MC2,
+   honor-x9a-ios-lab, iDroid-frankel (Pixel 10), iDroid-Duo (Galaxy Z Fold), PadDesk.
+3. Chip tanpa PAuth/Armv8.2: iDroid-Lite (beberapa).
+4. Guest lain: idroid-ios15/ios16 (iOS lama), carryseed dan DarwinKMS (macOS).
+5. Alat pendamping: iOSStore (unduh app App Store dan dekripsi dengan otorisasi FairPlay;
+   perlu kehati-hatian soal ketentuan layanan Apple).
+6. Bukan turunan: iDroidik, touch4-idroid, openiBoot (Android di iPhone, arah sebaliknya).
