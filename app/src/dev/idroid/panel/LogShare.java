@@ -44,6 +44,8 @@ final class LogShare {
             text(out, "device.txt", "Collected " + new Date() + "\n\n" + SettingsActivity.device(c)
                     + "- Saved IPv4 default route: " + NetworkSummary.ipv4(new File(home, "network-v4"))
                     + "\n\n" + listing(home));
+            text(out, "device-check.txt", DeviceReport.build(c));
+            tail(out, "exit-snapshot.txt", new File(home, "exit-snapshot.txt"), CRASH_TAIL);
             for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
             tail(out, PREVIOUS, new File(home, PREVIOUS), PREVIOUS_BYTES);
