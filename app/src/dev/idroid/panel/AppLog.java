@@ -2,9 +2,13 @@
 
 package dev.idroid.panel;
 
+import android.content.ContentValues;
 import android.content.Context;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Process;
+import android.provider.MediaStore;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -12,6 +16,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
@@ -53,7 +58,8 @@ final class AppLog {
             String header = "aiDroid " + UpdateCheck.currentVersion(c) + " | " + Build.MANUFACTURER + " " + Build.MODEL
                     + " (" + Build.DEVICE + ") | Android " + Build.VERSION.RELEASE + " API " + Build.VERSION.SDK_INT
                     + " | pid " + Process.myPid() + " | started " + new Date() + "\n";
-            Thread t = new Thread(() -> record(f, header), "applog");
+            Context app = c.getApplicationContext();
+            Thread t = new Thread(() -> record(app, f, header), "applog");
             t.setDaemon(true);
             t.start();
         } catch (RuntimeException e) {
@@ -61,11 +67,20 @@ final class AppLog {
         }
     }
 
-    private static void record(File f, String header) {
+    private static void record(Context c, File f, String header) {
         java.lang.Process p = null;
+        BufferedWriter mirror = null;
         try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8))) {
             w.write(header);
             w.flush();
+            // A copy in Download/aindroid (Unduhan on Xiaomi) that grows as the log does. If it cannot be
+            // opened the app's own file still gets everything.
+            OutputStream m = openDownload(c, f.getName());
+            if (m != null) {
+                mirror = new BufferedWriter(new OutputStreamWriter(m, StandardCharsets.UTF_8));
+                mirror.write(header);
+                mirror.flush();
+            }
             p = new ProcessBuilder("logcat", "-v", "threadtime", "--pid=" + Process.myPid())
                     .redirectErrorStream(true).start();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
@@ -79,12 +94,56 @@ final class AppLog {
                     w.write(line);
                     w.write('\n');
                     w.flush();
+                    if (mirror != null) {
+                        try {
+                            mirror.write(line);
+                            mirror.write('\n');
+                            mirror.flush();
+                        } catch (IOException e) {
+                            mirror = null;  // the copy is lost; the app's own file goes on
+                        }
+                    }
                 }
             }
         } catch (IOException e) {
             // the file keeps what was written
         } finally {
             if (p != null) p.destroy();
+            if (mirror != null) {
+                try {
+                    mirror.close();
+                } catch (IOException ignored) {
+                    // nothing more to write
+                }
+            }
+        }
+    }
+
+    static final String DOWNLOAD_DIR = "aindroid";
+
+    /** A new text file Download/aindroid/NAME (no permission is needed for files the app creates). */
+    static OutputStream openDownload(Context c, String name) {
+        try {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + DOWNLOAD_DIR);
+            Uri u = c.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            return u == null ? null : c.getContentResolver().openOutputStream(u);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Copies a whole session file to Download/aindroid; false if that failed. */
+    static boolean exportToDownloads(Context c, File f) {
+        try (OutputStream out = openDownload(c, f.getName()); java.io.InputStream in = new java.io.FileInputStream(f)) {
+            if (out == null) return false;
+            byte[] buf = new byte[64 << 10];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            return true;
+        } catch (IOException e) {
+            return false;
         }
     }
 

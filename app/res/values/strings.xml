@@ -417,6 +417,6 @@
     <string name="applog_none">No log yet.</string>
     <string name="applog_info">%1$s (%2$d KB)</string>
     <string name="applog_copied">Copied the end of the log (%1$d KB).</string>
-    <string name="applog_saved">Saved.</string>
+    <string name="applog_saved">Saved to Download/aindroid.</string>
     <string name="applog_save_failed">Could not save: %1$s</string>
 </resources>

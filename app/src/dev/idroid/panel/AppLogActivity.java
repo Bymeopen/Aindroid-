@@ -93,9 +93,8 @@ public final class AppLogActivity extends Activity {
 
     private void save() {
         if (selected == null) return;
-        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("text/plain").putExtra(Intent.EXTRA_TITLE, selected.getName());
-        startActivityForResult(i, SAVE);
+        Toast.makeText(this, AppLog.exportToDownloads(this, selected) ? getString(R.string.applog_saved)
+                : getString(R.string.applog_save_failed, ""), Toast.LENGTH_LONG).show();
     }
 
     private void pick() {
@@ -104,20 +103,5 @@ public final class AppLogActivity extends Activity {
         for (int i = 0; i < names.length; i++) names[i] = sessions[i].getName();
         new AlertDialog.Builder(this).setTitle(R.string.applog_sessions)
                 .setItems(names, (d, which) -> load(sessions[which])).show();
-    }
-
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request != SAVE || result != RESULT_OK || data == null || data.getData() == null || selected == null) return;
-        Uri uri = data.getData();
-        try (InputStream in = new FileInputStream(selected); OutputStream out = getContentResolver().openOutputStream(uri)) {
-            if (out == null) throw new IOException("no output");
-            byte[] buf = new byte[64 << 10];
-            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-            Toast.makeText(this, R.string.applog_saved, Toast.LENGTH_LONG).show();
-        } catch (IOException e) {
-            Toast.makeText(this, getString(R.string.applog_save_failed, e.getMessage()), Toast.LENGTH_LONG).show();
-        }
     }
 }

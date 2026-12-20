@@ -415,6 +415,6 @@
     <string name="applog_none">Belum ada log.</string>
     <string name="applog_info">%1$s (%2$d KB)</string>
     <string name="applog_copied">Bagian akhir log disalin (%1$d KB).</string>
-    <string name="applog_saved">Tersimpan.</string>
+    <string name="applog_saved">Tersimpan di Unduhan/aindroid.</string>
     <string name="applog_save_failed">Gagal menyimpan: %1$s</string>
 </resources>
