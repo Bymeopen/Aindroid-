@@ -692,6 +692,10 @@ final class CameraLink implements Closeable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+        if (template == CameraDevice.TEMPLATE_PREVIEW && maxQuality(activity)) {
+            android.util.Range<Integer> fps = steadyFps();
+            if (fps != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps);
+        }
         if (maxQuality(activity) && opticalStabilization())
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
         builder.addTarget(target);
@@ -788,6 +792,22 @@ final class CameraLink implements Closeable {
             // not supported as far as we can tell
         }
         return false;
+    }
+
+
+    /** A fixed 30 fps AE range when the camera offers one (video ran at about 15 fps on the ultrawide lens). */
+    private android.util.Range<Integer> steadyFps() {
+        try {
+            CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+            android.util.Range<Integer>[] all = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            if (all == null) return null;
+            int[][] ranges = new int[all.length][];
+            for (int i = 0; i < all.length; i++) ranges[i] = new int[] {all[i].getLower(), all[i].getUpper()};
+            int[] best = CameraRank.bestFps(ranges, 30);
+            return best == null ? null : new android.util.Range<>(best[0], best[1]);
+        } catch (CameraAccessException | RuntimeException e) {
+            return null;
+        }
     }
 
     private boolean opticalStabilization() {

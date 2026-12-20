@@ -31,6 +31,10 @@ public class CameraRankTest {
         eq("then helper", "3", o.get(2));
         eq("ties keep Android order", "2,1", o.get(3) + "," + o.get(4));
         eq("missing score is 0", "x", CameraRank.order(new String[] {"x"}, new HashMap<>()).get(0));
+        eq("fps prefers fixed 30", "30,30", CameraRank.bestFps(new int[][] {{15, 30}, {30, 30}, {24, 30}, {15, 60}}, 30)[0] + "," + CameraRank.bestFps(new int[][] {{15, 30}, {30, 30}, {24, 30}, {15, 60}}, 30)[1]);
+        eq("fps without fixed picks highest lower", "24,30", CameraRank.bestFps(new int[][] {{15, 30}, {24, 30}}, 30)[0] + "," + CameraRank.bestFps(new int[][] {{15, 30}, {24, 30}}, 30)[1]);
+        eq("fps none fit", true, CameraRank.bestFps(new int[][] {{60, 60}}, 30) == null);
+        eq("fps null ranges", true, CameraRank.bestFps(null, 30) == null);
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }
