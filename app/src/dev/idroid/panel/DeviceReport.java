@@ -65,14 +65,17 @@ final class DeviceReport {
         }
         try {
             s.append("standby bucket: ").append(c.getSystemService(UsageStatsManager.class).getAppStandbyBucket())
-                    .append(" (10 active, 20 working set, 30 frequent, 40 rare, 45 restricted)\n");
+                    .append(" (5 exempted, 10 active, 20 working set, 30 frequent, 40 rare, 45 restricted)\n");
         } catch (RuntimeException e) {
             s.append("standby bucket: ").append(e).append('\n');
         }
         s.append("phantom monitor flag settings_enable_monitor_phantom_procs = ")
                 .append(Settings.Global.getString(c.getContentResolver(), "settings_enable_monitor_phantom_procs")).append('\n');
         s.append("phantom state (Setup): ").append(Setup.phantom(c)).append('\n');
-        s.append(ownProcesses()).append('\n');
+        // The 32-process limit only applies while Android's phantom monitor is on.
+        String monitorFlag = Settings.Global.getString(c.getContentResolver(), "settings_enable_monitor_phantom_procs");
+        boolean monitored = !"false".equalsIgnoreCase(monitorFlag);
+        s.append(ownProcesses(monitored)).append(monitored ? "" : " (monitor phantom dimatikan: batas 32 tidak berlaku)").append('\n');
         section(s, "Why the app's processes ended (ApplicationExitInfo, newest first)");
         exits(c, s);
         section(s, "CPU clusters");
@@ -140,7 +143,7 @@ final class DeviceReport {
     }
 
     /** Own-UID processes by `ps -u` (a walk of all of /proc takes seconds as an app user, AGENTS.md). */
-    private static String ownProcesses() {
+    private static String ownProcesses(boolean monitored) {
         List<String> names = new ArrayList<>();
         try {
             Process p = new ProcessBuilder("ps", "-o", "pid=,name=", "-u", String.valueOf(android.os.Process.myUid()))
@@ -156,7 +159,7 @@ final class DeviceReport {
         } catch (IOException | RuntimeException e) {
             return "processes of this app's UID: unavailable (" + e + ")";
         }
-        return DiagParse.processCount(names, 32);
+        return DiagParse.processCount(names, monitored ? 32 : Integer.MAX_VALUE);
     }
 
     private static String prop(String key) {
