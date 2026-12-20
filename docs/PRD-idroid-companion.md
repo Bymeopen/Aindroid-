@@ -38,8 +38,9 @@ Pendamping memakai **Shizuku** (uid 2000) untuk menjalankan perintah shell, term
 sistem.
 
 **Ketergantungan kritis (hipotesis yang harus dibuktikan di Milestone 0):**
-- D1. iDroid terpasang bersifat `debuggable=true` supaya `run-as` jalan. Terbukti pada APK beta;
-  **belum diperiksa untuk v0.10 resmi**.
+- D1. iDroid terpasang bersifat `debuggable=true` supaya `run-as` jalan. **Terbukti** pada beta
+  `0.11.0-30-ge74136f` di Xiaomi 17 (`flags=[ DEBUGGABLE ...]`, `run-as ... id` berhasil). Rilis
+  resmi lain belum diperiksa.
 - D2. Shizuku berjalan. Setelah reboot ia harus diaktifkan ulang (mungkin lewat Wireless
   debugging); pendamping harus menampilkan status ini dengan jelas.
 - D3. Android 17 tidak memblokir `run-as` atau Shizuku di versi lain. Sudah jalan di perangkat uji.
@@ -49,11 +50,13 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
 ## 6. Kebutuhan fungsional
 
 ### F1. Ekspor firmware Apple asli
-- F1.1 Pendamping memantau `files/firmware/` milik iDroid (via `run-as`). Saat file anggota firmware
-  muncul, ia membuat **hard link** ke folder jaga di dalam data iDroid (`files/firmware-keep/`).
-  Hard link tidak memakai ruang tambahan dan mempertahankan data meski iDroid menghapus file
-  aslinya (hipotesis, perlu diuji; hard link antar-folder pada partisi yang sama diperbolehkan
-  untuk pemilik file).
+- F1.1 Pendamping memantau `files/firmware/` milik iDroid (via `run-as`). Begitu file anggota
+  firmware selesai diunduh, pendamping **segera membukanya dan menyalinnya** ke folder tujuan.
+  Hard link **tidak dipakai**: diuji di Xiaomi 17 dan ditolak (`ln: Permission denied`,
+  M0 uji 3). Dasar desain pengganti (hipotesis, belum diuji): di Linux, file yang sudah dibuka tetap
+  terbaca meski namanya dihapus, jadi salinan yang sudah dimulai tidak terputus bila iDroid
+  menghapus file itu di tengah jalan. Syaratnya penyalinan dimulai sebelum penghapusan. Laju
+  baca terukur sekitar 80 MB/s (24 GB dalam sekitar 5 menit), jadi 11 GB perlu sekitar 2-3 menit.
 - F1.2 Pengguna memilih folder tujuan lewat Storage Access Framework. Pendamping menyalin
   anggota firmware ke sana, dengan progres, jeda/lanjut, dan **verifikasi hash** (SHA-256 sumber
   dibanding salinan).
@@ -125,7 +128,7 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
 2. Kapan tepatnya iDroid menghapus anggota firmware (setelah install selesai, atau oleh `fwprep`)?
    Menentukan apakah F1.1 cukup. Kode `FirmwareDownload.delete` hanya dipanggil dari tombol
    pengguna; penghapusan otomatis belum ditemukan.
-3. Apakah hard link (F1.1) diizinkan oleh SELinux dan `protected_hardlinks` untuk `run-as`?
+3. ~~Apakah hard link diizinkan?~~ **Tidak** (M0 uji 3, Xiaomi 17). F1.1 diganti dengan salin-segera; perlu diuji balapan antara salinan dan penghapusan oleh iDroid.
 4. Apakah iDroid menerima anggota firmware hasil impor (F1.4)?
 5. Cadangan `files/root` (F1.5): pemulihan belum teruji (label SELinux tidak disimpan `tar`
    Android; status hard link belum diperiksa).

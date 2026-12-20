@@ -23,3 +23,10 @@ while true; do date; run-as dev.idroid.panel ls -la files/firmware; sleep 30; do
 ```
 Catat: kapan file anggota muncul, kapan hilang, dan tahap iDroid saat itu. Jawaban ini menentukan
 apakah hard link (F1.1) cukup.
+
+## Hasil (20 Des 2026, Xiaomi 17, beta 0.11.0-30-ge74136f)
+- Uji 1: LULUS (`DEBUGGABLE`).
+- Uji 2: LULUS (`uid=10545(u0_a545)`, konteks `runas_app`, grup memuat `log` dan `readproc`).
+- Uji 3: GAGAL (`ln: cannot create hard link ... Permission denied`). Desain F1.1 diganti.
+  Tinggalan uji: `files/firmware/zz-test` dan `files/firmware-keep/` perlu dibersihkan.
+- Uji 4 dan 5: menunggu (uji 4 butuh iOS berjalan).
