@@ -32,6 +32,8 @@ final class IosLogMirror {
     private final Writer out;
     private final Map<String, Long> offsets = new HashMap<>();
     private String lastSource = "";
+    private long bytes;
+    private int files;
 
     IosLogMirror(File home, Writer out) {
         this.home = home;
@@ -101,6 +103,8 @@ final class IosLogMirror {
         block.append(new String(buf, StandardCharsets.UTF_8));
         if (buf[buf.length - 1] != '\n') block.append('\n');
         out.write(block.toString());  // one write, so a line of another writer cannot land inside it
+        if (known == null) files++;
+        bytes += n;
         offsets.put(key, off + n);
     }
 
@@ -112,19 +116,31 @@ final class IosLogMirror {
 
     /** Runs passes every second until the writer fails or free space is low. */
     void run(long minFree) {
+        run(minFree, m -> { });
+    }
+
+    /** As run(minFree), reporting its start, a count every minute, and why it ended to `note` (AppLog logs them). */
+    void run(long minFree, java.util.function.Consumer<String> note) {
         int i = 0;
+        note.accept("ios log mirror: started");
         try {
             while (true) {
-                pass(i++ % 5 == 0);
+                pass(i % 5 == 0);
+                if (++i % 60 == 0) note.accept("ios log mirror: " + files + " files, " + bytes + " bytes so far");
                 if (home.getUsableSpace() < minFree) {
                     out.write("\n[penyalinan log iOS dihentikan: ruang kosong hampir habis]\n");
                     out.flush();
+                    note.accept("ios log mirror: stopped, free space below the limit");
                     return;
                 }
                 Thread.sleep(1000);
             }
-        } catch (IOException | InterruptedException e) {
-            // the copy ends; the files themselves are untouched
+        } catch (IOException e) {
+            note.accept("ios log mirror: ended, write failed: " + e);
+        } catch (InterruptedException e) {
+            note.accept("ios log mirror: interrupted");
+        } catch (RuntimeException e) {
+            note.accept("ios log mirror: ended by " + e);
         }
     }
 }

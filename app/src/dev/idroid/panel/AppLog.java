@@ -124,7 +124,7 @@ final class AppLog {
 
     /** Writes every iOS-side text log into the run's shared file as it grows (IosLogMirror). */
     private static void mirrorIos(Context c, java.io.Writer shared) {
-        new IosLogMirror(c.getFilesDir(), shared).run(MIN_FREE);
+        new IosLogMirror(c.getFilesDir(), shared).run(MIN_FREE, m -> android.util.Log.i("iDroid", m));
     }
 
     /** A writer whose calls are serialized, so the app's lines and the iOS blocks share one file. */
