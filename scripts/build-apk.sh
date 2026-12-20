@@ -42,6 +42,7 @@ command -v zip >/dev/null || { echo "build-apk.sh: no zip: it packs the APK (ins
 rm -rf "$O" && mkdir -p "$O/classes" "$O/hidden-classes" "$O/dex" "$O/gen"
 "$BT/aapt2" compile --dir app/res -o "$O/res.zip"
 "$BT/aapt2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+  --rename-manifest-package "${APP_ID:-com.byme.aindroid}" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
 if [ -d app/hidden-api ]; then
   javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/hidden-classes" $(find app/hidden-api -name '*.java')
@@ -222,6 +223,29 @@ fi
 # The app's own license, for the settings' license page.
 mkdir -p "$O/assets" && cp LICENSE "$O/assets/LICENSE"
 (cd "$O" && zip -q base.apk assets/LICENSE)
+# Optional: parts built only on a Mac with Xcode (the iOS side) or by the Rust GPU stack are taken
+# from a prebuilt APK of the same upstream commit: PREBUILT_APK=/path/iDroid-beta.apk. Only entries
+# under assets/ and lib/ that this build did not make are added; NOTICES.txt comes from the prebuilt
+# one because it lists the licenses of the parts taken from it.
+if [ -n "${PREBUILT_APK:-}" ]; then
+  zip -q -d "$O/base.apk" assets/NOTICES.txt || true
+  python3 - "$O/base.apk" "$PREBUILT_APK" <<'PY'
+import sys, zipfile
+dst, src = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(dst) as d:
+    have = set(d.namelist())
+added = 0
+with zipfile.ZipFile(src) as s, zipfile.ZipFile(dst, "a") as d:
+    for i in s.infolist():
+        n = i.filename
+        if i.is_dir() or not (n.startswith("assets/") or n.startswith("lib/")):
+            continue
+        if n in have:
+            continue
+        d.writestr(i, s.read(n)); added += 1
+print("build-apk.sh: took %d entries from %s" % (added, src))
+PY
+fi
 "$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk"
 # One signing key for every build, so a new build installs over the last one.
 KS=build/debug.keystore
