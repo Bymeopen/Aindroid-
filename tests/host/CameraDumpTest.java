@@ -19,6 +19,10 @@ public class CameraDumpTest {
         eq("nested", "[[0, 1], [2]]", CameraDump.format(new int[][] {{0, 1}, {2}}));
         eq("empty", "[]", CameraDump.format(new long[0]));
         eq("plain", "main", CameraDump.format("main"));
+        java.util.regex.Pattern p = CameraReport.CAMERA;
+        eq("filter keeps camera lines", "a camera b\nCameraDevice x", CameraReport.filter("a camera b\nnothing\nCameraDevice x\nzzz", p, 10));
+        eq("filter keeps the last ones", "camera 3", CameraReport.filter("camera 1\ncamera 2\ncamera 3", p, 1));
+        eq("filter none", "", CameraReport.filter("nothing here", p, 5));
         System.out.println(fails == 0 ? "CameraDumpTest: all passed" : "CameraDumpTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

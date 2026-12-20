@@ -422,4 +422,5 @@
     <string name="applog_full">Paket lengkap (ZIP)</string>
     <string name="applog_full_working">Mengumpulkan semuanya...</string>
     <string name="applog_full_done">Tersimpan di Unduhan/aindroid: %1$s</string>
+    <string name="applog_cam">Data kamera (TXT)</string>
 </resources>

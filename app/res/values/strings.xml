@@ -424,4 +424,5 @@
     <string name="applog_full">Full package (ZIP)</string>
     <string name="applog_full_working">Collecting everything...</string>
     <string name="applog_full_done">Saved in Download/aindroid: %1$s</string>
+    <string name="applog_cam">Camera data (TXT)</string>
 </resources>
