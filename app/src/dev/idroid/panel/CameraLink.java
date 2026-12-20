@@ -515,9 +515,9 @@ final class CameraLink implements Closeable {
     /** Settings switch (Camera: maximum quality); read when iOS starts. Off by default. */
     static final String MAX_QUALITY = "camera_max_quality";
 
-    /** On by default where memory allows (above 9 GB), off on smaller phones, where the old limits stay. */
+    /** Off by default: with the switch off the camera behaves as upstream iDroid does. */
     static boolean maxQualityDefault(Context c) {
-        return !constrainedMemory(c);
+        return false;
     }
 
     static boolean maxQuality(Context c) {
@@ -703,8 +703,10 @@ final class CameraLink implements Closeable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
-        int af = autoFocusMode();
-        if (af >= 0) builder.set(CaptureRequest.CONTROL_AF_MODE, af);
+        if (maxQuality(activity)) {  // only with the opt-in switch; by default the camera's template decides, as upstream
+            int af = autoFocusMode();
+            if (af >= 0) builder.set(CaptureRequest.CONTROL_AF_MODE, af);
+        }
         if (template == CameraDevice.TEMPLATE_PREVIEW && maxQuality(activity)) {
             android.util.Range<Integer> fps = steadyFps();
             if (fps != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps);
