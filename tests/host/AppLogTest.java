@@ -30,6 +30,13 @@ public class AppLogTest {
         eq("tail whole", "aaaa\nbbbb\ncccc\n", AppLog.tail(f, 100));
         eq("tail cut at line start", "cccc\n", AppLog.tail(f, 7));
         eq("tail missing", "", AppLog.tail(new File(d, "none"), 10));
+        File cd = Files.createTempDirectory("crash").toFile();
+        eq("no crash yet", "", AppLog.takeCrash(cd));
+        AppLog.saveCrash(cd, "pool-1-thread-1", new IllegalStateException("boom"));
+        String got = AppLog.takeCrash(cd);
+        eq("crash has thread", true, got.contains("pool-1-thread-1"));
+        eq("crash has stack", true, got.contains("IllegalStateException: boom"));
+        eq("crash taken once", "", AppLog.takeCrash(cd));
         System.out.println(fails == 0 ? "AppLogTest: all passed" : "AppLogTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

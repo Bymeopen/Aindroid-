@@ -55,7 +55,10 @@ final class AppLog {
             String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
             File f = new File(dir, "session-" + stamp + "-" + Process.myPid() + ".log");
             current = f;
-            String header = "aiDroid " + UpdateCheck.currentVersion(c) + " | " + Build.MANUFACTURER + " " + Build.MODEL
+            installCrashRecorder(dir);
+            String crash = takeCrash(dir);
+            String header = (crash.isEmpty() ? "" : "[RUN SEBELUMNYA BERAKHIR KARENA CRASH APLIKASI]\n" + crash + "\n")
+                    + "aiDroid " + UpdateCheck.currentVersion(c) + " | " + Build.MANUFACTURER + " " + Build.MODEL
                     + " (" + Build.DEVICE + ") | Android " + Build.VERSION.RELEASE + " API " + Build.VERSION.SDK_INT
                     + " | pid " + Process.myPid() + " | started " + new Date() + "\n";
             Context app = c.getApplicationContext();
@@ -160,6 +163,40 @@ final class AppLog {
         } catch (IOException e) {
             return false;
         }
+    }
+
+    private static final String LAST_CRASH = "last-crash.txt";
+
+    /** Writes an uncaught exception to files/applog/last-crash.txt (kept until the next run reports it). */
+    static void saveCrash(File dir, String thread, Throwable e) {
+        try {
+            java.io.StringWriter sw = new java.io.StringWriter();
+            sw.write("thread " + thread + " | " + new Date() + "\n");
+            e.printStackTrace(new java.io.PrintWriter(sw));
+            try (FileOutputStream o = new FileOutputStream(new File(dir, LAST_CRASH))) {
+                o.write(sw.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // the crash itself must not be hidden by a failure to record it
+        }
+    }
+
+    /** The crash left by the previous run, removed once taken; "" if there was none. */
+    static String takeCrash(File dir) {
+        File f = new File(dir, LAST_CRASH);
+        if (!f.isFile()) return "";
+        String text = tail(f, 64 << 10);
+        f.delete();
+        return text;
+    }
+
+    private static void installCrashRecorder(File dir) {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            saveCrash(dir, t.getName(), e);
+            if (previous != null) previous.uncaughtException(t, e);
+            else System.exit(10);
+        });
     }
 
     /** Deletes the oldest session files so that at most `keep` remain (names sort by time). */
