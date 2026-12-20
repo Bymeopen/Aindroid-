@@ -1,0 +1,25 @@
+# Milestone 0: uji asumsi PRD pendamping (jalankan di Shizuku shell, satu per kirim)
+
+Catat hasil di kolom "Hasil" lalu perbarui bagian 9 PRD.
+
+| # | Menguji | Perintah | Lulus bila |
+| --- | --- | --- | --- |
+| 1 | D1: iDroid debuggable | `dumpsys package dev.idroid.panel \| grep -iE "versionName\|flags="` | `flags=` memuat `DEBUGGABLE` |
+| 2 | D1: run-as jalan | `run-as dev.idroid.panel id` | keluar `uid=...(u0_a...)` |
+| 3 | Hard link diizinkan | lihat blok A | `cat` menampilkan `ok` dan inode sama |
+| 4 | Deteksi proses ikernel (iOS HARUS berjalan) | `ps -A -o PID,NAME \| grep -i ikernel` | ada baris `libikernel.so` |
+| 5 | Baca batas phantom | `dumpsys activity settings \| grep max_phantom_processes` | angka tampil (sudah terbukti) |
+
+## Blok A (uji hard link, aman, hanya berkas uji)
+```
+run-as dev.idroid.panel sh -c 'mkdir -p files/firmware-keep && echo ok > files/firmware/zz-test && ln files/firmware/zz-test files/firmware-keep/zz-test && ls -li files/firmware/zz-test files/firmware-keep/zz-test && rm files/firmware/zz-test && cat files/firmware-keep/zz-test'
+```
+Bersihkan setelahnya: `run-as dev.idroid.panel rm -r files/firmware-keep`
+
+## Uji B: kapan firmware dihapus (butuh unduhan baru, ~11 GB; lakukan saat memang reinstall)
+Jalankan sebelum menekan Unduh di iDroid, biarkan sampai instalasi selesai:
+```
+while true; do date; run-as dev.idroid.panel ls -la files/firmware; sleep 30; done
+```
+Catat: kapan file anggota muncul, kapan hilang, dan tahap iDroid saat itu. Jawaban ini menentukan
+apakah hard link (F1.1) cukup.
