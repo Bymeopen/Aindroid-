@@ -24,3 +24,19 @@ per perangkat. Satu issue terbuka belum tentu masih bug; periksa kode sebelum me
 - `tools/fwprep` (Go): `./with-apfs.sh test -run 'Launchd|Disabled|Reenabled' .` lulus (diverifikasi).
 - Java app: compile dengan `scripts/build-apk.sh`.
 - Tidak bisa: menjalankan iOS, guest Xcode, GPU, atau tes `tests/host` (butuh arm64 + firmware).
+
+## Hasil pemeriksaan kandidat sisi iOS (tanpa perubahan kode)
+- **#2073, kemungkinan #2377/#2470/#1504 (keychain, login Apple Account):** `kernel/aks.h`
+  adalah pengganti AppleKeyStore khusus perangkat **tanpa passcode**. Ia sengaja menolak kelas
+  `key_class_akpu` (WhenPasscodeSetThisDeviceOnly) dan batasan passcode/biometri/kehadiran
+  pengguna (baris 3-6, 48, 553). Bitwarden melaporkan `errSecAuthFailed` (-25293) pada penulisan
+  keychain pertama. Itu cocok dengan penolakan tersebut (hipotesis: Bitwarden memakai kelas atau
+  ACL yang butuh passcode; belum dibuktikan karena tidak ada log guest yang memuat kelasnya).
+  Untuk login Apple Account, hubungannya dengan keychain hanya dugaan: laporan #2377 tidak memuat
+  keluaran `akd`. Memperbaikinya berarti mendukung passcode perangkat di AKS, perubahan besar.
+  Fork hmascs/iDroid-plus punya komit-komit ke arah itu (SEP, keybag, PBKDF2) sebagai rujukan baca.
+- **#2983 (SIGILL widget NetEase):** pc offset sama di setiap crash (0x125260), jadi instruksinya
+  deterministik, tapi tanpa biner widget atau byte instruksinya tidak bisa ditentukan instruksi apa
+  yang tidak didukung (`isa_compat.cpp`). Tidak dapat ditindaklanjuti dari data issue.
+- **Uji yang jalan di sandbox:** `g++ -std=c++20 -Ikernel -Itests/host tests/host/akstest.cpp`
+  lalu jalankan; hasil `akstest: all ok` (129 baris `ok`). Ini dapat dipakai untuk perubahan AKS.
