@@ -229,6 +229,8 @@ final class CameraLink implements Closeable {
                     && activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(PREFER_WIDE, false);
             Request request = client.front ? Request.FRONT : client.wide ? Request.WIDE
                     : preferWide ? Request.PREFER_WIDE : Request.BACK;
+            Log.i("iDroidCamera", "lens request: front=" + client.front + " iOSAskedWide=" + client.wide
+                    + " settingPreferWide=" + preferWide + " -> " + request);
             Source source = sources(activity, manager, request, client.sentCameraId).selected();
             if (source != null) {
                 CameraCharacteristics info = source.info;
