@@ -29,3 +29,13 @@ rilis). Kunci tidak disimpan di repo (`.gitignore` mengecualikan `*.keystore`).
 
 ## Belum bisa dilakukan di sandbox
 Memasang atau menjalankan APK (tidak ada perangkat), dan menguji Shizuku. Itu hanya di ponsel.
+
+## Alat tambahan dan lint (diverifikasi 20 Des 2026)
+- SDK tambahan: build-tools 36.1.0, CMake 3.31.6 (+ Ninja 1.12.1), platform 35.
+- NDK: 27.3.13750724 (LTS) dan 29.0.14206865. Keduanya dipakai mengompilasi program C uji
+  untuk `aarch64-linux-android33` (hasil: ELF 64-bit ARM aarch64). Program tidak dijalankan
+  (sandbox x86_64, tanpa perangkat arm64).
+- Lint: `gradle :app:lintDebug` -> laporan di `app/build/reports/lint-results-debug.{txt,html}`.
+  `abortOnError=true`. Satu pemeriksaan dimatikan dengan alasan tertulis: `OldTargetApi`
+  (target SDK 36, lihat catatan platform di atas).
+- Ikon aplikasi buatan sendiri (huruf X), bukan gambar iDroid (`TRADEMARKS.md`).

@@ -24,6 +24,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    lint {
+        abortOnError = true
+        warningsAsErrors = false
+        checkReleaseBuilds = true
+        // targetSdk 36 disengaja: AGP 8.13.2 tidak mengenali platform android-37.0 (lihat README).
+        disable += "OldTargetApi"
+        htmlReport = true
+        textReport = true
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

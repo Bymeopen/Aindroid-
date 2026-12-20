@@ -15,7 +15,8 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         TextView t = new TextView(this);
         t.setPadding(48, 96, 48, 48);
-        t.setText("Shizuku: " + (Shizuku.pingBinder() ? "berjalan" : "tidak berjalan"));
+        t.setText(getString(R.string.shizuku_status,
+                getString(Shizuku.pingBinder() ? R.string.shizuku_running : R.string.shizuku_stopped)));
         setContentView(t);
     }
 }
