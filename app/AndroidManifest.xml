@@ -51,6 +51,10 @@
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Panel">
         <activity
+            android:name=".AppLogActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:screenOrientation="unspecified"

@@ -17,6 +17,7 @@ public final class IdroidApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        AppLog.start(this);
         HostPrivilege.init(this);
     }
 

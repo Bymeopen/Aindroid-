@@ -1673,6 +1673,8 @@ public final class SettingsActivity extends Activity {
         logsDetail = ui.row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail),
                 R.string.settings_logs_help, v -> shareLogs());
         row(g, getString(R.string.logs_text), getString(R.string.logs_text_detail), v -> previewLogs());
+        row(g, getString(R.string.applog_title), getString(R.string.applog_detail),
+                v -> startActivity(new Intent(this, AppLogActivity.class)));
         if (collecting) logsDetail.setText(R.string.logs_collecting);
         g = group(getString(R.string.settings_developer_diagnostics));
         if (current.ios())
