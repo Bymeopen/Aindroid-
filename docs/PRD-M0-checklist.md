@@ -35,3 +35,19 @@ apakah hard link (F1.1) cukup.
 - Uji 5: lulus (batas phantom terbaca; setelah diangkat 2147483647).
 - Pembersihan uji hard link: `zz-test` terhapus; `firmware-keep` sudah tidak ada (hilangnya tidak
   dijelaskan).
+
+## Hasil tambahan: inspeksi proses ikernel utama (20 Des 2026, iOS menyala)
+- `pidof libikernel.so` bekerja: 172 proses (jumlah naik-turun).
+- Pohon proses (kolom PPID): `dev.idroid.panel` (19648) -> `libikernel.so` (19819) -> semua proses
+  iOS lain (PPID 19819).
+- `run-as dev.idroid.panel cat /proc/19819/cmdline` dapat dibaca. Argumen (urutan sesuai layar):
+  `libikernel.so --root .../files/root --panel-port 0 --panel-socket .../panel.sock
+  --audio-socket .../audio.sock --battery-socket .../battery.sock --torch-socket .../torch.sock
+  --bluetooth-socket .../discovery.sock --wifi-socket .../wifi.sock --gpu @dev.idroid.panel.gpu.<uuid>
+  --system-env CA_DISABLE_PRECOMPILED_PIPELINES=1 ... --refresh 120 --phone-display 1170x2550@3
+  /sbin/launchd`
+- `/proc/19819/status`: `Name: launchd`, `State: S (sleeping)`, `VmRSS: 30236 kB`. Jadi proses
+  utama ikernel *adalah* `launchd` milik guest (nama tampil `libikernel.so` di `ps`, nama `launchd`
+  di `/proc/PID/status`). Jika proses ini mati, seluruh guest mati.
+- Jumlah RSS semua proses (9469 MB) tidak dapat dipakai sebagai pemakaian memori: halaman bersama
+  terhitung berulang.

@@ -94,7 +94,9 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
   `settings put global settings_enable_monitor_phantom_procs false`) dengan konfirmasi, lalu
   verifikasi hasilnya. Ingatkan lagi setelah reboot.
 - F3.3 Deteksi guest mati: pantau proses milik UID iDroid dengan `ps -A -o PID,USER,NAME` dan
-  saring `NAME = libikernel.so` pada UID app (UID dibaca dari `dumpsys package`). Terukur
+  saring `NAME = libikernel.so` pada UID app. Proses yang dipantau adalah **proses ikernel utama**:
+  anak langsung dari proses app (PPID = PID app), yang baris perintahnya berakhir `/sbin/launchd`
+  dan yang `Name:` di `/proc/PID/status` adalah `launchd` (M0). Kematiannya = guest mati. Penyaringan lama (UID dibaca dari `dumpsys package`). Terukur
   (M0 uji 4): saat iOS menyala ada ~173 proses `libikernel.so` ditambah `libgpuhost.so`,
   `libidroidrelay.so`, dan proses app, total 176 pada UID yang sama. Pencocokan nama saja
   (`grep -i ikernel`) pernah menghasilkan kosong dalam satu uji; penyebab belum pasti (iOS belum
