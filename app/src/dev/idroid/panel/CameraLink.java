@@ -8,6 +8,8 @@ import android.app.ActivityManager;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.*;
+import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.hardware.display.DisplayManager;
 import android.content.Context;
@@ -645,6 +647,8 @@ final class CameraLink implements Closeable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+        if (maxQuality(activity) && opticalStabilization())
+            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
         builder.addTarget(target);
         return builder.build();
     }
@@ -675,7 +679,7 @@ final class CameraLink implements Closeable {
         if (stillReader != null) targets.add(stillReader.getSurface());
         CaptureRequest preview = request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface());
         final int opened = generation;
-        camera.createCaptureSession(targets, new CameraCaptureSession.StateCallback() {
+        CameraCaptureSession.StateCallback stateCallback = new CameraCaptureSession.StateCallback() {
             @Override public void onConfigured(CameraCaptureSession configured) {
                 if (opened != generation || current != client || closed || paused) {
                     configured.close();
@@ -707,7 +711,50 @@ final class CameraLink implements Closeable {
                 try { retryPreviewOnly(client); }
                 catch (CameraAccessException | IllegalStateException | IllegalArgumentException e) { disconnect(client.socket); }
             }
-        }, handler);
+        };
+        // With maximum quality the 12 MP stream is declared a still capture and the other a preview, which
+        // lets the camera HAL choose its high-quality pipeline for photos. The plain session stays the fallback.
+        if (stillReader != null && maxQuality(activity) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && supportsUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW)
+                && supportsUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_STILL_CAPTURE)) {
+            try {
+                OutputConfiguration p = new OutputConfiguration(reader.getSurface());
+                p.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW);
+                OutputConfiguration st = new OutputConfiguration(stillReader.getSurface());
+                st.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_STILL_CAPTURE);
+                camera.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
+                        java.util.Arrays.asList(p, st), handler::post, stateCallback));
+                Log.i("iDroidCamera", "stream use cases: preview + still capture");
+                return;
+            } catch (RuntimeException e) {
+                Log.w("iDroidCamera", "stream use cases refused; plain session", e);
+            }
+        }
+        camera.createCaptureSession(targets, stateCallback, handler);
+    }
+
+    private boolean supportsUseCase(long useCase) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false;
+        try {
+            CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+            long[] all = c.get(CameraCharacteristics.SCALER_AVAILABLE_STREAM_USE_CASES);
+            if (all != null) for (long x : all) if (x == useCase) return true;
+        } catch (CameraAccessException | RuntimeException e) {
+            // not supported as far as we can tell
+        }
+        return false;
+    }
+
+    private boolean opticalStabilization() {
+        try {
+            CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+            int[] modes = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+            if (modes != null) for (int m : modes)
+                if (m == CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_ON) return true;
+        } catch (CameraAccessException | RuntimeException e) {
+            // leave the camera's own default
+        }
+        return false;
     }
 
     private void retryPreviewOnly(Client client) throws CameraAccessException {
