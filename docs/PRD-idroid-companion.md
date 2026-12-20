@@ -160,3 +160,13 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
 iDroid asli: APK, kode, tanda tangan, data (kecuali yang tertulis di N1).
 Repo ini hanya berisi dokumen dan, bila disetujui, kode pendamping. Tidak ada push ke GitHub
 tanpa izin eksplisit.
+
+## Keputusan arah (20 Des 2026): fork lengkap, lokasi keluaran
+- `com.byme.aindroid` adalah **klon fork lengkap iDroid** (bukan pendamping terpisah). Bagian PRD
+  tentang aplikasi pendamping (folder `companion/`) tidak dilanjutkan; fitur F1 (ekspor firmware),
+  F2 (log), dan F3 (penyebab guest mati) dibangun di dalam fork.
+- **Semua keluaran pengguna masuk ke `Download/aindroid/`** (Unduhan/aindroid di Xiaomi): log aplikasi
+  (sudah), ZIP log, dan **file cadangan** (firmware, arsip root) ke depan. Dibuat lewat MediaStore
+  (tanpa izin tambahan). Untuk cadangan 11-24 GB perlu pemeriksaan ruang kosong dan penulisan
+  bertahap. Belum diuji: apakah file di Download tetap dapat diakses setelah aplikasi dihapus dan
+  dipasang ulang (kemungkinan terlihat di Unduhan, tetapi aplikasi baru belum tentu boleh menulis ulang).
