@@ -19,7 +19,7 @@ Rancangan fitur: `docs/PRD-idroid-companion.md`. Folder ini baru kerangka Milest
 . companion/env.sh
 cd companion && gradle --no-daemon :app:assembleDebug
 ```
-Hasil: `app/build/outputs/apk/debug/app-debug.apk` (ditandatangani kunci debug lokal, bukan kunci
+Hasil: `app/build/outputs/apk/debug/aindroid-debug.apk` (ditandatangani kunci debug lokal, bukan kunci
 rilis). Kunci tidak disimpan di repo (`.gitignore` mengecualikan `*.keystore`).
 
 ## Catatan yang ditemukan saat menyiapkan

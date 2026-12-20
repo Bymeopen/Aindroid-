@@ -3,6 +3,10 @@ plugins {
     id("com.android.application")
 }
 
+base {
+    archivesName.set("aindroid")
+}
+
 android {
     namespace = "com.byme.aindroid"
     compileSdk = 36
