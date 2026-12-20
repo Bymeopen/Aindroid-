@@ -59,6 +59,23 @@ inline constexpr int AT_REMOVEDIR_DATALESS_ = 0x100;
 // a small mbuf pool lowers it (a 6 MiB Mac in CI); the socket options and the sysctl agree.
 inline constexpr int kSbMax = 8 * 1024 * 1024;
 
+// A kauth_filesec (sys/kauth.h), what the *_extended calls and setattrlist's
+// ATTR_CMN_EXTENDED_SECURITY carry: a magic, the owner's and the group's 16-byte ids, then an
+// ACL: an entry count, flags and the entries of 24 bytes. A count of kFilesecNoAcl is no ACL,
+// and no entries. XNU refuses (EINVAL) another magic, or more than kAclMaxEntries entries.
+inline constexpr uint32_t kFilesecMagic = 0x012cc16du;
+inline constexpr size_t kFilesecHeader = 44;
+inline constexpr uint32_t kFilesecNoAcl = 0xffffffffu;
+inline constexpr uint32_t kAclMaxEntries = 128;
+inline constexpr size_t kAclEntrySize = 24;
+// The whole size of the filesec whose header (kFilesecHeader bytes) these are, or 0 if XNU
+// refuses it.
+inline size_t filesec_size(uint32_t magic, uint32_t count) {
+  if (magic != kFilesecMagic) return 0;
+  if (count == kFilesecNoAcl) return kFilesecHeader;
+  return count > kAclMaxEntries ? 0 : kFilesecHeader + count * kAclEntrySize;
+}
+
 // struct stat64 (Darwin, 144 bytes).
 struct timespec_ { int64_t sec; int64_t nsec; };
 struct stat64_ {
@@ -104,10 +121,17 @@ int set_guest_mode(const char* host_path, int fd, uint32_t mode, bool follow = t
 // Puts the guest's mode into a host stat result (owner/mode lookups can be skipped when unneeded).
 void apply_guest_mode(struct ::stat& st, const char* host_path, int fd, bool follow = true,
                       bool need_owner = true, bool need_mode = true);
+// The owner and group a file has where none is recorded: the user's home is the user's
+// (mobile:mobile on iOS, darwin:staff on a Mac) and the rest root:wheel.
+struct Owner {
+  uint32_t uid, gid;
+};
+Owner default_owner(const char* host_path, int fd = -1);
 // Guest file owner (kept in an xattr; the host's is the App's). A new file is its creator's.
+// Only default_owner's pair is left unrecorded, and on a Mac only where it is root's; any other
+// pair is recorded, so a file keeps its owner when it moves.
 // Returns 0 or a Darwin errno when the owner could not be recorded (a symbolic link's
 // cannot: Linux gives a link no user xattrs, and answers EPERM).
-uint32_t default_owner(const char* host_path, int fd = -1);
 int set_owner(const char* host_path, int fd, uint32_t uid, uint32_t gid, bool follow = true, bool is_new = false);
 // Whether mobile may not remove, rename or replace the entry at host_path, which is in an
 // installed app's directory: EACCES_ where the guest's owner and mode of its parent forbid it,

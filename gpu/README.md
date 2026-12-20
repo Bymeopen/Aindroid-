@@ -102,6 +102,12 @@ after an app restart, as do development boots. The display protocol and Vulkan d
 selection are unchanged.
 Remove both lines and restart the GPU host to return to the relay. No app data reset is needed.
 
+Each app launch of a GPU host uses a fresh abstract socket. The host's readiness line
+and ikernel's `--gpu` argument carry the same name. A setup check also gets its own
+socket. A host left running by a development boot can keep its address without
+blocking the next app boot. This isolates the GPU command channel. The app still
+presents one guest at a time.
+
 Where the package carries bundled Mesa drivers (`scripts/build-gpu.sh driver`: Turnip for the
 Adreno 6xx and 7xx and PanVK for ARM Mali's kbase, with libadrenotools' hooks and
 `libidroid_vulkan.so`, which `build-apk.sh` packs as native libraries), Settings offers
@@ -126,9 +132,11 @@ built into it); `PANVK=FILE` takes a `libvulkan_panfrost.so` with `PANVK_NOTICES
 `PANVK=none` leaves PanVK out (Turnip and the shim only), for hosts without PanVK's Linux
 toolchain ([docs/gpu/mali-panvk.md](../docs/gpu/mali-panvk.md)).
 
-Where the host does not start (no GPU the library takes, a package built without
-`build/gpu`), the device is not supported: the setup guide stops at its GPU step, and a
-system installed by an earlier version is not booted but opens the guide there. Drawn on the
+If the host fails to start, the guide checks the GPU again without a display.
+A successful check lets the user retry the boot. If every driver attempt reports
+missing capabilities the guide reports an unsupported GPU. A timeout, socket error
+or other inconclusive check offers a retry. Missing GPU binaries have their own message.
+Without a working GPU, the guide stops at this step unless CPU rendering is chosen. Drawn on the
 CPU iOS is slow, and where a device got that without asking, it read as a bug of iDroid's.
 The GPU step offers CPU rendering to who asks for it, behind a dialog that says what to
 expect and can be confirmed only after a few seconds; Settings turns it off again. With it
@@ -164,13 +172,16 @@ scripts/build-gpu.sh lib bundle host shim
 
 For a phone or iPad, setup and boot try each driver at the normal floor first (unless
 `files/gpu-driver` remembers an earlier `adapt` or `small` winner for the current package
-and system build). If none qualifies, the app next tries the system driver with
-`M2V_SMALL_FLOOR=1` and no `--adapt`: native Vulkan 1.3+ drivers that only lack
-`shaderOutputLayer` or 1024-thread compute workgroups (such as ARM Mali-G57/G68) qualify
-for full GPU composition (capped at 60 Hz), while Vulkan 1.1/1.2 drivers fail the version
-check and fall through to `M2V_SMALL_FLOOR=1` with `gpu-host --adapt`, which keeps
-`backboardd` on the CPU (`--gpu-not backboardd`). The CPU compositor needs the same
-standard-gamut PNG snapshots in adapted mode as in services-only mode.
+and system build). If none qualifies, the system driver next tries `M2V_SMALL_FLOOR=1`
+without `--adapt`: native Vulkan 1.3+ drivers that only lack `shaderOutputLayer` or
+1024-thread compute workgroups (such as ARM Mali-G57/G68) qualify for full GPU composition
+(capped at 60 Hz). When PanVK precedes the system driver in the attempt order (explicit
+PanVK, or a remembered PanVK winner), PanVK's `M2V_SMALL_FLOOR=1` attempt is promoted
+ahead of the system small floor and, on phones, ahead of the `--adapt` fallback, so such a
+choice reaches its full-GPU attempt (such as on ARM Mali-G78). A system driver that fails
+the unadapted small floor falls through to `M2V_SMALL_FLOOR=1` with `gpu-host --adapt`,
+which keeps `backboardd` on the CPU (`--gpu-not backboardd`). The CPU compositor needs the
+same standard-gamut PNG snapshots in adapted mode as in services-only mode.
 
 On Vulkan 1.1 and 1.2, the adapter implements the Vulkan 1.3 operations used by
 metal2vulkan through extensions or equivalent older commands. Device creation

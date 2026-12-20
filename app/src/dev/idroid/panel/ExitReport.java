@@ -40,22 +40,8 @@ final class ExitReport {
         watched = null;
         if (child == null || child.isAlive()) return;
         int code = child.exitValue();
-        if (!Kernel.expectedExit(code)) snapshot(c, code, (SystemClock.elapsedRealtime() - started) / 1000);
         if (!Kernel.expectedExit(code)) save(c, code, (SystemClock.elapsedRealtime() - started) / 1000,
                 ExitSummary.category(Kernel.why(c)));
-    }
-
-    /** The device check at the moment of an unexpected exit, kept for the next log archive. */
-    private static void snapshot(Context c, int code, long seconds) {
-        try {
-            java.io.File f = new java.io.File(Kernel.home(c), "exit-snapshot.txt");
-            String text = "Guest exit after " + seconds + " s: " + DiagParse.exitMeaning(code) + "\n\n" + DeviceReport.build(c);
-            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) {
-                o.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-        } catch (java.io.IOException | RuntimeException ignored) {
-            // A failed snapshot never hides the exit itself.
-        }
     }
 
     private static SharedPreferences prefs(Context c) {
