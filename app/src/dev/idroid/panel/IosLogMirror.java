@@ -78,13 +78,15 @@ final class IosLogMirror {
         Long known = offsets.get(key);
         long off = known == null ? 0 : known;
         String rel = key.startsWith(home.getPath()) ? key.substring(home.getPath().length() + 1) : key;
+        StringBuilder block = new StringBuilder();
         if (len < off) {
-            heading(rel, key);
-            out.write("[" + rel + " ditulis ulang atau dipotong; dibaca dari awal]\n");
+            block.append(heading(rel, key));
+            block.append("[").append(rel).append(" ditulis ulang atau dipotong; dibaca dari awal]\n");
             off = 0;
         }
         if (len == off) {
             offsets.put(key, off);
+            if (block.length() > 0) out.write(block.toString());
             return;
         }
         long n = Math.min(len - off, PER_PASS);
@@ -95,16 +97,17 @@ final class IosLogMirror {
         } catch (IOException e) {
             return;  // gone or unreadable now; try again next pass
         }
-        heading(rel, key);
-        out.write(new String(buf, StandardCharsets.UTF_8));
-        if (buf[buf.length - 1] != '\n') out.write('\n');
+        block.append(heading(rel, key));
+        block.append(new String(buf, StandardCharsets.UTF_8));
+        if (buf[buf.length - 1] != '\n') block.append('\n');
+        out.write(block.toString());  // one write, so a line of another writer cannot land inside it
         offsets.put(key, off + n);
     }
 
-    private void heading(String rel, String key) throws IOException {
-        if (key.equals(lastSource)) return;
-        out.write("\n=== " + rel + " | " + new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date()) + " ===\n");
+    private String heading(String rel, String key) {
+        if (key.equals(lastSource)) return "";
         lastSource = key;
+        return "\n=== iOS: " + rel + " | " + new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date()) + " ===\n";
     }
 
     /** Runs passes every second until the writer fails or free space is low. */

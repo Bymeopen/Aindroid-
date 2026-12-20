@@ -26,7 +26,7 @@ public class IosLogMirrorTest {
         IosLogMirror m = new IosLogMirror(home, sw);
         m.pass(true);
         has("first read", sw.toString(), "boot one", true);
-        has("heading", sw.toString(), "=== ikernel.log", true);
+        has("heading", sw.toString(), "=== iOS: ikernel.log", true);
         int len = sw.toString().length();
         m.pass(false);
         eq("nothing new, nothing written", len, sw.toString().length());

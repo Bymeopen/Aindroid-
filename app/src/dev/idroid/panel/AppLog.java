@@ -62,30 +62,35 @@ final class AppLog {
                     + " (" + Build.DEVICE + ") | Android " + Build.VERSION.RELEASE + " API " + Build.VERSION.SDK_INT
                     + " | pid " + Process.myPid() + " | started " + new Date() + "\n";
             Context app = c.getApplicationContext();
-            Thread t = new Thread(() -> record(app, f, header), "applog");
+            // One file in Download/aindroid per run holds the app's log and the iOS-side logs together.
+            OutputStream m = openDownload(app, f.getName());
+            final java.io.Writer shared = m == null ? null
+                    : new LockedWriter(new BufferedWriter(new OutputStreamWriter(m, StandardCharsets.UTF_8)));
+            Thread t = new Thread(() -> record(f, header, shared), "applog");
             t.setDaemon(true);
             t.start();
-            Thread ios = new Thread(() -> mirrorIos(app, f), "applog-ios");
-            ios.setDaemon(true);
-            ios.start();
+            if (shared != null) {
+                Thread ios = new Thread(() -> mirrorIos(app, shared), "applog-ios");
+                ios.setDaemon(true);
+                ios.start();
+            }
         } catch (RuntimeException e) {
             // no log this run
         }
     }
 
-    private static void record(Context c, File f, String header) {
+    private static void record(File f, String header, java.io.Writer mirror) {
         java.lang.Process p = null;
-        BufferedWriter mirror = null;
         try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8))) {
             w.write(header);
             w.flush();
-            // A copy in Download/aindroid (Unduhan on Xiaomi) that grows as the log does. If it cannot be
-            // opened the app's own file still gets everything.
-            OutputStream m = openDownload(c, f.getName());
-            if (m != null) {
-                mirror = new BufferedWriter(new OutputStreamWriter(m, StandardCharsets.UTF_8));
-                mirror.write(header);
-                mirror.flush();
+            if (mirror != null) {
+                try {
+                    mirror.write(header);
+                    mirror.flush();
+                } catch (IOException e) {
+                    mirror = null;
+                }
             }
             p = new ProcessBuilder("logcat", "-v", "threadtime", "--pid=" + Process.myPid())
                     .redirectErrorStream(true).start();
@@ -102,8 +107,7 @@ final class AppLog {
                     w.flush();
                     if (mirror != null) {
                         try {
-                            mirror.write(line);
-                            mirror.write('\n');
+                            mirror.write(line + "\n");
                             mirror.flush();
                         } catch (IOException e) {
                             mirror = null;  // the copy is lost; the app's own file goes on
@@ -115,25 +119,36 @@ final class AppLog {
             // the file keeps what was written
         } finally {
             if (p != null) p.destroy();
-            if (mirror != null) {
-                try {
-                    mirror.close();
-                } catch (IOException ignored) {
-                    // nothing more to write
-                }
-            }
         }
     }
 
-    /** Copies every iOS-side text log into Download/aindroid/SESSION-ios.log as it grows (IosLogMirror). */
-    private static void mirrorIos(Context c, File session) {
-        OutputStream o = openDownload(c, session.getName().replace(".log", "-ios.log"));
-        if (o == null) return;
-        try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(o, StandardCharsets.UTF_8))) {
-            w.write("Log sisi iOS (ikernel, GPU, persiapan firmware, log dan laporan crash di dalam iOS)\n");
-            new IosLogMirror(c.getFilesDir(), w).run(MIN_FREE);
-        } catch (IOException e) {
-            // nothing more to write
+    /** Writes every iOS-side text log into the run's shared file as it grows (IosLogMirror). */
+    private static void mirrorIos(Context c, java.io.Writer shared) {
+        new IosLogMirror(c.getFilesDir(), shared).run(MIN_FREE);
+    }
+
+    /** A writer whose calls are serialized, so the app's lines and the iOS blocks share one file. */
+    static final class LockedWriter extends java.io.Writer {
+        private final java.io.Writer w;
+
+        LockedWriter(java.io.Writer w) {
+            this.w = w;
+        }
+
+        @Override public synchronized void write(char[] b, int off, int len) throws IOException {
+            w.write(b, off, len);
+        }
+
+        @Override public synchronized void write(String s) throws IOException {
+            w.write(s);
+        }
+
+        @Override public synchronized void flush() throws IOException {
+            w.flush();
+        }
+
+        @Override public synchronized void close() throws IOException {
+            w.close();
         }
     }
 
