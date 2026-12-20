@@ -102,9 +102,16 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
 ## 7. Kebutuhan non-fungsional
 - N1. Tidak mengubah apa pun di `/data/data/dev.idroid.panel`. Hanya membaca; satu-satunya
   pengecualian adalah hasil impor firmware (F1.4), atas permintaan eksplisit pengguna.
-- N2. Paket sendiri dengan nama dan ikon sendiri; **bukan** `dev.idroid.panel`. Mengacu pada
-  `TRADEMARKS.md`: boleh menyebut "works with iDroid"; tidak boleh memakai nama atau gambar
-  iDroid sebagai merek dan tidak boleh menyiratkan dukungan resmi. Nama kerja: TBD.
+- N2. Nama paket Android pendamping: **`com.idroid.x`** (pilihan pemilik, 20 Des 2026). Bukan
+  `dev.idroid.panel` dan tidak boleh sama dengan paket iDroid mana pun. **Risiko yang diketahui**:
+  `TRADEMARKS.md` melarang memakai nama atau gambar iDroid pada versi yang diubah dan melarang
+  nama "begitu dekat" sehingga orang mengira karya itu milik proyek. Paket `com.idroid.*` memuat
+  nama "idroid" dan memakai kebiasaan domain terbalik `idroid.com`, yang belum terbukti dimiliki
+  siapa pun di sini. Pendamping ini kode baru (bukan versi iDroid yang diubah), sehingga
+  kemungkinan masih boleh bila hanya dipakai pribadi dan tidak disebarkan; **jika didistribusikan**,
+  pakai nama paket lain (usulan cadangan: `com.nolkosong.x`) dan nama tampilan yang bukan "iDroid",
+  mis. "X untuk iDroid" (frasa "works with iDroid" diizinkan). Ikon harus milik sendiri, bukan
+  robot-apel iDroid. Ini bukan nasihat hukum; keputusan akhir ada pada pemilik.
 - N3. Lisensi GPL-3.0-or-later bila memakai kode dari repo iDroid; header SPDX di tiap file;
   komit dengan `Signed-off-by` (aturan `AGENTS.md`).
 - N4. Tidak ada kode, kunci, atau berkas Apple di repo atau APK pendamping.
