@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.idroid.panel;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Follows every text log of the iOS side and writes what is new into one stream (AppLog puts it in
+ * Download/aindroid): ikernel's log (host events and the guest's stderr), the GPU host's, the firmware
+ * preparation's, and the text logs and crash reports inside the iOS root. A file that shrinks (ikernel
+ * truncates its log at each boot) is read again from its start. Each change of source gets a heading.
+ */
+final class IosLogMirror {
+    static final String[] FILES = {"ikernel.log", "gpu-host.log", "gpu-probe.log", "fwprep.log", "fwprep-job.log",
+            "fwprep-registry.log", "fwprep-camera.log", "fwprep-locale.log"};
+    static final String[] DIRS = {"root/private/var/log", "root/private/var/mobile/Library/Logs",
+            "root/private/var/root/Library/Logs", "root/private/var/mobile/Library/Logs/CrashReporter"};
+    private static final long PER_PASS = 4L << 20;
+
+    private final File home;
+    private final Writer out;
+    private final Map<String, Long> offsets = new HashMap<>();
+    private String lastSource = "";
+
+    IosLogMirror(File home, Writer out) {
+        this.home = home;
+        this.out = out;
+    }
+
+    /** One look at every file. `scan` also lists the iOS folders for new files (done less often). */
+    void pass(boolean scan) throws IOException {
+        List<File> files = new ArrayList<>();
+        for (String n : FILES) {
+            File f = new File(home, n);
+            if (f.isFile()) files.add(f);
+        }
+        if (scan) for (String d : DIRS) collect(new File(home, d), 3, files);
+        else for (String key : new ArrayList<>(offsets.keySet())) {
+            File f = new File(key);
+            if (f.isFile() && !files.contains(f)) files.add(f);  // files found by an earlier scan
+        }
+        for (File f : files) follow(f);
+        out.flush();
+    }
+
+    private static void collect(File dir, int depth, List<File> into) {
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        for (File f : list) {
+            if (f.isDirectory()) {
+                if (depth > 0) collect(f, depth - 1, into);
+            } else if (wanted(f.getName()) && !into.contains(f)) {
+                into.add(f);
+            }
+        }
+    }
+
+    static boolean wanted(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".log") || n.endsWith(".txt") || n.endsWith(".ips") || n.endsWith(".crash")
+                || n.endsWith(".diag") || n.endsWith(".panic");
+    }
+
+    private void follow(File f) throws IOException {
+        String key = f.getPath();
+        long len = f.length();
+        Long known = offsets.get(key);
+        long off = known == null ? 0 : known;
+        String rel = key.startsWith(home.getPath()) ? key.substring(home.getPath().length() + 1) : key;
+        if (len < off) {
+            heading(rel, key);
+            out.write("[" + rel + " ditulis ulang atau dipotong; dibaca dari awal]\n");
+            off = 0;
+        }
+        if (len == off) {
+            offsets.put(key, off);
+            return;
+        }
+        long n = Math.min(len - off, PER_PASS);
+        byte[] buf = new byte[(int) n];
+        try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
+            r.seek(off);
+            r.readFully(buf);
+        } catch (IOException e) {
+            return;  // gone or unreadable now; try again next pass
+        }
+        heading(rel, key);
+        out.write(new String(buf, StandardCharsets.UTF_8));
+        if (buf[buf.length - 1] != '\n') out.write('\n');
+        offsets.put(key, off + n);
+    }
+
+    private void heading(String rel, String key) throws IOException {
+        if (key.equals(lastSource)) return;
+        out.write("\n=== " + rel + " | " + new SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(new Date()) + " ===\n");
+        lastSource = key;
+    }
+
+    /** Runs passes every second until the writer fails or free space is low. */
+    void run(long minFree) {
+        int i = 0;
+        try {
+            while (true) {
+                pass(i++ % 5 == 0);
+                if (home.getUsableSpace() < minFree) {
+                    out.write("\n[penyalinan log iOS dihentikan: ruang kosong hampir habis]\n");
+                    out.flush();
+                    return;
+                }
+                Thread.sleep(1000);
+            }
+        } catch (IOException | InterruptedException e) {
+            // the copy ends; the files themselves are untouched
+        }
+    }
+}

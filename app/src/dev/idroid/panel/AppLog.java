@@ -62,6 +62,9 @@ final class AppLog {
             Thread t = new Thread(() -> record(app, f, header), "applog");
             t.setDaemon(true);
             t.start();
+            Thread ios = new Thread(() -> mirrorIos(app, f), "applog-ios");
+            ios.setDaemon(true);
+            ios.start();
         } catch (RuntimeException e) {
             // no log this run
         }
@@ -116,6 +119,18 @@ final class AppLog {
                     // nothing more to write
                 }
             }
+        }
+    }
+
+    /** Copies every iOS-side text log into Download/aindroid/SESSION-ios.log as it grows (IosLogMirror). */
+    private static void mirrorIos(Context c, File session) {
+        OutputStream o = openDownload(c, session.getName().replace(".log", "-ios.log"));
+        if (o == null) return;
+        try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(o, StandardCharsets.UTF_8))) {
+            w.write("Log sisi iOS (ikernel, GPU, persiapan firmware, log dan laporan crash di dalam iOS)\n");
+            new IosLogMirror(c.getFilesDir(), w).run(MIN_FREE);
+        } catch (IOException e) {
+            // nothing more to write
         }
     }
 
