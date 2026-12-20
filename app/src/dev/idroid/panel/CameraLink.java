@@ -397,6 +397,47 @@ final class CameraLink implements Closeable {
     }
 
 
+    /** Role of each physical lens id ("ultrawide", "main", "tele"), filled by classifyLenses. */
+    private static final java.util.Map<String, String> LENS_ROLE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 35 mm equivalent focal length of a lens, or -1 when the camera does not say. */
+    static float equiv35(CameraCharacteristics c) {
+        float[] focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        SizeF sensor = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+        if (focal == null || focal.length == 0 || sensor == null) return -1;
+        return focal[0] * 43.27f / (float) Math.hypot(sensor.getWidth(), sensor.getHeight());
+    }
+
+    /** Below 18 mm equivalent is the ultrawide, above 40 mm a tele lens, the one nearest 24 mm the main. */
+    static String role(float equiv, float nearest24) {
+        if (equiv < 0) return "?";
+        if (equiv < 18) return "ultrawide";
+        if (equiv > 40) return "tele";
+        return equiv == nearest24 ? "main" : "main-like";
+    }
+
+    private static void classifyLenses(CameraManager manager, java.util.Set<String> physical) {
+        java.util.Map<String, Float> eq = new java.util.LinkedHashMap<>();
+        for (String pid : physical) {
+            try {
+                eq.put(pid, equiv35(manager.getCameraCharacteristics(pid)));
+            } catch (RuntimeException | CameraAccessException e) {
+                eq.put(pid, -1f);
+            }
+        }
+        float nearest = -1;
+        for (float f : eq.values())
+            if (f >= 18 && f <= 40 && (nearest < 0 || Math.abs(f - 24) < Math.abs(nearest - 24))) nearest = f;
+        StringBuilder b = new StringBuilder("camera lenses:");
+        for (java.util.Map.Entry<String, Float> e : eq.entrySet()) {
+            String r = role(e.getValue(), nearest);
+            LENS_ROLE.put(e.getKey(), r);
+            b.append(' ').append(e.getKey()).append('=').append(r).append('(')
+                    .append(e.getValue() < 0 ? "?" : String.format(java.util.Locale.ROOT, "%.0f", e.getValue())).append("mm)");
+        }
+        android.util.Log.i("iDroid", b.toString());
+    }
+
     /** One line for a physical lens of a logical camera: focal length, sensor size, aperture. */
     private static void logPhysical(CameraManager manager, String pid) {
         try {
@@ -425,7 +466,8 @@ final class CameraLink implements Closeable {
             String id = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
             if (id != null && !id.equals(last)) {
                 last = id;
-                android.util.Log.i("iDroid", "camera active lens " + id + " zoom=" + result.get(CaptureResult.CONTROL_ZOOM_RATIO));
+                android.util.Log.i("iDroid", "camera active lens " + id + " (" + LENS_ROLE.getOrDefault(id, "?") + ") zoom="
+                        + result.get(CaptureResult.CONTROL_ZOOM_RATIO));
             }
         }
     }
@@ -451,6 +493,7 @@ final class CameraLink implements Closeable {
             b.append(" maxQuality=").append(maxQualityLogged);
             android.util.Log.i("iDroid", b.toString());
             for (String pid : physical) logPhysical(manager, pid);
+            if (!physical.isEmpty()) classifyLenses(manager, physical);
         } catch (RuntimeException e) {
             android.util.Log.w("iDroid", "camera inventory failed", e);
         }
