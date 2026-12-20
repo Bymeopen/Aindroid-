@@ -43,7 +43,16 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(32, 64, 32, 32);
+        root.setPadding(32, 32, 32, 32);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets b = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            v.setPadding(32 + b.left, 32 + b.top, 32 + b.right, 32 + b.bottom);
+            return android.view.WindowInsets.CONSUMED;
+        });
+        TextView title = new TextView(this);
+        title.setText(R.string.app_name);
+        title.setTextSize(22);
         status = new TextView(this);
         grant = button(R.string.btn_grant, v -> Shizuku.requestPermission(REQUEST_CODE));
         check = button(R.string.btn_check, v -> runCheck());
@@ -52,6 +61,9 @@ public class MainActivity extends Activity {
         reportView = new TextView(this);
         reportView.setTextIsSelectable(true);
         reportView.setTypeface(android.graphics.Typeface.MONOSPACE);
+        root.addView(title);
+        status.setTextSize(16);
+        status.setPadding(0, 16, 0, 16);
         root.addView(status);
         for (Button b : new Button[] {grant, check, fix, share}) root.addView(b);
         ScrollView scroll = new ScrollView(this);
