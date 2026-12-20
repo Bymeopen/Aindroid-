@@ -357,6 +357,43 @@ final class CameraLink implements Closeable {
 
     // Prefer pixels that survive the guest sensor's 4:3 crop within the stream's budget.
 
+
+    /** False for a camera that does not list BACKWARD_COMPATIBLE (depth-only and similar helper sensors). */
+    private static boolean backwardCompatible(CameraCharacteristics info) {
+        int[] caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+        if (caps == null) return true;
+        for (int cap : caps)
+            if (cap == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE) return true;
+        return false;
+    }
+
+    /**
+     * Camera ids best first. A rear logical multi-camera (the phone's main camera, which fronts its
+     * physical lenses) comes before the rest; then the larger the biggest YUV size, the earlier.
+     * Front cameras keep Android's order. Android's own order may list a depth or macro sensor first.
+     */
+    private static java.util.List<String> rankedIds(CameraManager manager) throws CameraAccessException {
+        String[] ids = manager.getCameraIdList();
+        java.util.Map<String, Long> score = new java.util.HashMap<>();
+        for (String id : ids) {
+            long sc = 0;
+            try {
+                CameraCharacteristics info = manager.getCameraCharacteristics(id);
+                Integer facing = info.get(CameraCharacteristics.LENS_FACING);
+                if (facing != null && facing == CameraCharacteristics.LENS_FACING_BACK && backwardCompatible(info)) {
+                    Size[] sizes = yuvSizes(info);
+                    long area = 0;
+                    if (sizes != null) for (Size z : sizes) area = Math.max(area, (long) z.getWidth() * z.getHeight());
+                    sc = area + (info.getPhysicalCameraIds().isEmpty() ? 0 : CameraRank.LOGICAL_BONUS);
+                }
+            } catch (IllegalArgumentException | CameraAccessException e) {
+                sc = 0;  // an id that cannot be read ranks last
+            }
+            score.put(id, sc);
+        }
+        return CameraRank.order(ids, score);
+    }
+
     /** One line per camera in the app log: what Camera2 offers and what the guest is given. */
     private static volatile boolean maxQualityLogged;
 
@@ -445,7 +482,7 @@ final class CameraLink implements Closeable {
             Request request, String fixedId) throws CameraAccessException {
         CameraSelection<Source> cameras = new CameraSelection<>(request);
         maxQualityLogged = maxQuality(context);
-        for (String id : manager.getCameraIdList()) {
+        for (String id : rankedIds(manager)) {
             // A resumed connection cannot renegotiate sizes if a preference changed while away.
             if (fixedId != null && !fixedId.equals(id)) continue;
             CameraCharacteristics info;
@@ -459,6 +496,7 @@ final class CameraLink implements Closeable {
             Integer facing = info.get(CameraCharacteristics.LENS_FACING);
             if (facing == null || (facing != CameraCharacteristics.LENS_FACING_FRONT &&
                                   facing != CameraCharacteristics.LENS_FACING_BACK)) continue;
+            if (!backwardCompatible(info)) continue;  // depth and other helper sensors are not cameras for iOS
             boolean front = facing == CameraCharacteristics.LENS_FACING_FRONT;
             Float zoom = !front && request != Request.BACK && request != Request.FRONT ? widestZoom(info) : null;
             if (!cameras.needs(front, zoom != null)) continue;
