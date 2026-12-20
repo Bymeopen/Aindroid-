@@ -93,10 +93,15 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
   `device_config put activity_manager max_phantom_processes 2147483647`,
   `settings put global settings_enable_monitor_phantom_procs false`) dengan konfirmasi, lalu
   verifikasi hasilnya. Ingatkan lagi setelah reboot.
-- F3.3 Deteksi guest mati: pantau keberadaan proses `libikernel.so` (milik uid iDroid). Saat
-  hilang tanpa penghentian normal, simpan snapshot: arti status keluar (137 = SIGKILL), memori,
-  PSI, `logcat -b all` 2 menit terakhir, `dumpsys activity exit-info dev.idroid.panel`,
-  jumlah proses UID iDroid terhadap batas 32, dan nilai batas phantom saat itu.
+- F3.3 Deteksi guest mati: pantau proses milik UID iDroid dengan `ps -A -o PID,USER,NAME` dan
+  saring `NAME = libikernel.so` pada UID app (UID dibaca dari `dumpsys package`). Terukur
+  (M0 uji 4): saat iOS menyala ada ~173 proses `libikernel.so` ditambah `libgpuhost.so`,
+  `libidroidrelay.so`, dan proses app, total 176 pada UID yang sama. Pencocokan nama saja
+  (`grep -i ikernel`) pernah menghasilkan kosong dalam satu uji; penyebab belum pasti (iOS belum
+  menyala, atau format nama), jadi pakai UID. Saat proses ikernel hilang tanpa penghentian normal,
+  simpan snapshot: arti status keluar (137 = SIGKILL), memori, PSI, `logcat -b all` 2 menit
+  terakhir, `dumpsys activity exit-info dev.idroid.panel`, jumlah proses UID iDroid terhadap
+  batas phantom (nilai aktual dibaca dari `dumpsys`), dan nilai batas saat itu.
 - F3.4 Satu halaman "Kenapa guest mati?" dengan kesimpulan berlabel (terverifikasi / dugaan).
 
 ## 7. Kebutuhan non-fungsional

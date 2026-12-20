@@ -29,4 +29,9 @@ apakah hard link (F1.1) cukup.
 - Uji 2: LULUS (`uid=10545(u0_a545)`, konteks `runas_app`, grup memuat `log` dan `readproc`).
 - Uji 3: GAGAL (`ln: cannot create hard link ... Permission denied`). Desain F1.1 diganti.
   Tinggalan uji: `files/firmware/zz-test` dan `files/firmware-keep/` perlu dibersihkan.
-- Uji 4 dan 5: menunggu (uji 4 butuh iOS berjalan).
+- Uji 4: LULUS lewat UID. `ps -A -o PID,USER,NAME | grep u0_a545` dengan iOS menyala memberi
+  176 baris: 173 `libikernel.so`, 1 `libgpuhost.so`, 1 `libidroidrelay.so`, 1 `dev.idroid.panel`.
+  Pencocokan nama `grep -i ikernel` sekali menghasilkan kosong (exit 1); penyebab belum pasti.
+- Uji 5: lulus (batas phantom terbaca; setelah diangkat 2147483647).
+- Pembersihan uji hard link: `zz-test` terhapus; `firmware-keep` sudah tidak ada (hilangnya tidak
+  dijelaskan).
