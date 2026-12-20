@@ -39,3 +39,10 @@ Memasang atau menjalankan APK (tidak ada perangkat), dan menguji Shizuku. Itu ha
   `abortOnError=true`. Satu pemeriksaan dimatikan dengan alasan tertulis: `OldTargetApi`
   (target SDK 36, lihat catatan platform di atas).
 - Ikon aplikasi buatan sendiri (huruf X), bukan gambar iDroid (`TRADEMARKS.md`).
+
+## Milestone 1 (diverifikasi 20 Des 2026)
+- Fitur: status Shizuku, izin, **Periksa perangkat** (laporan), **Angkat batas phantom**, **Bagikan laporan**.
+- Perintah dijalankan lewat `UserService` Shizuku (`Shizuku.newProcess` private di 13.1.5) dengan daftar
+  putih tetap (`Allowlist`). Tidak ada `sh -c`.
+- Uji: `gradle :app:testDebugUnitTest` (9 uji lulus, memakai keluaran nyata dari Xiaomi 17).
+- Belum teruji di ponsel: pengikatan UserService, dialog izin, dan tombol angkat batas.

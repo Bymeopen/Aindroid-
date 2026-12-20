@@ -2,7 +2,15 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="app_name">X untuk iDroid</string>
-    <string name="shizuku_status">Shizuku: %1$s</string>
-    <string name="shizuku_running">berjalan</string>
-    <string name="shizuku_stopped">tidak berjalan</string>
+    <string name="state_not_running">Shizuku belum berjalan. Nyalakan Shizuku (adb nirkabel atau root), lalu buka lagi.</string>
+    <string name="state_no_permission">Shizuku berjalan. Berikan izin kepada aplikasi ini.</string>
+    <string name="state_ready">Shizuku siap. Semua perintah memakai daftar putih tetap.</string>
+    <string name="btn_grant">Minta izin Shizuku</string>
+    <string name="btn_check">Periksa perangkat</string>
+    <string name="btn_fix">Angkat batas phantom</string>
+    <string name="btn_share">Bagikan laporan</string>
+    <string name="working">Memeriksa…</string>
+    <string name="fix_title">Angkat batas phantom process?</string>
+    <string name="fix_message">Menjalankan tiga perintah sistem sebagai shell: device_config set_sync_disabled_for_tests persistent; device_config put activity_manager max_phantom_processes 2147483647; settings put global settings_enable_monitor_phantom_procs false. Nilai bisa kembali ke 32 setelah restart.</string>
+    <string name="fix_confirm">Angkat</string>
 </resources>
