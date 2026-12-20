@@ -299,8 +299,10 @@ final class CameraLink implements Closeable {
             h = 1080;
         }
         // Camera2 PREVIEW is bounded by the display and 1080p when paired with maximum YUV.
-        return selectSize(sizes, Math.min(1920, Math.max(w, h)),
-                          Math.min(1080, Math.min(w, h)));
+        // Maximum quality raises the 1080p ceiling to 1440p; the display still bounds it.
+        int longCap = maxQuality(context) ? 2560 : 1920, shortCap = maxQuality(context) ? 1440 : 1080;
+        return selectSize(sizes, Math.min(longCap, Math.max(w, h)),
+                          Math.min(shortCap, Math.min(w, h)));
     }
 
     private static boolean constrainedMemory(Context context) {
@@ -322,6 +324,11 @@ final class CameraLink implements Closeable {
             Size preview = previewSize(context, sizes);
             if (preview != null) return preview;
             return selectSmallestSize(sizes, 4096, 3072);
+        }
+        if (maxQuality(context)) {
+            // Up to 12 MP whether or not the camera reports BURST_CAPTURE (phones above 9 GB only).
+            Size big = selectSize(sizes, 4096, 3072);
+            if (big != null) return big;
         }
         int[] caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
         if (caps != null) {
@@ -349,6 +356,39 @@ final class CameraLink implements Closeable {
     }
 
     // Prefer pixels that survive the guest sensor's 4:3 crop within the stream's budget.
+
+    /** One line per camera in the app log: what Camera2 offers and what the guest is given. */
+    private static volatile boolean maxQualityLogged;
+
+    private static void logInventory(String id, CameraCharacteristics info, Size[] sizes, Size still) {
+        try {
+            StringBuilder b = new StringBuilder("camera ").append(id);
+            Integer facing = info.get(CameraCharacteristics.LENS_FACING);
+            b.append(facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT ? " front" : " back");
+            int[] caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
+            b.append(" caps=").append(caps == null ? "[]" : java.util.Arrays.toString(caps));
+            java.util.Set<String> physical = info.getPhysicalCameraIds();
+            if (!physical.isEmpty()) b.append(" physical=").append(physical);
+            android.util.Range<Float> zr = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+            if (zr != null) b.append(" zoom=").append(zr);
+            Size[] top = sizes.clone();
+            java.util.Arrays.sort(top, (x, y) -> Long.compare((long) y.getWidth() * y.getHeight(), (long) x.getWidth() * x.getHeight()));
+            b.append(" yuvMax=").append(top.length > 0 ? top[0] : "none");
+            b.append(" still=").append(still);
+            b.append(" maxQuality=").append(maxQualityLogged);
+            android.util.Log.i("iDroid", b.toString());
+        } catch (RuntimeException e) {
+            android.util.Log.w("iDroid", "camera inventory failed", e);
+        }
+    }
+
+    /** Settings switch (Camera: maximum quality); read when iOS starts. Off by default. */
+    static final String MAX_QUALITY = "camera_max_quality";
+
+    static boolean maxQuality(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(MAX_QUALITY, false);
+    }
+
     static Size selectSize(Size[] sizes, int maxLongSide, int maxShortSide) {
         Size best = null;
         long bestUsable = 0, bestArea = Long.MAX_VALUE;
@@ -399,6 +439,7 @@ final class CameraLink implements Closeable {
     private static CameraSelection<Source> sources(Context context, CameraManager manager,
             Request request, String fixedId) throws CameraAccessException {
         CameraSelection<Source> cameras = new CameraSelection<>(request);
+        maxQualityLogged = maxQuality(context);
         for (String id : manager.getCameraIdList()) {
             // A resumed connection cannot renegotiate sizes if a preference changed while away.
             if (fixedId != null && !fixedId.equals(id)) continue;
@@ -419,6 +460,7 @@ final class CameraLink implements Closeable {
             Size[] sizes = yuvSizes(info);
             if (sizes == null) continue;
             Size still = stillSize(context, info, sizes);
+            logInventory(id, info, sizes, still);
             if (still == null) continue;
             cameras.add(new Source(id, info, sizes, still, zoom), front, zoom != null);
             if (cameras.complete()) break;

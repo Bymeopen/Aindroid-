@@ -1403,6 +1403,10 @@ public final class SettingsActivity extends Activity {
                     v -> chooseDisplay(prefs, display, false));
             // The default is worth knowing only while these still are; a choice just made says what it takes.
             ui.footer(screen, hint != null ? hint : getString(R.string.display_next_boot));
+            ui.switchRow(group(null), getString(R.string.camera_max_quality),
+                    getString(R.string.camera_max_quality_detail),
+                    prefs.getBoolean(CameraLink.MAX_QUALITY, false),
+                    (button, checked) -> prefs.edit().putBoolean(CameraLink.MAX_QUALITY, checked).apply());
             ui.switchRow(group(null), getString(R.string.phone_pixel_perfect),
                     getString(R.string.phone_pixel_perfect_detail),
                     prefs.getBoolean(PhoneDisplay.PIXEL_PERFECT, false),
