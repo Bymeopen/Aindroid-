@@ -394,10 +394,44 @@ final class CameraLink implements Closeable {
         return CameraRank.order(ids, score);
     }
 
+
+    /** One line for a physical lens of a logical camera: focal length, sensor size, aperture. */
+    private static void logPhysical(CameraManager manager, String pid) {
+        try {
+            CameraCharacteristics c = manager.getCameraCharacteristics(pid);
+            float[] focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            float[] aperture = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
+            SizeF sensor = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+            Size pixels = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+            Float f35 = null;
+            if (focal != null && focal.length > 0 && sensor != null)
+                f35 = focal[0] * 43.27f / (float) Math.hypot(sensor.getWidth(), sensor.getHeight());
+            android.util.Log.i("iDroid", "camera physical " + pid + " focal=" + java.util.Arrays.toString(focal)
+                    + " equiv35mm=" + (f35 == null ? "?" : String.format(java.util.Locale.ROOT, "%.0f", f35))
+                    + " aperture=" + java.util.Arrays.toString(aperture) + " sensor=" + sensor + " pixels=" + pixels);
+        } catch (RuntimeException | CameraAccessException e) {
+            android.util.Log.i("iDroid", "camera physical " + pid + " unreadable: " + e);
+        }
+    }
+
+    /** Logs which physical lens the logical camera uses, when it changes (a lens switch shows up here). */
+    private static final class ActiveLensLog extends CameraCaptureSession.CaptureCallback {
+        private String last;
+
+        @Override
+        public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
+            String id = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+            if (id != null && !id.equals(last)) {
+                last = id;
+                android.util.Log.i("iDroid", "camera active lens " + id + " zoom=" + result.get(CaptureResult.CONTROL_ZOOM_RATIO));
+            }
+        }
+    }
+
     /** One line per camera in the app log: what Camera2 offers and what the guest is given. */
     private static volatile boolean maxQualityLogged;
 
-    private static void logInventory(String id, CameraCharacteristics info, Size[] sizes, Size still) {
+    private static void logInventory(CameraManager manager, String id, CameraCharacteristics info, Size[] sizes, Size still) {
         try {
             StringBuilder b = new StringBuilder("camera ").append(id);
             Integer facing = info.get(CameraCharacteristics.LENS_FACING);
@@ -414,6 +448,7 @@ final class CameraLink implements Closeable {
             b.append(" still=").append(still);
             b.append(" maxQuality=").append(maxQualityLogged);
             android.util.Log.i("iDroid", b.toString());
+            for (String pid : physical) logPhysical(manager, pid);
         } catch (RuntimeException e) {
             android.util.Log.w("iDroid", "camera inventory failed", e);
         }
@@ -503,7 +538,7 @@ final class CameraLink implements Closeable {
             Size[] sizes = yuvSizes(info);
             if (sizes == null) continue;
             Size still = stillSize(context, info, sizes);
-            logInventory(id, info, sizes, still);
+            logInventory(manager, id, info, sizes, still);
             if (still == null) continue;
             cameras.add(new Source(id, info, sizes, still, zoom), front, zoom != null);
             if (cameras.complete()) break;
@@ -662,7 +697,7 @@ final class CameraLink implements Closeable {
                     Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + reader.getWidth() + "x" +
                           reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation
                           + (zoomRatio == null ? "" : " zoom " + zoomRatio));
-                    configured.setRepeatingRequest(preview, null, handler);
+                    configured.setRepeatingRequest(preview, new ActiveLensLog(), handler);
                     TorchLink.cameraStreaming(camera.getId(), torch);
                 } catch (CameraAccessException | IllegalStateException e) { lose(); }
                 catch (IOException e) { disconnect(client.socket); }
@@ -776,7 +811,7 @@ final class CameraLink implements Closeable {
             if (torchOn != on) {
                 torchOn = on;
                 try {
-                    session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), null, handler);
+                    session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), new ActiveLensLog(), handler);
                 } catch (CameraAccessException | IllegalStateException e) {
                     releaseCamera();  // or the reopening would undo a later request
                     lose();
