@@ -462,9 +462,18 @@ final class CameraLink implements Closeable {
     /** Logs which physical lens the logical camera uses, when it changes (a lens switch shows up here). */
     private static final class ActiveLensLog extends CameraCaptureSession.CaptureCallback {
         private String last;
+        private Integer lastAf;
+        private int afLogs;
 
         @Override
         public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
+            Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
+            if ((af == null ? lastAf != null : !af.equals(lastAf)) && afLogs++ < 60) {
+                lastAf = af;
+                android.util.Log.i("iDroid", "camera focus " + CameraRank.afStateName(af) + " mode="
+                        + result.get(CaptureResult.CONTROL_AF_MODE) + " focusDistance="
+                        + result.get(CaptureResult.LENS_FOCUS_DISTANCE));
+            }
             String id = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
             if (id != null && !id.equals(last)) {
                 last = id;
@@ -490,6 +499,8 @@ final class CameraLink implements Closeable {
             if (zr != null) b.append(" zoom=").append(zr);
             Size[] top = sizes.clone();
             java.util.Arrays.sort(top, (x, y) -> Long.compare((long) y.getWidth() * y.getHeight(), (long) x.getWidth() * x.getHeight()));
+            b.append(" afModes=").append(java.util.Arrays.toString(info.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)))
+                    .append(" minFocusDiopters=").append(info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE));
             b.append(" yuvMax=").append(top.length > 0 ? top[0] : "none");
             b.append(" still=").append(still);
             b.append(" maxQuality=").append(maxQualityLogged);
@@ -692,6 +703,8 @@ final class CameraLink implements Closeable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+        int af = autoFocusMode();
+        if (af >= 0) builder.set(CaptureRequest.CONTROL_AF_MODE, af);
         if (template == CameraDevice.TEMPLATE_PREVIEW && maxQuality(activity)) {
             android.util.Range<Integer> fps = steadyFps();
             if (fps != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps);
@@ -807,6 +820,17 @@ final class CameraLink implements Closeable {
             return best == null ? null : new android.util.Range<>(best[0], best[1]);
         } catch (CameraAccessException | RuntimeException e) {
             return null;
+        }
+    }
+
+
+    /** Continuous autofocus where the camera has it. The template default was left to the camera's HAL. */
+    private int autoFocusMode() {
+        try {
+            CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+            return CameraRank.bestAfMode(c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES));
+        } catch (CameraAccessException | RuntimeException e) {
+            return -1;
         }
     }
 

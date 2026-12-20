@@ -35,4 +35,27 @@ final class CameraRank {
         }
         return best;
     }
+
+    /** The AF mode to ask for: continuous picture, else continuous video, else auto; -1 when the camera has none. */
+    static int bestAfMode(int[] modes) {
+        if (modes == null) return -1;
+        int[] order = {4, 3, 1};  // CONTINUOUS_PICTURE, CONTINUOUS_VIDEO, AUTO
+        for (int want : order) for (int m : modes) if (m == want) return want;
+        return -1;
+    }
+
+    /** Name of a CONTROL_AF_STATE value, for the log. */
+    static String afStateName(Integer s) {
+        if (s == null) return "?";
+        switch (s) {
+            case 0: return "inactive";
+            case 1: return "passive-scan";
+            case 2: return "passive-focused";
+            case 3: return "active-scan";
+            case 4: return "focused-locked";
+            case 5: return "not-focused-locked";
+            case 6: return "passive-unfocused";
+            default: return "state" + s;
+        }
+    }
 }
