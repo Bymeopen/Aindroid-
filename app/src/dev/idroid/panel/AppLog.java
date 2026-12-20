@@ -27,7 +27,8 @@ import java.util.Locale;
  */
 final class AppLog {
     static final int KEEP = 10;
-    static final long MAX_BYTES = 8L << 20;
+    /** No size limit per run; recording stops only when free storage falls below this. */
+    static final long MIN_FREE = 1L << 30;
     private static volatile File current;
 
     private AppLog() {}
@@ -68,17 +69,16 @@ final class AppLog {
             p = new ProcessBuilder("logcat", "-v", "threadtime", "--pid=" + Process.myPid())
                     .redirectErrorStream(true).start();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                long written = header.length();
+                long lines = 0;
                 for (String line; (line = r.readLine()) != null; ) {
-                    if (written > MAX_BYTES) {
-                        w.write("[log dipotong: batas " + (MAX_BYTES >> 20) + " MB tercapai]\n");
+                    if (++lines % 1000 == 0 && f.getUsableSpace() < MIN_FREE) {
+                        w.write("[log dihentikan: ruang kosong kurang dari " + (MIN_FREE >> 20) + " MB]\n");
                         w.flush();
                         break;
                     }
                     w.write(line);
                     w.write('\n');
                     w.flush();
-                    written += line.length() + 1;
                 }
             }
         } catch (IOException e) {
