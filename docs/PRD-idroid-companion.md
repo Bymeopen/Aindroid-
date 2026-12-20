@@ -100,8 +100,8 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
 - F3.4 Satu halaman "Kenapa guest mati?" dengan kesimpulan berlabel (terverifikasi / dugaan).
 
 ## 7. Kebutuhan non-fungsional
-- N1. Tidak mengubah apa pun di `/data/data/dev.idroid.panel` selain folder jaga
-  `files/firmware-keep/` (F1.1) dan, hanya atas permintaan eksplisit, hasil impor (F1.4).
+- N1. Tidak mengubah apa pun di `/data/data/dev.idroid.panel`. Hanya membaca; satu-satunya
+  pengecualian adalah hasil impor firmware (F1.4), atas permintaan eksplisit pengguna.
 - N2. Paket sendiri dengan nama dan ikon sendiri; **bukan** `dev.idroid.panel`. Mengacu pada
   `TRADEMARKS.md`: boleh menyebut "works with iDroid"; tidak boleh memakai nama atau gambar
   iDroid sebagai merek dan tidak boleh menyiratkan dukungan resmi. Nama kerja: TBD.
