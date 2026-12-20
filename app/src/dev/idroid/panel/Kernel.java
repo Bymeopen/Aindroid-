@@ -1078,6 +1078,9 @@ final class Kernel {
             try {
                 String exe = exePath(Os.readlink("/proc/" + pid + "/exe"));
                 if (exe.endsWith("/libikernel.so")) {
+                    // Status 137 on a guest exit is this kill or someone else's: the stack says whose.
+                    Log.w(TAG, "killAll: SIGKILL to ikernel pid " + pid + " at uptime "
+                            + android.os.SystemClock.uptimeMillis() + " ms", new Throwable("killAll caller"));
                     android.os.Process.killProcess(pid);
                 } else if (exe.endsWith("/" + Gpu.HOST)) {
                     hosts.add(pid);
