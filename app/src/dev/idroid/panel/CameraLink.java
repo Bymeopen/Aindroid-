@@ -385,8 +385,13 @@ final class CameraLink implements Closeable {
     /** Settings switch (Camera: maximum quality); read when iOS starts. Off by default. */
     static final String MAX_QUALITY = "camera_max_quality";
 
+    /** On by default where memory allows (above 9 GB), off on smaller phones, where the old limits stay. */
+    static boolean maxQualityDefault(Context c) {
+        return !constrainedMemory(c);
+    }
+
     static boolean maxQuality(Context c) {
-        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(MAX_QUALITY, false);
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(MAX_QUALITY, maxQualityDefault(c));
     }
 
     static Size selectSize(Size[] sizes, int maxLongSide, int maxShortSide) {
