@@ -156,15 +156,31 @@ final class AppLog {
 
     /** A new text file Download/aindroid/NAME (no permission is needed for files the app creates). */
     static OutputStream openDownload(Context c, String name) {
+        return openDownload(c, name, "text/plain");
+    }
+
+    static OutputStream openDownload(Context c, String name, String mime) {
         try {
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-            v.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
             v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + DOWNLOAD_DIR);
             Uri u = c.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             return u == null ? null : c.getContentResolver().openOutputStream(u);
         } catch (IOException | RuntimeException e) {
             return null;
+        }
+    }
+
+    /** Copies any file to Download/aindroid under `name`; false if that failed. */
+    static boolean exportAs(Context c, File f, String name, String mime) {
+        try (OutputStream out = openDownload(c, name, mime); java.io.InputStream in = new java.io.FileInputStream(f)) {
+            if (out == null) return false;
+            byte[] buf = new byte[64 << 10];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            return true;
+        } catch (IOException e) {
+            return false;
         }
     }
 

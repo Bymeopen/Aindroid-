@@ -419,4 +419,7 @@
     <string name="applog_save_failed">Gagal menyimpan: %1$s</string>
     <string name="camera_max_quality">Kamera: kualitas maksimum</string>
     <string name="camera_max_quality_detail">Pratinjau hingga 1440p dan foto hingga 12 MP bila kamera mengizinkan. Memakai lebih banyak memori; menyala otomatis di atas RAM 9 GB. Berlaku saat iOS dimulai lagi.</string>
+    <string name="applog_full">Paket lengkap (ZIP)</string>
+    <string name="applog_full_working">Mengumpulkan semuanya...</string>
+    <string name="applog_full_done">Tersimpan di Unduhan/aindroid: %1$s</string>
 </resources>

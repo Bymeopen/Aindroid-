@@ -45,6 +45,10 @@ final class LogShare {
                     + "- Saved IPv4 default route: " + NetworkSummary.ipv4(new File(home, "network-v4"))
                     + "\n\n" + listing(home));
             text(out, "device-check.txt", DeviceReport.build(c));
+            text(out, "camera-dump.txt", CameraDump.build(c));
+            tail(out, "camera-capabilities.json", new File(c.getFilesDir(), "camera-capabilities.json"), 64 << 10);
+            File[] runs = AppLog.sessions(AppLog.dir(c));
+            for (int i = 0; i < Math.min(3, runs.length); i++) tail(out, "applog/" + runs[i].getName(), runs[i], LOG_TAIL);
             tail(out, "exit-snapshot.txt", new File(home, "exit-snapshot.txt"), CRASH_TAIL);
             for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);

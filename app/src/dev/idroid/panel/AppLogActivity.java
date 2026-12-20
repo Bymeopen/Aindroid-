@@ -52,6 +52,7 @@ public final class AppLogActivity extends Activity {
         row.addView(button(R.string.applog_save, v -> save()));
         row.addView(button(R.string.applog_sessions, v -> pick()));
         root.addView(row);
+        root.addView(button(R.string.applog_full, v -> exportFull()));
         text = new TextView(this);
         text.setTypeface(Typeface.MONOSPACE);
         text.setTextSize(11);
@@ -95,6 +96,25 @@ public final class AppLogActivity extends Activity {
         if (selected == null) return;
         Toast.makeText(this, AppLog.exportToDownloads(this, selected) ? getString(R.string.applog_saved)
                 : getString(R.string.applog_save_failed, ""), Toast.LENGTH_LONG).show();
+    }
+
+    /** One ZIP with everything (device, camera dump, iOS and app logs) in Download/aindroid. */
+    private void exportFull() {
+        Toast.makeText(this, R.string.applog_full_working, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String name = "aiDroid-diagnosis-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT)
+                    .format(new java.util.Date()) + ".zip";
+            String msg;
+            try {
+                File zip = LogShare.collect(this);
+                msg = AppLog.exportAs(this, zip, name, "application/zip") ? getString(R.string.applog_full_done, name)
+                        : getString(R.string.applog_save_failed, "");
+            } catch (IOException e) {
+                msg = getString(R.string.applog_save_failed, e.getMessage());
+            }
+            final String shown = msg;
+            runOnUiThread(() -> Toast.makeText(this, shown, Toast.LENGTH_LONG).show());
+        }, "diagnosis").start();
     }
 
     private void pick() {
