@@ -43,7 +43,8 @@ sistem.
   resmi lain belum diperiksa.
 - D2. Shizuku berjalan. Setelah reboot ia harus diaktifkan ulang (mungkin lewat Wireless
   debugging); pendamping harus menampilkan status ini dengan jelas.
-- D3. Android 17 tidak memblokir `run-as` atau Shizuku di versi lain. Sudah jalan di perangkat uji.
+- D3. Shizuku berjalan di Android 17 pada perangkat uji: `run-as`, `ps`, `pidof`, `dumpsys`, `logcat`
+  dapat dipakai dari shell. ROM atau perangkat lain belum diuji.
 
 Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini harus direvisi.
 
@@ -56,7 +57,7 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
   M0 uji 3). Dasar desain pengganti (hipotesis, belum diuji): di Linux, file yang sudah dibuka tetap
   terbaca meski namanya dihapus, jadi salinan yang sudah dimulai tidak terputus bila iDroid
   menghapus file itu di tengah jalan. Syaratnya penyalinan dimulai sebelum penghapusan. Laju
-  baca terukur sekitar 80 MB/s (24 GB dalam sekitar 5 menit), jadi 11 GB perlu sekitar 2-3 menit.
+  baca-tulis terukur sekitar 80 MB/s (arsip tar 24 GB ke penyimpanan bersama dalam sekitar 5 menit), jadi 11 GB perlu sekitar 2-3 menit.
 - F1.2 Pengguna memilih folder tujuan lewat Storage Access Framework. Pendamping menyalin
   anggota firmware ke sana, dengan progres, jeda/lanjut, dan **verifikasi hash** (SHA-256 sumber
   dibanding salinan).
@@ -93,17 +94,16 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
   `device_config put activity_manager max_phantom_processes 2147483647`,
   `settings put global settings_enable_monitor_phantom_procs false`) dengan konfirmasi, lalu
   verifikasi hasilnya. Ingatkan lagi setelah reboot.
-- F3.3 Deteksi guest mati: pantau proses milik UID iDroid dengan `ps -A -o PID,USER,NAME` dan
-  saring `NAME = libikernel.so` pada UID app. Proses yang dipantau adalah **proses ikernel utama**:
-  anak langsung dari proses app (PPID = PID app), yang baris perintahnya berakhir `/sbin/launchd`
-  dan yang `Name:` di `/proc/PID/status` adalah `launchd` (M0). Kematiannya = guest mati. Penyaringan lama (UID dibaca dari `dumpsys package`). Terukur
-  (M0 uji 4): saat iOS menyala ada ~173 proses `libikernel.so` ditambah `libgpuhost.so`,
-  `libidroidrelay.so`, dan proses app, total 176 pada UID yang sama. Pencocokan nama saja
-  (`grep -i ikernel`) pernah menghasilkan kosong dalam satu uji; penyebab belum pasti (iOS belum
-  menyala, atau format nama), jadi pakai UID. Saat proses ikernel hilang tanpa penghentian normal,
-  simpan snapshot: arti status keluar (137 = SIGKILL), memori, PSI, `logcat -b all` 2 menit
-  terakhir, `dumpsys activity exit-info dev.idroid.panel`, jumlah proses UID iDroid terhadap
-  batas phantom (nilai aktual dibaca dari `dumpsys`), dan nilai batas saat itu.
+- F3.3 Deteksi guest mati: pantau **proses ikernel utama**, yaitu anak langsung dari proses app
+  (PPID = PID app) yang `Name:` di `/proc/PID/status` adalah `launchd` dan baris perintahnya
+  berakhir `/sbin/launchd` (terukur di M0). Cara menemukannya yang terbukti jalan:
+  `pidof libikernel.so` atau `ps -A -o PID,PPID,USER,NAME`, disaring ke UID app. Saat iOS menyala
+  ada sekitar 172-173 proses `libikernel.so` plus `libgpuhost.so`, `libidroidrelay.so`, dan proses
+  app (total 176 pada satu pengukuran); pada satu uji awal `grep -i ikernel` menghasilkan kosong,
+  kemungkinan karena iOS belum menyala (tidak terbukti). Kematian proses utama itu = guest mati.
+  Saat itu terjadi simpan snapshot: arti status keluar (137 = SIGKILL), memori, PSI,
+  `logcat -b all` 2 menit terakhir, `dumpsys activity exit-info dev.idroid.panel`, jumlah proses
+  UID iDroid, dan nilai batas phantom yang dibaca dari `dumpsys`.
 - F3.4 Satu halaman "Kenapa guest mati?" dengan kesimpulan berlabel (terverifikasi / dugaan).
 
 ## 7. Kebutuhan non-fungsional
@@ -127,7 +127,7 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
 | Kode | Kriteria lulus |
 | --- | --- |
 | A1 | Setelah satu unduhan penuh, folder tujuan berisi seluruh anggota firmware dan hash cocok dengan sumber. |
-| A2 | Setelah iDroid menghapus file aslinya, salinan di folder jaga tetap utuh (uji hard link). |
+| A2 | Bila iDroid menghapus file aslinya saat salinan sedang berjalan, salinan tetap utuh (uji balapan salin-vs-hapus). |
 | A3 | Setelah dua boot berturut-turut, log boot pertama masih ada utuh di `iDroidLogs/`. |
 | A4 | Saat guest dimatikan paksa (`kill -9` pada ikernel via shell), snapshot muncul dalam 10 detik dan memuat status 137. |
 | A5 | Tombol angkat batas phantom mengubah nilai ke 2147483647 dan laporan menunjukkan hijau. |
@@ -152,7 +152,7 @@ Kalau D1 gagal (iDroid tidak debuggable), fitur F1 dan F2 hilang dan PRD ini har
 | --- | --- | --- |
 | M0 | Validasi D1-D3 dan pertanyaan 2-3 di perangkat uji (skrip shell manual). | Catatan hasil; go/no-go. |
 | M1 | Kerangka app + Shizuku + F3.1/F3.2 (cek perangkat, status dan angkat batas phantom). | APK debug, tes unit. |
-| M2 | F1: pemantau, hard link, salin ke SAF, manifest, verifikasi hash; uji impor balik. | Kriteria A1, A2. |
+| M2 | F1: pemantau, salin-segera ke SAF, manifest, verifikasi hash; uji impor balik. | Kriteria A1, A2. |
 | M3 | F2: pengumpul log berkala, rotasi, ekspor ZIP. | Kriteria A3. |
 | M4 | F3.3/F3.4: deteksi guest mati dan halaman penyebab. | Kriteria A4, A5. |
 
