@@ -66,6 +66,8 @@ final class AppLog {
             OutputStream m = openDownload(app, f.getName());
             final java.io.Writer shared = m == null ? null
                     : new LockedWriter(new BufferedWriter(new OutputStreamWriter(m, StandardCharsets.UTF_8)));
+            android.util.Log.i("iDroid", "app log: " + f.getName() + ", copy in Download/" + DOWNLOAD_DIR + ": "
+                    + (shared != null ? "opened" : "UNAVAILABLE"));
             Thread t = new Thread(() -> record(f, header, shared), "applog");
             t.setDaemon(true);
             t.start();

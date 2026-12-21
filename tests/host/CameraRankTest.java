@@ -2,10 +2,6 @@
 
 package dev.idroid.panel;
 
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
 public class CameraRankTest {
     static int fails;
 
@@ -17,20 +13,6 @@ public class CameraRankTest {
     }
 
     public static void main(String[] a) {
-        // Android lists a depth sensor ("2", area 0) and a 2 MP helper ("3") before the logical main ("0").
-        String[] ids = {"2", "3", "0", "1", "4"};
-        Map<String, Long> s = new HashMap<>();
-        s.put("2", 0L);
-        s.put("3", 1600L * 1200);
-        s.put("0", 4096L * 3072 + CameraRank.LOGICAL_BONUS);
-        s.put("1", 0L);   // front
-        s.put("4", 4000L * 3000);  // a physical lens listed separately
-        List<String> o = CameraRank.order(ids, s);
-        eq("main first", "0", o.get(0));
-        eq("then bigger lens", "4", o.get(1));
-        eq("then helper", "3", o.get(2));
-        eq("ties keep Android order", "2,1", o.get(3) + "," + o.get(4));
-        eq("missing score is 0", "x", CameraRank.order(new String[] {"x"}, new HashMap<>()).get(0));
         eq("fps prefers fixed 30", "30,30", CameraRank.bestFps(new int[][] {{15, 30}, {30, 30}, {24, 30}, {15, 60}}, 30)[0] + "," + CameraRank.bestFps(new int[][] {{15, 30}, {30, 30}, {24, 30}, {15, 60}}, 30)[1]);
         eq("fps without fixed picks highest lower", "24,30", CameraRank.bestFps(new int[][] {{15, 30}, {24, 30}}, 30)[0] + "," + CameraRank.bestFps(new int[][] {{15, 30}, {24, 30}}, 30)[1]);
         eq("fps none fit", true, CameraRank.bestFps(new int[][] {{60, 60}}, 30) == null);

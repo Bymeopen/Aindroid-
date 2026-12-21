@@ -40,7 +40,13 @@ final class ExitReport {
         watched = null;
         if (child == null || child.isAlive()) return;
         int code = child.exitValue();
-        if (!Kernel.expectedExit(code)) snapshot(c, code, (SystemClock.elapsedRealtime() - started) / 1000);
+        if (!Kernel.expectedExit(code)) {
+            // Off this thread: the device check runs processes, and finish() holds the Kernel lock the next boot needs.
+            final long seconds = (SystemClock.elapsedRealtime() - started) / 1000;
+            Thread t = new Thread(() -> snapshot(c, code, seconds), "exit-snapshot");
+            t.setDaemon(true);
+            t.start();
+        }
         if (!Kernel.expectedExit(code)) save(c, code, (SystemClock.elapsedRealtime() - started) / 1000,
                 ExitSummary.category(Kernel.why(c)));
     }

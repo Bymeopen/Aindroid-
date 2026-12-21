@@ -1054,7 +1054,7 @@ final class Kernel {
         if (entries == null) return;
         int self = android.os.Process.myPid();
         int uid = android.os.Process.myUid();
-        int mine = 0;
+        int mine = 0, killed = 0;
         java.util.List<Integer> hosts = new java.util.ArrayList<>();
         for (File e : entries) {
             int pid;
@@ -1078,9 +1078,11 @@ final class Kernel {
             try {
                 String exe = exePath(Os.readlink("/proc/" + pid + "/exe"));
                 if (exe.endsWith("/libikernel.so")) {
-                    // Status 137 on a guest exit is this kill or someone else's: the stack says whose.
-                    Log.w(TAG, "killAll: SIGKILL to ikernel pid " + pid + " at uptime "
-                            + android.os.SystemClock.uptimeMillis() + " ms", new Throwable("killAll caller"));
+                    // Status 137 on a guest exit is this kill or someone else's: the first kill logs the caller's
+                    // stack (the rest are counted in the summary line below).
+                    if (killed++ == 0)
+                        Log.w(TAG, "killAll: SIGKILL to ikernel pid " + pid + " at uptime "
+                                + android.os.SystemClock.uptimeMillis() + " ms", new Throwable("killAll caller"));
                     android.os.Process.killProcess(pid);
                 } else if (exe.endsWith("/" + Gpu.HOST)) {
                     hosts.add(pid);
@@ -1096,7 +1098,7 @@ final class Kernel {
         // used to readlink at nearly every one (AGENTS.md: seconds), so the number says whether
         // the uid check is doing what it is there for. Before the wait below, which is the GPU
         // host's time, not the scan's.
-        Log.i(TAG, "killAll: " + entries.length + " entries, " + mine + " ours, "
+        Log.i(TAG, "killAll: " + killed + " ikernel killed, " + entries.length + " entries, " + mine + " ours, "
                 + (android.os.SystemClock.uptimeMillis() - began) + " ms");
         for (int pid : hosts) {
             try {
