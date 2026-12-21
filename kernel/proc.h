@@ -209,6 +209,36 @@ int shed_tier(const char* path, long pct, const ShedLevels& levels);
 // restartable widget, poster and wallpaper extensions. Zero leaves them alone.
 int shed_budget(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                 int early_appex);
+// What was shed, by path, so that one iOS starts again at once is not killed in a loop. The
+// extension that draws the wallpaper is in use while it shows: shed, it comes straight back, and
+// killing it every 20 s for as long as memory stays low costs its whole launch each time and
+// gives nothing back. Each time a path is shed again soon after its wait ended, the wait doubles
+// (20 s up to 640 s); one that stayed away as long again starts over. Idle ones, which do not
+// come back, are shed as before, and below severe_pct the wait is 20 s whatever the history.
+// For one thread (pid 1's).
+class ShedHistory {
+ public:
+  static constexpr int64_t kBaseNs = 20000000000LL;
+  static constexpr int kMaxDoublings = 5;
+  // How long a path shed `again` times in a row is left alone.
+  static constexpr int64_t wait_ns(int again) {
+    return kBaseNs << (again < 0 ? 0 : again > kMaxDoublings ? kMaxDoublings : again);
+  }
+  // Whether path may be shed at now_ns.
+  bool may_shed(const char* path, int64_t now_ns, bool severe) const;
+  // path was shed at now_ns.
+  void shed(const char* path, int64_t now_ns);
+
+ private:
+  static constexpr int kCap = 512;  // more than the 320 a severe shortage sheds in 20 s
+  struct Entry {
+    uint64_t hash;  // 0: free
+    int64_t at_ns;
+    int again;
+  };
+  static uint64_t hash(const char* path);
+  Entry entries_[kCap] = {};
+};
 // The host pids of the guest processes that run (up to cap). Returns how many.
 int host_pids(int32_t* out, int cap);
 inline constexpr int kMaxProcs = 512;
