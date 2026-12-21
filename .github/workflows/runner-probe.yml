@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Probe: does a GitHub-hosted macOS runner have the Xcode and iOS SDK that the iOS side of the build needs
+# (guest/camera and the other guest parts are built with `xcrun -sdk iphoneos clang -miphoneos-version-min=27.0`)?
+# Read-only: it prints versions and builds nothing.
+name: runner-probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/dreamy-darwin-6f55fd]
+    paths: ['.github/workflows/runner-probe.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: Host
+        run: |
+          uname -m
+          sw_vers
+      - name: Xcode
+        run: |
+          xcode-select -p
+          xcodebuild -version
+          ls /Applications | grep -i xcode || true
+      - name: SDKs
+        run: |
+          xcodebuild -showsdks
+          echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-version 2>&1)"
+          echo "macosx SDK: $(xcrun --sdk macosx --show-sdk-version 2>&1)"
+      - name: Can it target iOS 27?
+        run: |
+          printf 'int main(void){return 0;}\n' > t.c
+          xcrun -sdk iphoneos clang -arch arm64e -miphoneos-version-min=27.0 t.c -o t && echo "COMPILE iphoneos arm64e min 27.0: OK" || echo "COMPILE iphoneos arm64e min 27.0: FAILED"
