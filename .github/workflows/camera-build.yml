@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Builds the iOS-side camera provider (guest/camera -> ISP.mediacapture, arm64e) on a hosted macOS runner and
+# keeps it as an artifact. Same command as scripts/build-camera.sh.
+name: camera-build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/dreamy-darwin-6f55fd]
+    paths: ['.github/workflows/camera-build.yml', 'guest/camera/**', 'scripts/build-camera.sh']
+
+permissions:
+  contents: read
+
+jobs:
+  camera:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+      - name: Build ISP.mediacapture
+        run: scripts/build-camera.sh
+      - name: Inspect
+        run: |
+          ls -l build/camera/ISP.mediacapture
+          file build/camera/ISP.mediacapture
+          lipo -info build/camera/ISP.mediacapture
+          shasum -a 256 build/camera/ISP.mediacapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ISP.mediacapture
+          path: build/camera/ISP.mediacapture
