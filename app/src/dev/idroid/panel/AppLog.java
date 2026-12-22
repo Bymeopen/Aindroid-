@@ -162,11 +162,16 @@ final class AppLog {
     }
 
     static OutputStream openDownload(Context c, String name, String mime) {
+        return openDownload(c, DOWNLOAD_DIR, name, mime);
+    }
+
+    /** As above in Download/SUBDIR (for example "aindroid/firmware"). */
+    static OutputStream openDownload(Context c, String subdir, String name, String mime) {
         try {
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + DOWNLOAD_DIR);
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + subdir);
             Uri u = c.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             return u == null ? null : c.getContentResolver().openOutputStream(u);
         } catch (IOException | RuntimeException e) {

@@ -1623,6 +1623,9 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(g, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
                     prefs.getBoolean(CameraLink.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());
+            ui.switchRow(g, getString(R.string.firmware_backup), getString(R.string.firmware_backup_detail),
+                    prefs.getBoolean(FirmwareBackup.ENABLED, true),
+                    (button, checked) -> prefs.edit().putBoolean(FirmwareBackup.ENABLED, checked).apply());
             if (GuestFiles.hasAsset(this, "assets/camera-x/ISP.mediacapture"))
                 ui.switchRow(g, getString(R.string.camera_ios_x), getString(R.string.camera_ios_x_detail),
                         prefs.getBoolean(CameraLink.IOS_X, false),

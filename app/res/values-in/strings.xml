@@ -12,7 +12,6 @@
     <string name="next">Berikutnya</string>
     <string name="back">Kembali</string>
     <string name="retry">Periksa lagi</string>
-
     <string name="welcome_title">Selamat datang di iDroid</string>
     <string name="welcome_body">iDroid menjalankan iOS, sistem operasi untuk iPhone, di dalam aplikasi ini.</string>
     <string name="welcome_note">Firmware diunduh dari server Apple dan disiapkan sekali saja; Anda dapat meninggalkan aplikasi selama proses ini. Firmware adalah perangkat lunak milik Apple: dengan mengunduhnya, Anda setuju menggunakannya sesuai lisensi Apple.</string>
@@ -20,7 +19,6 @@
     <string name="welcome_choose">Pilih sistem yang ingin dijalankan. Sistem lainnya dapat ditambahkan nanti melalui Pengaturan.</string>
     <string name="welcome_download">Unduhan %1$s</string>
     <string name="welcome_installed">terinstal</string>
-
     <string name="device_title">Perangkat ini</string>
     <string name="device_body">iOS berjalan langsung di prosesor perangkat ini. Sistem ini memerlukan:</string>
     <string name="device_cpu">Prosesor</string>
@@ -42,7 +40,6 @@
     <string name="device_storage_local">%1$s tersedia: cukup untuk menginstal dari IPSW di ponsel. Mengunduhnya memerlukan %2$s.</string>
     <string name="device_storage_installed">%1$s tersedia (firmware sudah terinstal)</string>
     <string name="device_unsupported">Perangkat ini tidak dapat menjalankan iOS.</string>
-
     <string name="gpu_title">Grafis</string>
     <string name="gpu_body">iOS merender grafis dengan GPU perangkat ini. Perangkat yang GPU-nya tidak dapat melakukannya tidak didukung.</string>
     <string name="gpu_checking">Memeriksa GPU…</string>
@@ -59,7 +56,6 @@
     <string name="gpu_refused">GPU tidak dapat merender untuk iOS: iOS akan merender di prosesor (lebih lambat).</string>
     <string name="gpu_detail_missing">Detail pemeriksaan GPU tidak tercatat.</string>
     <string name="gpu_copy">Salin</string>
-
     <string name="background_title">Berjalan di latar belakang</string>
     <string name="background_body">iOS terdiri dari ratusan proses. Android menghentikan proses tambahan suatu aplikasi di atas 32 (batas “phantom process”) kecuali batas itu dicabut. Jika itu terjadi, iOS ikut berhenti.</string>
     <string name="phantom_item">Batas proses turunan</string>
@@ -84,7 +80,6 @@
     <string name="battery_on">Aktif: Android dapat menghentikan unduhan atau iOS di latar belakang</string>
     <string name="battery_allow">Izinkan berjalan di latar belakang</string>
     <string name="vendor_hint">Pada beberapa ponsel (Xiaomi, Huawei, OPPO, vivo…), izinkan juga iDroid untuk mulai otomatis dan berjalan di latar belakang di pengaturan aplikasi sistem.</string>
-
     <string name="firmware_title">Firmware iOS</string>
     <string name="firmware_body">%5$s %1$s (%2$s) untuk %3$s, dari server Apple: unduhan %4$s, hanya bagian yang digunakan iDroid.</string>
     <string name="firmware_installed">Firmware sudah terinstal.</string>
@@ -126,18 +121,14 @@
     <string name="staging_cleared">File instalasi sementara dibersihkan.</string>
     <string name="staging_changed">Perangkat yang dipilih atau instalasinya berubah. Tidak ada yang dihapus.</string>
     <string name="staging_failed">Sebagian file sementara masih tersisa. Coba bersihkan lagi.</string>
-
-
     <string name="first_boot_title">Memulai pertama kali</string>
     <string name="first_boot_body">Saat pertama dimulai, iOS membangun registri aplikasi dan Layar Utamanya. Butuh <b>sekitar satu menit</b>. Selanjutnya akan lebih cepat.\n\n• Biarkan iDroid tetap terbuka dan layar menyala. Jangan geser iDroid dari daftar aplikasi terbaru, karena penyiapan bisa terhenti.\n• Lebih baik sambil mengisi daya karena prosesor bekerja keras.\n• Gestur kembali Android dari tepi kiri berfungsi sebagai gestur kembali di iOS. Tombol volume berfungsi sebagai tombol volume iPhone.</string>
     <string name="first_boot_body_mac">Saat pertama dimulai, macOS melakukan boot ke LoginWindow dan membangun sesi desktop. Butuh <b>sekitar satu menit</b>. Selanjutnya akan lebih cepat.\n\n• Masuk di LoginWindow dengan akun <b>darwin</b> dan kata sandi awal <b>darwin</b>.\n• Sentuhan bekerja langsung di layar secara bawaan. Tarik ke bawah (atau ketuk) tab kecil di bagian tengah atas untuk membuka bilah Mac dan beralih seketika antara mode sentuh langsung dan mode <b>Trackpad</b> (satu jari menggerakkan kursor, ketuk untuk klik, tahan setengah detik lalu geser untuk menyeret, dua jari untuk klik kanan atau menggulir).\n• Buka keyboard Android dan tombol pengubah Mac dari bilah atas atau tombol mengambang <b>⌨</b> di pojok kanan bawah (dapat disembunyikan di Pengaturan).\n• Biarkan iDroid tetap terbuka dan layar menyala. Lebih baik sambil mengisi daya karena prosesor bekerja keras.</string>
     <string name="first_boot_start">Mulai iOS</string>
     <string name="first_boot_no_firmware">Firmware belum terinstal.</string>
-
     <string name="minutes">%1$d mnt</string>
     <string name="hours_minutes">%1$d jam %2$d mnt</string>
     <string name="seconds">kurang dari semenit</string>
-
     <string name="notification_channel">Unduhan firmware</string>
     <string name="notification_title">Mengunduh firmware iOS</string>
     <!-- Installing an IPA file shared to iDroid or opened with it (InstallActivity, Installer). -->
@@ -175,13 +166,11 @@
     <string name="ipa_no_space">Penyimpanan tidak cukup: diperlukan %1$s, tersedia %2$s.</string>
     <string name="ipa_phone_only">Aplikasi hanya dapat diinstal di iPhone atau iPad: beralihlah ke salah satunya di Pengaturan terlebih dahulu.</string>
     <string name="ipa_read_failed">Tidak dapat membaca %1$s.</string>
-
     <string name="pad_zoom_guest">Gunakan dua jari di iPadOS</string>
     <string name="pad_zoom_panel">Gunakan dua jari untuk memperbesar layar iPad</string>
     <string name="settings_pad_zoom">Zoom panel</string>
     <string name="settings_pad_zoom_on">Dua jari memperbesar dan menggeser layar iPad. Matikan untuk memberikan cubit ke iPadOS</string>
     <string name="settings_pad_zoom_off">Dua jari diteruskan ke iPadOS sebagai cubit. Nyalakan untuk memperbesar dan menggeser layar iPad</string>
-
     <string name="local_open">Buka IPSW lokal</string>
     <string name="local_install">Menyiapkan dari IPSW lokal</string>
     <string name="local_cancel">Batalkan persiapan</string>
@@ -341,7 +330,6 @@
     <string name="update_latest">Versi %1$s sudah terbaru</string>
     <string name="update_available">Versi %1$s tersedia</string>
     <string name="update_failed">Tidak dapat memeriksa: %1$s</string>
-
     <string name="diag_title">Diagnostik boot dan layar</string>
     <string name="boot_preparing">Menyiapkan iOS · %1$d dtk</string>
     <string name="boot_panel">Menunggu panel · %1$d dtk</string>
@@ -424,4 +412,7 @@
     <string name="applog_full_done">Tersimpan di Unduhan/aindroid: %1$s</string>
     <string name="applog_cam">Data kamera (TXT)</string>
     <string name="camera_ios_x">Komponen kamera iOS (uji)</string>
-    <string name="camera_ios_x_detail">Memakai komponen kamera iOS percobaan yang juga melaporkan properti yang diatur iOS (ketuk-untuk-fokus, eksposur) ke log. Mati secara bawaan. Berlaku saat iOS dimulai lagi.</string>\n</resources>
+    <string name="camera_ios_x_detail">Memakai komponen kamera iOS percobaan yang juga melaporkan properti yang diatur iOS (ketuk-untuk-fokus, eksposur) ke log. Mati secara bawaan. Berlaku saat iOS dimulai lagi.</string>
+    <string name="firmware_backup">Cadangkan firmware yang diunduh</string>
+    <string name="firmware_backup_detail">Segera setelah firmware diunduh, menyalinnya ke Unduhan/aindroid/firmware agar pemasangan ulang tidak perlu mengunduh lagi. Butuh ruang kosong untuk salinan ditambah pemasangan.</string>
+</resources>

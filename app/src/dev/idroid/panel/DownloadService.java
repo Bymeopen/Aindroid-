@@ -124,6 +124,8 @@ public final class DownloadService extends Service {
                     if (!FirmwareDownload.downloaded(this)) d.run();
                     else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
                     if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
+                        // A copy for later reinstalls, before the install uses the files (FirmwareBackup).
+                        if (!cancelled) FirmwareBackup.run(this);
                         installing = new FirmwareInstall(this);
                         if (!cancelled) installing.run();
                     }
