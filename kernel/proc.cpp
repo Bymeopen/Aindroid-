@@ -1703,10 +1703,13 @@ bool is_early_shed_appex(const char* path) {
   const size_t appex = gp.find(".appex/");
   if (appex == std::string_view::npos || is_webkit_helper(gp)) return false;
   // macOS WallpaperAgent keeps these providers attached to the desktop. It does
-  // not request them again after a kill, leaving a gray desktop. Give them the
-  // interactive extension threshold even during a burst of widget launches.
+  // not request them again after a kill, leaving a gray desktop. On iOS,
+  // PhotosPosterProvider.appex serves interactive photo-wallpaper selection and
+  // editing as well as active custom photo wallpapers. Give them the interactive
+  // extension threshold even during a burst of widget launches.
   if (gp.starts_with("/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/") ||
-      gp.starts_with("/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/"))
+      gp.starts_with("/System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/") ||
+      gp.starts_with("/System/Library/ExtensionKit/Extensions/PhotosPosterProvider.appex/"))
     return false;
   const size_t slash = gp.rfind('/', appex);
   const std::string_view bundle =
