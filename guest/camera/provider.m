@@ -382,6 +382,37 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
   }
   return *out ? 0 : -12784;
 }
+/* Debug channel to the app (message code 9): the name and value of every property iOS sets on a stream that this
+   provider does not handle itself, so that tap to focus and exposure can be mapped to Camera2. A message is
+   9, a 16-bit length, then UTF-8 text (at most 500 bytes). At most 600 per process; never blocks. */
+static volatile uint32_t g_reportedProperties;
+static void report_property(struct StreamState *state, CFStringRef k,
+                            CFTypeRef v) {
+  if (g_reportedProperties >= 600 || !state->lockInit) return;
+  pthread_mutex_lock(&state->lock);
+  int fd = state->control ? state->control - 1 : -1;
+  pthread_mutex_unlock(&state->lock);
+  if (fd < 0) return;
+  CFStringRef d = v ? CFCopyDescription(v) : NULL;
+  NSString *text = [NSString stringWithFormat:@"%@ = %@", (NSString *)k,
+                                              d ? (NSString *)d : @"(null)"];
+  if (d) CFRelease(d);
+  text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+  NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+  size_t n = bytes.length > 500 ? 500 : bytes.length;
+  uint8_t msg[3 + 500];
+  msg[0] = 9;
+  msg[1] = (uint8_t)(n & 0xff);
+  msg[2] = (uint8_t)((n >> 8) & 0xff);
+  memcpy(msg + 3, bytes.bytes, n);
+  g_reportedProperties++;
+  ssize_t w;
+  do {
+    w = send(fd, msg, 3 + n, MSG_DONTWAIT);
+  } while (w < 0 && errno == EINTR);
+  if (w != (ssize_t)(3 + n)) g_reportedProperties = 600; /* stop at the first short write */
+}
+
 static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   if (CFEqual(k, CFSTR("FormatIndex")))
     return [(NSNumber *)v intValue] == 0 ? 0 : -12784;
@@ -402,6 +433,10 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
     pthread_mutex_unlock(&state->lock);
     return err;
   }
+  if (!CFEqual(k, CFSTR("VideoOutputsEnabled")) &&
+      !CFEqual(k, CFSTR("VideoOutputHandlers")) &&
+      !CFEqual(k, CFSTR("VideoOutputConfigurations")))
+    report_property(state, k, v);
   id old = nil;
   pthread_mutex_lock(&state->lock);
   if (!state->properties)

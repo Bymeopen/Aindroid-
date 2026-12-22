@@ -423,4 +423,5 @@
     <string name="applog_full_working">Mengumpulkan semuanya...</string>
     <string name="applog_full_done">Tersimpan di Unduhan/aindroid: %1$s</string>
     <string name="applog_cam">Data kamera (TXT)</string>
-</resources>
+    <string name="camera_ios_x">Komponen kamera iOS (uji)</string>
+    <string name="camera_ios_x_detail">Memakai komponen kamera iOS percobaan yang juga melaporkan properti yang diatur iOS (ketuk-untuk-fokus, eksposur) ke log. Mati secara bawaan. Berlaku saat iOS dimulai lagi.</string>\n</resources>

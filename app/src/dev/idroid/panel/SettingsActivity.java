@@ -1623,6 +1623,10 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(g, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
                     prefs.getBoolean(CameraLink.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraLink.ENABLED, checked).apply());
+            if (GuestFiles.hasAsset(this, "assets/camera-x/ISP.mediacapture"))
+                ui.switchRow(g, getString(R.string.camera_ios_x), getString(R.string.camera_ios_x_detail),
+                        prefs.getBoolean(CameraLink.IOS_X, false),
+                        (button, checked) -> prefs.edit().putBoolean(CameraLink.IOS_X, checked).apply());
             if (prefs.getBoolean(CameraLink.HAS_WIDE, false))
                 ui.switchRow(g, getString(R.string.camera_wide), getString(R.string.camera_wide_detail),
                         prefs.getBoolean(CameraLink.PREFER_WIDE, false),

@@ -46,6 +46,8 @@ import dev.idroid.panel.CameraSelection.Request;
 final class CameraLink implements Closeable {
     static final String ENABLED = "iphone_camera_enabled";
     static final String HAS_WIDE = "camera_has_ultra_wide";
+    /** Settings switch: use the experimental iOS camera component (assets/camera-x) that reports iOS properties. */
+    static final String IOS_X = "camera_ios_x";
     static final String PREFER_WIDE = "iphone_prefer_ultra_wide";
     static final int REQUEST = 71;
     private final Activity activity;
@@ -172,8 +174,12 @@ final class CameraLink implements Closeable {
             }
             Client active = client;
             activity.runOnUiThread(() -> startWhenAllowed(active));
-            while (in.read() == 1)
-                handler.post(() -> captureStill(active));
+            for (int code; (code = in.read()) >= 0; ) {
+                if (code == CameraProtocol.STILL) handler.post(() -> captureStill(active));
+                else if (code == CameraProtocol.PROPERTY)
+                    Log.i("iDroidCamera", "guest property: " + CameraProtocol.readProperty(in));
+                else break;
+            }
         } catch (IOException e) {
             if (!closed) Log.w("iDroidCamera", "Capture connection closed", e);
         } finally {

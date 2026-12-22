@@ -170,6 +170,12 @@ if [ -f build/camera/ISP.mediacapture ]; then
 else
   echo "build-apk.sh: no build/camera/ISP.mediacapture: guest camera unavailable"
 fi
+# Optional experimental camera component (CI build of guest/camera): CAMERA_X=/path/ISP.mediacapture
+if [ -n "${CAMERA_X:-}" ] && [ -f "$CAMERA_X" ]; then
+  mkdir -p "$O/assets/camera-x"
+  cp "$CAMERA_X" "$O/assets/camera-x/ISP.mediacapture"
+  (cd "$O" && zip -q base.apk assets/camera-x/ISP.mediacapture)
+fi
 # The speaker's driver (scripts/build-audio.sh), which the app puts into the root at every boot
 # (app/src/.../GuestFiles.java).
 if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then

@@ -298,7 +298,11 @@ final class GuestFiles {
 
     private static void camera(Context c, File root) {
         File staging = new File(c.getFilesDir(), "camera-provider");
-        if (copyCached(c, "assets/camera/", staging) == 0) return;
+        // The experimental component (assets/camera-x, built in CI) only when its switch is on and the APK has it.
+        String cameraAssets = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraLink.IOS_X, false)
+                && hasAsset(c, "assets/camera-x/ISP.mediacapture") ? "assets/camera-x/" : "assets/camera/";
+        // Not cached by stamp: switching back must restore the other component.
+        if (copy(c, cameraAssets, staging, false) == 0) return;
         try {
             // With a "Back Ultra Wide Camera": the back camera at its widest zoom (0.6x on a Galaxy S24 Ultra).
             org.json.JSONObject lenses = CameraLink.capabilities(c);
@@ -519,6 +523,15 @@ final class GuestFiles {
         } catch (IOException e) {
             Log.w(TAG, "cannot install " + prefix, e);
             return 0;
+        }
+    }
+
+    /** Whether this APK carries the asset (an APK built without the experimental component does not). */
+    static boolean hasAsset(Context c, String name) {
+        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
+            return apk.getEntry(name) != null;
+        } catch (IOException e) {
+            return false;
         }
     }
 
