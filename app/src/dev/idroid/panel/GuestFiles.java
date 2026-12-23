@@ -296,21 +296,12 @@ final class GuestFiles {
         }
     }
 
-    private static void camera(Context c, File root) {
-        File staging = new File(c.getFilesDir(), "camera-provider");
-        // The experimental component (assets/camera-x, built in CI) only when its switch is on and the APK has it.
-        String cameraAssets = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraLink.IOS_X, true)
-                && hasAsset(c, "assets/camera-x/ISP.mediacapture") ? "assets/camera-x/" : "assets/camera/";
-        // Not cached by stamp: switching back must restore the other component.
-        if (copy(c, cameraAssets, staging, false) == 0) return;
-        try {
-            // With a "Back Ultra Wide Camera": the back camera at its widest zoom (0.6x on a Galaxy S24 Ultra).
-            org.json.JSONObject lenses = CameraLink.capabilities(c);
-            c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit()
-                    .putBoolean(CameraLink.HAS_WIDE, lenses.has(CameraLink.ULTRA_WIDE)).apply();
-            android.util.Log.i("iDroid", "camera inventory for iOS: " + lenses + " (ultra wide: " + lenses.has(CameraLink.ULTRA_WIDE) + ")");
-            File inventory = new File(c.getFilesDir(), "camera-capabilities.json");
-            android.util.AtomicFile file = new android.util.AtomicFile(inventory);
+    // A transient Camera2 failure leaves the installed ISP usable. Rebuild its profile
+    // with the last lens inventory so a microphone setting change still takes effect.
+    static ProcessBuilder cameraCommand(File fwprep, File root, File provider, File inventory,
+                                        org.json.JSONObject lenses, boolean microphone) throws IOException {
+        android.util.AtomicFile file = new android.util.AtomicFile(inventory);
+        if (lenses != null && lenses.length() != 0) {
             FileOutputStream out = file.startWrite();
             try {
                 out.write(lenses.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -319,17 +310,46 @@ final class GuestFiles {
                 file.failWrite(out);
                 throw e;
             }
-            if (lenses.length() == 0) return;
-            File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
-            Process p = new ProcessBuilder(fwprep.getPath(), "camera", root.getPath(),
-                    new File(staging, "ISP.mediacapture").getPath(), inventory.getPath())
-                    .redirectErrorStream(true)
+        } else if (!new File(root, "System/Library/MediaCapture/ISP.mediacapture").isFile()
+                || !inventory.isFile()) {
+            return null;
+        }
+        ProcessBuilder camera = new ProcessBuilder(fwprep.getPath(), "camera", root.getPath(),
+                provider.getPath(), inventory.getPath());
+        if (microphone) camera.command().add("-microphone");
+        return camera;
+    }
+
+    private static void camera(Context c, File root) {
+        File staging = new File(c.getFilesDir(), "camera-provider");
+        // The experimental component (assets/camera-x, built in CI) only when its switch is on and the APK has it.
+        String cameraAssets = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraLink.IOS_X, true)
+                && hasAsset(c, "assets/camera-x/ISP.mediacapture") ? "assets/camera-x/" : "assets/camera/";
+        // Not cached by stamp: switching back must restore the other component.
+        if (copy(c, cameraAssets, staging, false) == 0) return;
+        org.json.JSONObject lenses = null;
+        try {
+            lenses = CameraLink.capabilities(c);
+            android.util.Log.i("iDroid", "camera inventory for iOS: " + lenses + " (ultra wide: " + lenses.has(CameraLink.ULTRA_WIDE) + ")");
+            if (lenses.length() != 0) {
+                c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit()
+                        .putBoolean(CameraLink.HAS_WIDE, lenses.has(CameraLink.ULTRA_WIDE)).apply();
+            }
+        } catch (android.hardware.camera2.CameraAccessException | org.json.JSONException | SecurityException e) {
+            Log.w(TAG, "Cannot refresh camera inventory", e);
+        }
+        try {
+            ProcessBuilder camera = cameraCommand(new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so"),
+                    root, new File(staging, "ISP.mediacapture"), new File(c.getFilesDir(), "camera-capabilities.json"),
+                    lenses, MicLink.available(c));
+            if (camera == null) return;
+            Process p = camera.redirectErrorStream(true)
                     .redirectOutput(new File(c.getFilesDir(), "fwprep-camera.log")).start();
             if (!BootWait.exited(p, 30)) {
                 p.destroyForcibly();
                 Log.w(TAG, "Camera preparation timed out");
             } else if (p.exitValue() != 0) Log.w(TAG, "Camera preparation failed (files/fwprep-camera.log)");
-        } catch (IOException | android.hardware.camera2.CameraAccessException | org.json.JSONException | SecurityException e) {
+        } catch (IOException | SecurityException e) {
             Log.w(TAG, "Cannot prepare camera", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

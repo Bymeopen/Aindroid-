@@ -18,6 +18,8 @@
 #include <unistd.h>
 
 #include "base.h"
+#include "controls.h"
+#include "nv12.h"
 
 extern bool cameraEncoderStarting(void);
 
@@ -368,9 +370,13 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
       @"SupportedPixelFormats" : @[ @0x34323076, @0x34323066 ]
     };
     if (fmt) {
+      // Keep NV12 first and leave the JPEG/still branch's formats alone.
+      NSMutableDictionary *video = [output mutableCopy];
+      video[@"SupportedPixelFormats"] = [output[@"SupportedPixelFormats"]
+          arrayByAddingObject:@(kCVPixelFormatType_32BGRA)];
       *out = CFRetain((CFTypeRef) @[ @{
         @"SupportedOutputs" :
-            @{@"PrimaryScaler" : output, @"StillImage" : output},
+            @{@"PrimaryScaler" : video, @"StillImage" : output},
         @"SensorWidth" : @(state->width),
         @"SensorHeight" : @(state->height),
         @"FormatDescription" : (id)fmt,
@@ -380,6 +386,7 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
         // Round up to whole microseconds; Fig caps it at exactly 1/minFrameRate.
         @"VideoMaxIntegrationTime" : @((1000000 + minFrameRate - 1) / minFrameRate)
       } ]);
+      [video release];
       CFRelease(fmt);
     }
   }
@@ -394,19 +401,12 @@ enum { kMaxReports = 400, kMaxPending = 200 };
 static pthread_mutex_t g_reportLock = PTHREAD_MUTEX_INITIALIZER; /* taken after a stream's lock */
 static NSMutableArray *g_pendingReports;
 static uint32_t g_reports;
-/* With g_reportLock held. A message once begun is finished, or the app would take the shutter's byte for text. */
-static void send_report(int fd, NSString *text) {
-  if (g_reports >= kMaxReports) return;
-  NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
-  size_t n = bytes.length > 500 ? 500 : bytes.length, done = 0;
-  uint8_t msg[3 + 500];
-  msg[0] = 9;
-  msg[1] = (uint8_t)(n & 0xff);
-  msg[2] = (uint8_t)((n >> 8) & 0xff);
-  memcpy(msg + 3, bytes.bytes, n);
-  g_reports++;
-  while (done < 3 + n) {
-    ssize_t w = send(fd, msg + done, 3 + n - done, MSG_DONTWAIT);
+/* With the stream's lock held. A message once begun is finished, or the app would take the next one's bytes for its
+   rest. False when it did not go: the socket is full or gone. */
+static bool send_message(int fd, const uint8_t *msg, size_t length) {
+  size_t done = 0;
+  while (done < length) {
+    ssize_t w = send(fd, msg + done, length - done, MSG_DONTWAIT);
     if (w > 0) {
       done += (size_t)w;
     } else if (w < 0 && errno == EINTR) {
@@ -418,7 +418,20 @@ static void send_report(int fd, NSString *text) {
       break;
     }
   }
-  if (done != 3 + n) g_reports = kMaxReports; /* the socket is full or gone: no more this session */
+  return done == length;
+}
+/* With g_reportLock held too. */
+static void send_report(int fd, NSString *text) {
+  if (g_reports >= kMaxReports) return;
+  NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+  size_t n = bytes.length > 500 ? 500 : bytes.length;
+  uint8_t msg[3 + 500];
+  msg[0] = 9;
+  msg[1] = (uint8_t)(n & 0xff);
+  msg[2] = (uint8_t)((n >> 8) & 0xff);
+  memcpy(msg + 3, bytes.bytes, n);
+  g_reports++;
+  if (!send_message(fd, msg, 3 + n)) g_reports = kMaxReports; /* the socket is full or gone: no more this session */
 }
 static void report_text(struct StreamState *state, NSString *text) {
   if (!state->lockInit) return;
@@ -434,6 +447,29 @@ static void report_text(struct StreamState *state, NSString *text) {
   }
   pthread_mutex_unlock(&g_reportLock);
   pthread_mutex_unlock(&state->lock);
+}
+void cameraNote(NSString *text) {
+  pthread_mutex_lock(&g_reportLock);
+  if (!g_pendingReports) g_pendingReports = [[NSMutableArray alloc] init];
+  if (g_pendingReports.count < kMaxPending) [g_pendingReports addObject:text];
+  pthread_mutex_unlock(&g_reportLock);
+}
+/* The stream that runs: set and cleared with its lock held, while its pump holds a reference. */
+static pthread_mutex_t g_activeLock = PTHREAD_MUTEX_INITIALIZER; /* taken after a stream's lock */
+static CFTypeRef g_active;
+static struct StreamState *g_activeState;
+void cameraSendControl(const struct CameraControl *control) {
+  pthread_mutex_lock(&g_activeLock);
+  CFTypeRef stream = g_active ? CFRetain(g_active) : NULL;
+  struct StreamState *state = g_activeState;
+  pthread_mutex_unlock(&g_activeLock);
+  if (!stream) return;
+  uint8_t msg[1 + sizeof(*control)] = {2};
+  memcpy(msg + 1, control, sizeof(*control));
+  pthread_mutex_lock(&state->lock);
+  if (state->control) (void)send_message(state->control - 1, msg, sizeof(msg));
+  pthread_mutex_unlock(&state->lock);
+  CFRelease(stream);
 }
 static NSString *describe_value(CFTypeRef v) {
   CFStringRef d = v ? CFCopyDescription(v) : NULL;
@@ -466,6 +502,7 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
     return torch_set_level(state, v);
   if (CFEqual(k, CFSTR("StillImageCaptureNow"))) {
     int err = -12780;
+    if (v) report_property(state, "photo", k, v);
     pthread_mutex_lock(&state->lock);
     if (state->control && state->hasStillOutput) {
       const uint8_t shutter = 1;
@@ -508,6 +545,12 @@ static int stop_stream(CFTypeRef stream) {
   state->torchGen++;
   int fd = state->control ? state->control - 1 : -1;
   state->control = 0;
+  pthread_mutex_lock(&g_activeLock);
+  if (g_activeState == state) {
+    g_active = NULL;
+    g_activeState = NULL;
+  }
+  pthread_mutex_unlock(&g_activeLock);
   // Close the torch descriptor without sending an explicit OFF so ikernel emits
   // ownership-aware RELEASE (preserving a flashlight turned back on from Android).
   int tfd = state->torchFd ? state->torchFd - 1 : -1;
@@ -549,12 +592,8 @@ static vImage_Error to_video_range(void *base, size_t width, size_t height,
   return vImageTableLookUp_Planar8(&plane, &plane, chroma ? colour : luma,
                                    kvImageNoFlags);
 }
-static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
-                      size_t height) {
-  if (CVPixelBufferGetPlaneCount(pixel) != 2 || CVPixelBufferLockBaseAddress(pixel, 0))
-    return false;
-  const size_t dstWidth = CVPixelBufferGetWidthOfPlane(pixel, 0);
-  const size_t dstHeight = CVPixelBufferGetHeightOfPlane(pixel, 0);
+static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, size_t height) {
+  const size_t dstWidth = planes[0].width, dstHeight = planes[0].height;
   size_t cropWidth = width, cropHeight = height;
   if (width * dstHeight > height * dstWidth)
     cropWidth = (height * dstWidth / dstHeight) & ~(size_t)1;
@@ -563,16 +602,14 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
   // NV12 shares one CbCr pair among four luma samples. Use the same even origin for both planes.
   const size_t left = ((width - cropWidth) / 2) & ~(size_t)1;
   const size_t top = ((height - cropHeight) / 2) & ~(size_t)1;
+  if (!cropWidth || !cropHeight) return false;
   vImage_Error err = kvImageNoError;
   for (size_t p = 0; p < 2 && !err; ++p) {
     size_t subsample = p ? 2 : 1;
     uint8_t *plane = p ? bytes + width * height : bytes;
     uint8_t *start = plane + (top / subsample) * width + left;
     vImage_Buffer src = {start, cropHeight / subsample, cropWidth / subsample, width};
-    vImage_Buffer dst = {CVPixelBufferGetBaseAddressOfPlane(pixel, p),
-                         CVPixelBufferGetHeightOfPlane(pixel, p),
-                         CVPixelBufferGetWidthOfPlane(pixel, p),
-                         CVPixelBufferGetBytesPerRowOfPlane(pixel, p)};
+    vImage_Buffer dst = planes[p];
     if (src.width == dst.width && src.height == dst.height) {
       for (size_t y = 0; y < src.height; ++y)
         memcpy((uint8_t *)dst.data + y * dst.rowBytes, start + y * width, cropWidth);
@@ -581,16 +618,27 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
               : vImageScale_Planar8(&src, &dst, NULL, kvImageNoFlags);
     }
   }
-  if (CVPixelBufferGetPixelFormatType(pixel) ==
-      kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
-    for (size_t p = 0; p < 2 && !err; ++p)
-      err = to_video_range(CVPixelBufferGetBaseAddressOfPlane(pixel, p),
-                           CVPixelBufferGetWidthOfPlane(pixel, p),
-                           CVPixelBufferGetHeightOfPlane(pixel, p),
-                           CVPixelBufferGetBytesPerRowOfPlane(pixel, p), p == 1);
-  CVPixelBufferUnlockBaseAddress(pixel, 0);
   return err == kvImageNoError;
 }
+
+static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size_t height) {
+  if (CVPixelBufferGetPlaneCount(pixel) != 2 || CVPixelBufferLockBaseAddress(pixel, 0))
+    return false;
+  vImage_Buffer planes[2];
+  for (size_t p = 0; p < 2; ++p)
+    planes[p] = (vImage_Buffer){CVPixelBufferGetBaseAddressOfPlane(pixel, p),
+                                 CVPixelBufferGetHeightOfPlane(pixel, p),
+                                 CVPixelBufferGetWidthOfPlane(pixel, p),
+                                 CVPixelBufferGetBytesPerRowOfPlane(pixel, p)};
+  bool ok = scale_nv12(planes, bytes, width, height);
+  if (ok && CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+    for (size_t p = 0; p < 2 && ok; ++p)
+      ok = to_video_range(planes[p].data, planes[p].width, planes[p].height, planes[p].rowBytes,
+                          p == 1) == kvImageNoError;
+  CVPixelBufferUnlockBaseAddress(pixel, 0);
+  return ok;
+}
+
 static bool read_all(int fd, void *out, size_t length) {
   uint8_t *p = out;
   while (length) {
@@ -608,6 +656,38 @@ struct FrameSize { uint32_t width, height; };
 static bool supported_size(struct FrameSize size) {
   return size.width >= 2 && size.height >= 2 && !((size.width | size.height) & 1) &&
          (uint64_t)size.width * size.height <= 4096 * 3072;
+}
+
+// A video-data output may request packed BGRA independently of the viewfinder.
+// Convert the wire planes directly at native size. Reuse one pump-local scratch
+// buffer for resized outputs so they use the same crop as the NV12 path.
+struct NV12Scratch { uint8_t *bytes; size_t capacity; };
+
+static bool fill_bgra(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size_t height,
+                      struct NV12Scratch *scratch) {
+  size_t w = CVPixelBufferGetWidth(pixel), h = CVPixelBufferGetHeight(pixel);
+  vImage_Buffer planes[2] = {{bytes, height, width, width},
+                             {bytes + width * height, height / 2, width / 2, width}};
+  if (w != width || h != height) {
+    if (w > UINT32_MAX || h > UINT32_MAX || !supported_size((struct FrameSize){w, h}))
+      return false;
+    size_t length = w * h * 3 / 2;
+    if (length > scratch->capacity) {
+      uint8_t *grown = realloc(scratch->bytes, length);
+      if (!grown) return false;
+      scratch->bytes = grown;
+      scratch->capacity = length;
+    }
+    uint8_t *data = scratch->bytes;
+    planes[0] = (vImage_Buffer){data, h, w, w};
+    planes[1] = (vImage_Buffer){data + w * h, h / 2, w / 2, w};
+    if (!scale_nv12(planes, bytes, width, height)) return false;
+  }
+  if (CVPixelBufferLockBaseAddress(pixel, 0)) return false;
+  // What the app sends is full range (to_video_range).
+  bool ok = nv12_to_bgra(planes, pixel, kvImage_YpCbCrToARGBMatrix_ITU_R_601_4, true);
+  CVPixelBufferUnlockBaseAddress(pixel, 0);
+  return ok;
 }
 
 // Fig supplies a handler and pool per enabled output. A video-data consumer
@@ -646,6 +726,7 @@ static NSArray *stream_outputs(NSDictionary *props, bool *hasStill, bool startin
 
 static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
   NSArray *outputs = nil;
+  struct NV12Scratch scratch = {0};
   struct StreamState *state = CMBaseObjectGetDerivedStorage(stream);
   uint8_t *buf = NULL;
   int count = 0;
@@ -654,6 +735,11 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
   state->pumpThread = pthread_self();
   state->hasPumpThread = true;
   active = (state->session == session && state->control != 0);
+  // Every frame's: which lens took it, in the names CMCapture reads for a photo's details.
+  NSMutableDictionary *metadata = [@{@"PortType" : (NSString *)port} mutableCopy];
+  id aperture = state->properties[@"LensFNumber"], focal = state->properties[@"FocalLength"];
+  if ([aperture isKindOfClass:[NSNumber class]]) metadata[@"Fnumber"] = aperture;
+  if ([focal isKindOfClass:[NSNumber class]]) metadata[@"FocalLength"] = focal;
   pthread_mutex_unlock(&state->lock);
 
   struct FrameSize sizes[2];
@@ -716,17 +802,21 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
                   NULL, pool, still ? NULL : (CFDictionaryRef)limits, &pixel))
             continue;  // a busy pool must not starve the other consumers
           OSType format = CVPixelBufferGetPixelFormatType(pixel);
-          if ((format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
-               format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) ||
-              !fill_nv12(pixel, buf + 8, frameWidth, frameHeight)) {
+          bool nv12 = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+                      format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+          bool filled = nv12 ? fill_nv12(pixel, buf + 8, frameWidth, frameHeight)
+                             : !still && format == kCVPixelFormatType_32BGRA &&
+                                   fill_bgra(pixel, buf + 8, frameWidth, frameHeight, &scratch);
+          if (!filled) {
             CVPixelBufferRelease(pixel);
             continue;
           }
-          CVBufferSetAttachment(pixel, kCVImageBufferYCbCrMatrixKey,
-                                kCVImageBufferYCbCrMatrix_ITU_R_601_4,
-                                kCVAttachmentMode_ShouldPropagate);
+          if (nv12)
+            CVBufferSetAttachment(pixel, kCVImageBufferYCbCrMatrixKey,
+                                  kCVImageBufferYCbCrMatrix_ITU_R_601_4,
+                                  kCVAttachmentMode_ShouldPropagate);
           CVBufferSetAttachment(pixel, CFSTR("MetadataDictionary"),
-                                (CFTypeRef) @{@"PortType" : (NSString *)port},
+                                (CFTypeRef)metadata,
                                 kCVAttachmentMode_ShouldPropagate);
           emit(pixel, pts);
           if (output == outputs.firstObject)
@@ -744,6 +834,8 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
     }
   }
   [outputs release];
+  [metadata release];
+  free(scratch.bytes);
   free(buf);
   close(fd);
   int staleControl = -1;
@@ -825,6 +917,10 @@ static int start_stream(CFTypeRef stream) {
   state->pumping = true;
   state->hasPumpThread = false;
   CFRetain(stream);
+  pthread_mutex_lock(&g_activeLock);
+  g_active = stream;
+  g_activeState = state;
+  pthread_mutex_unlock(&g_activeLock);
   pthread_mutex_lock(&g_reportLock);
   g_reports = 0;
   NSArray *early = g_pendingReports;
@@ -920,6 +1016,7 @@ static const struct Table dev_table = {NULL, &dev_base, device_methods};
 int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
                            CFTypeRef *out) {
   (void)deviceID;
+  cameraInstallControls();
   NSDictionary *profile = [NSDictionary dictionaryWithContentsOfFile:
       @"/System/Library/PrivateFrameworks/CMCapture.framework/D27/AVCaptureSession.plist"];
   NSMutableArray *streams = [NSMutableArray array];

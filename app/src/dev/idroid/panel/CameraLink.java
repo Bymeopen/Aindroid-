@@ -68,6 +68,8 @@ final class CameraLink implements Closeable {
         // told, as the streams deliver them (before rotation), for every camera opened after.
         String sentCameraId;
         Size sentPreview, sentStill;
+        /** What iOS set on this connection, kept while Android has the camera elsewhere. */
+        final CameraControls controls = new CameraControls();
         Client(LocalSocket socket, boolean front, boolean wide) {
             this.socket = socket;
             this.front = front;
@@ -182,7 +184,10 @@ final class CameraLink implements Closeable {
             activity.runOnUiThread(() -> startWhenAllowed(active));
             for (int code; (code = in.read()) >= 0; ) {
                 if (code == CameraProtocol.STILL) handler.post(() -> captureStill(active));
-                else if (code == CameraProtocol.PROPERTY)
+                else if (code == CameraProtocol.CONTROL) {
+                    CameraControls.Message m = CameraControls.Message.read(in);
+                    handler.post(() -> control(active, m));
+                } else if (code == CameraProtocol.PROPERTY)
                     Log.i("iDroidCamera", "guest property: " + CameraProtocol.readProperty(in));
                 else break;
             }
@@ -234,6 +239,7 @@ final class CameraLink implements Closeable {
         handler.removeCallbacks(retry);
         final int opened = generation;
         activeClient = client;
+        stops = client.controls.lastingStops;
         CameraManager manager = activity.getSystemService(CameraManager.class);
         if (manager == null) { disconnect(client.socket); return; }
         try {
@@ -698,6 +704,8 @@ final class CameraLink implements Closeable {
     private final CameraTap tap = new CameraTap();  // UI thread only
     /** Camera handler only: where a tap asked for focus and exposure, or null for the camera's own choice. */
     private MeteringRectangle[] metered;
+    /** Camera handler only: a setting of iOS's is on its way to the camera; a run of them goes as one. */
+    private boolean applying;
     private final Runnable unmeter = this::endMetering;
     private static final long METER_MS = 5000;
 
@@ -715,9 +723,9 @@ final class CameraLink implements Closeable {
             dragBase = stops;
             boolean video;
             synchronized (this) { video = !encoders.isEmpty(); }
-            dragging = adjustable && CameraTap.point(x, y, w, h, 90, video) != null;
+            dragging = adjustable && !client.controls.brightness && CameraTap.point(x, y, w, h, 90, video) != null;
         } else if (kind == 3) dragging = false;
-        if (kind == 2 && dragging && CameraTap.vertical(x - dragX, y - dragY, w)) {
+        if (kind == 2 && dragging && !client.controls.brightness && CameraTap.vertical(x - dragX, y - dragY, w)) {
             stops = CameraTap.stops(dragBase, dragY, y, h);
             handler.removeCallbacks(brightness);
             handler.postDelayed(brightness, 40);  // the last of a run of moves
@@ -725,6 +733,7 @@ final class CameraLink implements Closeable {
         if (tap.follow(kind, x, y, w, e.getEventTime())) handler.post(() -> {
             // Taps in quick succession would each start the scan again and none would end: the last one counts.
             handler.removeCallbacks(nextTap);
+            if (client.controls.taps) return;  // iOS sends its own
             nextTap = () -> meter(client, x, y, w, h);
             handler.postDelayed(nextTap, CameraRank.tapWait(android.os.SystemClock.uptimeMillis(), lastMeter, TAP_GAP_MS));
         });
@@ -745,7 +754,7 @@ final class CameraLink implements Closeable {
             Log.i("iDroidCamera", "brightness " + stops + " stops");
             if (metered == null) return;
             handler.removeCallbacks(unmeter);
-            handler.postDelayed(unmeter, 3 * METER_MS);
+            if (!activeClient.controls.stays()) handler.postDelayed(unmeter, 3 * METER_MS);
         } catch (CameraAccessException | RuntimeException e) {
             Log.w("iDroidCamera", "brightness not set", e);
         }
@@ -811,7 +820,7 @@ final class CameraLink implements Closeable {
             return true;
         }
         int n = CameraRank.photos(iso, boost);
-        if (n < 2 || plainOut > 0 || nightReady == null || current != client || activeClient != client || session == null || stillReader == null
+        if (n < 2 || client.controls.manual() || plainOut > 0 || nightReady == null || current != client || activeClient != client || session == null || stillReader == null
                 || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraNight.ENABLED, true)) return false;
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         ActivityManager am = activity.getSystemService(ActivityManager.class);
@@ -917,34 +926,134 @@ final class CameraLink implements Closeable {
         try {
             CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
             Integer mount = c.get(CameraCharacteristics.SENSOR_ORIENTATION);
-            android.graphics.Rect sensor = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
             float[] point = CameraTap.point(x, y, w, h, mount == null ? -1 : mount, video);
-            if (point == null || sensor == null) return;
+            if (point == null) return;
             // What is shown is the middle of what the camera sees.
             if (steady != null) for (int i = 0; i < 2; i++) point[i] = (float) (0.5 + (point[i] - 0.5) / CameraSteady.CROP);
-            int[] a = CameraTap.area(point, sensor.left, sensor.top, sensor.width(), sensor.height());
             stops = 0;
             adjustable = true;
-            metered = new MeteringRectangle[] {
-                    new MeteringRectangle(a[0], a[1], a[2], a[3], MeteringRectangle.METERING_WEIGHT_MAX - 1)};
+            focusAt(point, video ? "tap to focus, recording" : "tap to focus");
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w("iDroidCamera", "tap to focus failed", e);
+        }
+    }
+
+    /** The area around a point of the sensor, 0..1, or null where the camera does not tell its size. */
+    private MeteringRectangle[] area(float[] point) throws CameraAccessException {
+        android.graphics.Rect sensor = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId())
+                .get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        if (point == null || sensor == null) return null;
+        int[] a = CameraTap.area(point, sensor.left, sensor.top, sensor.width(), sensor.height());
+        return new MeteringRectangle[] {new MeteringRectangle(a[0], a[1], a[2], a[3], MeteringRectangle.METERING_WEIGHT_MAX - 1)};
+    }
+
+    private void focusAt(float[] point, String why) {
+        try {
+            MeteringRectangle[] at = area(point);
+            if (at == null) return;
+            metered = at;
             session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
             session.capture(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface(), CaptureRequest.CONTROL_AF_TRIGGER_START),
                     null, handler);
             lastMeter = android.os.SystemClock.uptimeMillis();
-            Log.i("iDroidCamera", "tap to focus: area " + java.util.Arrays.toString(a) + (video ? ", recording" : ""));
+            Log.i("iDroidCamera", why + ": area " + at[0].getRect());
             handler.removeCallbacks(unmeter);
-            handler.postDelayed(unmeter, METER_MS);
+            if (activeClient == null || !activeClient.controls.stays()) handler.postDelayed(unmeter, METER_MS);
         } catch (CameraAccessException | RuntimeException e) {
-            Log.w("iDroidCamera", "tap to focus failed", e);
+            Log.w("iDroidCamera", why + " failed", e);
             handler.removeCallbacks(unmeter);
             endMetering();
         }
     }
 
+    /** A focus or exposure setting iOS made itself. */
+    private void control(Client client, CameraControls.Message m) {
+        if (current != client) return;
+        CameraControls c = client.controls;
+        CameraControls.Todo todo = c.take(m, metered != null);
+        if (controlLogs++ < 400) Log.i("iDroidCamera", "iOS sets " + m + " -> " + todo);
+        if (m.op == CameraControls.BIAS && c.brightness) stops = m.value[0];
+        if (activeClient != client || session == null) return;  // kept for when it opens
+        switch (todo) {
+            case FOCUS:
+                if (!c.brightness) stops = 0;
+                adjustable = !client.front;
+                handler.removeCallbacks(nextTap);
+                float[] at = c.focus;
+                nextTap = () -> {
+                    if (activeClient == client && session != null) focusAt(sensorPoint(at), "iOS focuses");
+                };
+                handler.postDelayed(nextTap, CameraRank.tapWait(android.os.SystemClock.uptimeMillis(), lastMeter, TAP_GAP_MS));
+                break;
+            case RELEASE:
+                handler.removeCallbacks(unmeter);
+                endMetering();
+                break;
+            case APPLY:
+                if (c.stays()) handler.removeCallbacks(unmeter);
+                else if (metered != null) {
+                    handler.removeCallbacks(unmeter);
+                    handler.postDelayed(unmeter, m.op == CameraControls.BIAS ? 3 * METER_MS : METER_MS);
+                }
+                if (applying) break;
+                applying = true;
+                handler.postDelayed(applySettings, 30);
+                break;
+            default:
+        }
+    }
+    private int controlLogs;
+
+    private final Runnable applySettings = () -> {
+        applying = false;
+        if (session == null) return;
+        try {
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w("iDroidCamera", "iOS's setting not made", e);
+        }
+    };
+
+    /** Where on the sensor a point of the picture iOS gets is, or null when unknown. */
+    private float[] sensorPoint(float[] point) {
+        if (cameraRotation != null && cameraRotation != CaptureRequest.SCALER_ROTATE_AND_CROP_NONE) return null;
+        boolean video;
+        synchronized (this) { video = !encoders.isEmpty(); }
+        return CameraControls.onSensor(point, turned, video, steady != null ? CameraSteady.CROP : 1);
+    }
+
+    /** iOS's focus and exposure settings, over the camera's own. */
+    private void apply(CameraControls c, CaptureRequest.Builder builder) throws CameraAccessException {
+        CameraCharacteristics info = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+        Float nearest = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+        if (c.lens != null && nearest != null && nearest > 0
+                && offers(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, CaptureRequest.CONTROL_AF_MODE_OFF)) {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
+            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, CameraControls.dioptres(c.lens, nearest));
+        } else if (c.held && offers(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, CaptureRequest.CONTROL_AF_MODE_AUTO))
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);  // moves on a trigger only
+        if (c.exposure != null && regions(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) > 0) {
+            MeteringRectangle[] at = area(sensorPoint(c.exposure));
+            if (at != null) builder.set(CaptureRequest.CONTROL_AE_REGIONS, at);
+        }
+        android.util.Range<Integer> isos = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        android.util.Range<Long> times = info.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        if (c.manual() && isos != null && times != null
+                && offers(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, CaptureRequest.CONTROL_AE_MODE_OFF)) {
+            long time = times.clamp((long) (c.seconds * 1e9));
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+            builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, time);
+            builder.set(CaptureRequest.SENSOR_SENSITIVITY, isos.clamp(Math.round(c.iso)));
+            builder.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(33_333_333L, time));
+        } else if (c.locked) builder.set(CaptureRequest.CONTROL_AE_LOCK, true);
+    }
+
     /** Back to continuous focus and the camera's own exposure. */
     private void endMetering() {
         adjustable = false;
-        stops = 0;  // or a brightness set long ago would darken every photo after it
+        // Or a brightness set long ago would darken every photo after it; iOS's exposure dial stays as set.
+        stops = activeClient == null ? 0 : activeClient.controls.lastingStops;
+        if (activeClient != null) activeClient.controls.exposure = null;
         if (metered == null) return;
         metered = null;
         if (session == null) return;
@@ -987,6 +1096,7 @@ final class CameraLink implements Closeable {
             if (regions(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) > 0)
                 builder.set(CaptureRequest.CONTROL_AE_REGIONS, metered);
         }
+        if (activeClient != null) apply(activeClient.controls, builder);
         int brighter = compensation();
         if (brighter != 0) builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, brighter);
         if (trigger != CaptureRequest.CONTROL_AF_TRIGGER_IDLE) builder.set(CaptureRequest.CONTROL_AF_TRIGGER, trigger);
@@ -1437,7 +1547,7 @@ final class CameraLink implements Closeable {
         shots++;
         long now = android.os.SystemClock.uptimeMillis();
         // Continuous focus is on its way: have it finish and stay there for the photo.
-        if (CameraRank.scanning(afState) && metered == null && !focusLocked && trigger(CaptureRequest.CONTROL_AF_TRIGGER_START))
+        if (CameraRank.scanning(afState) && metered == null && !focusLocked && !client.controls.stays() && trigger(CaptureRequest.CONTROL_AF_TRIGGER_START))
             focusLocked = true;
         whenFocused(client, generation, now, now + FOCUS_WAIT_MS);
     }
@@ -1537,6 +1647,8 @@ final class CameraLink implements Closeable {
         metered = null;
         afState = null;
         stops = 0;
+        applying = false;
+        handler.removeCallbacks(applySettings);
         adjustable = false;
         handler.removeCallbacks(brightness);
         shots = 0;

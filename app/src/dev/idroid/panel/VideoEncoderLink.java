@@ -15,7 +15,6 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.concurrent.Semaphore;
 
@@ -90,12 +89,9 @@ final class VideoEncoderLink {
         submit(0);
         receive(0);
         MediaFormat output = codec.getOutputFormat();
-        byte[] sps = parameterSet(output, "csd-0", 7);
-        byte[] pps = parameterSet(output, "csd-1", 8);
-        out.writeInt(sps.length);
-        out.writeInt(pps.length);
-        out.write(sps);
-        out.write(pps);
+        byte[][] sets = AvcProtocol.encoderParameterSets(output.getByteBuffer("csd-0"), output.getByteBuffer("csd-1"));
+        for (byte[] set : sets) out.writeInt(set.length);
+        for (byte[] set : sets) out.write(set);
         // CameraLink bounds the handshake. A paused session can be idle for longer.
         socket.setSoTimeout(0);
         Log.i(TAG, codec.getName() + " ready " + width + "x" + height);
@@ -176,12 +172,5 @@ final class VideoEncoderLink {
         }
     }
 
-    private static byte[] parameterSet(MediaFormat format, String name, int type) throws IOException {
-        ByteBuffer data = format.getByteBuffer(name);
-        if (data == null || data.remaining() <= 4 || data.order(ByteOrder.BIG_ENDIAN).getInt() != 1 || (data.get(data.position()) & 31) != type)
-            throw new IOException("Invalid AVC " + name);
-        byte[] bytes = new byte[data.remaining()];
-        data.get(bytes);
-        return bytes;
     }
 }

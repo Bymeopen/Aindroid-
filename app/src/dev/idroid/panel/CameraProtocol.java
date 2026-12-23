@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 /** Messages the guest camera provider sends the app after its first byte (guest/camera/provider.m). */
 final class CameraProtocol {
     static final int STILL = 1;
+    /** A focus or exposure setting: a CameraControls.Message. */
+    static final int CONTROL = 2;
     /** A property iOS set that the provider does not handle: a 16-bit little-endian length, then UTF-8 text. */
     static final int PROPERTY = 9;
     private static final int MAX_TEXT = 1024;
