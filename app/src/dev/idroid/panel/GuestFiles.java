@@ -299,7 +299,7 @@ final class GuestFiles {
     private static void camera(Context c, File root) {
         File staging = new File(c.getFilesDir(), "camera-provider");
         // The experimental component (assets/camera-x, built in CI) only when its switch is on and the APK has it.
-        String cameraAssets = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraLink.IOS_X, false)
+        String cameraAssets = c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraLink.IOS_X, true)
                 && hasAsset(c, "assets/camera-x/ISP.mediacapture") ? "assets/camera-x/" : "assets/camera/";
         // Not cached by stamp: switching back must restore the other component.
         if (copy(c, cameraAssets, staging, false) == 0) return;

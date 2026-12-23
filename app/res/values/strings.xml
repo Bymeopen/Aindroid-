@@ -413,8 +413,8 @@
     <string name="applog_full_working">Collecting everything...</string>
     <string name="applog_full_done">Saved in Download/aindroid: %1$s</string>
     <string name="applog_cam">Camera data (TXT)</string>
-    <string name="camera_ios_x">iOS camera component (test)</string>
-    <string name="camera_ios_x_detail">Uses an experimental iOS camera component that also reports the properties iOS sets (tap to focus, exposure) to the log. Off by default. Applies the next time iOS starts.</string>
+    <string name="camera_ios_x">aiDroid iOS camera component</string>
+    <string name="camera_ios_x_detail">Fixes washed-out, clipped colours in photos and video, and logs the camera settings iOS asks for. On by default; turn off to use the original component. Applies the next time iOS starts.</string>
     <string name="firmware_backup">Back up downloaded firmware</string>
     <string name="firmware_backup_detail">Right after a firmware download, copies it to Download/aindroid/firmware so a reinstall needs no new download. Needs free space for the copy plus the installation.</string>
 </resources>

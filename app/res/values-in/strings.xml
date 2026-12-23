@@ -411,8 +411,8 @@
     <string name="applog_full_working">Mengumpulkan semuanya...</string>
     <string name="applog_full_done">Tersimpan di Unduhan/aindroid: %1$s</string>
     <string name="applog_cam">Data kamera (TXT)</string>
-    <string name="camera_ios_x">Komponen kamera iOS (uji)</string>
-    <string name="camera_ios_x_detail">Memakai komponen kamera iOS percobaan yang juga melaporkan properti yang diatur iOS (ketuk-untuk-fokus, eksposur) ke log. Mati secara bawaan. Berlaku saat iOS dimulai lagi.</string>
+    <string name="camera_ios_x">Komponen kamera iOS aiDroid</string>
+    <string name="camera_ios_x_detail">Memperbaiki warna pudar dan bagian terang yang habis pada foto dan video, serta mencatat pengaturan kamera yang diminta iOS. Aktif secara bawaan; matikan untuk memakai komponen asli. Berlaku saat iOS dimulai lagi.</string>
     <string name="firmware_backup">Cadangkan firmware yang diunduh</string>
     <string name="firmware_backup_detail">Segera setelah firmware diunduh, menyalinnya ke Unduhan/aindroid/firmware agar pemasangan ulang tidak perlu mengunduh lagi. Butuh ruang kosong untuk salinan ditambah pemasangan.</string>
 </resources>
