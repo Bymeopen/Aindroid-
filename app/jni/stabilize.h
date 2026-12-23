@@ -8,6 +8,8 @@ typedef struct Stab Stab;
 // NV12 frames of sw x sh are redrawn as w x h, of the same shape. Focal length in source pixels, the camera's x (right), y (down) and z (forward)
 // axes as rows in the sensors' coordinates, and how much the picture is enlarged to have edges to spare.
 Stab* stab_new(int sw, int sh, int w, int h, double focal, const double axes[9], double crop);
+// The threads that draw beside the caller, by their system ids; how many.
+int stab_threads(Stab* s, int* tids, int most);
 void stab_free(Stab* s);
 // The camera zoomed: the next frame's focal length, and the enlargement to draw it with. Both may change with every frame.
 void stab_zoom(Stab* s, double focal, double crop);

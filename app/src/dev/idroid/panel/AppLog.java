@@ -64,12 +64,18 @@ final class AppLog {
                     + " | pid " + Process.myPid() + " | started " + new Date() + "\n";
             Context app = c.getApplicationContext();
             // Every copy of a run's log is whole: the app's lines and the iOS side's, whichever file is sent.
-            java.io.Writer shared = writer(openDownload(app, f.getName()));
+            File last = newest(dir, f);
+            Uri copy = newDownload(app, DOWNLOAD_DIR, f.getName(), "text/plain");
+            Batches shared = copy == null ? null : new Batches(() -> app.getContentResolver().openOutputStream(copy, "wa"));
             Tee both = new Tee(writer(new FileOutputStream(f)), shared);
             both.write(header);
             both.flush();
             android.util.Log.i("iDroid", "app log: " + f.getName() + ", copy in Download/" + DOWNLOAD_DIR + ": "
                     + (shared != null ? "opened" : "UNAVAILABLE"));
+            batches = shared;
+            Thread keep = new Thread(() -> keep(app, last), "applog-copy");
+            keep.setDaemon(true);
+            keep.start();
             Thread t = new Thread(() -> record(f, both), "applog");
             t.setDaemon(true);
             t.start();
@@ -134,7 +140,8 @@ final class AppLog {
 
         private interface Action { void on(java.io.Writer w) throws IOException; }
 
-        private void each(Action action) throws IOException {
+        /** In one order in all the files: complete() goes by that. */
+        private synchronized void each(Action action) throws IOException {
             IOException last = null;
             for (java.io.Writer w : to) {
                 try {
@@ -151,6 +158,112 @@ final class AppLog {
         @Override public void write(String s) throws IOException { each(w -> w.write(s)); }
         @Override public void flush() throws IOException { each(java.io.Writer::flush); }
         @Override public void close() throws IOException { each(java.io.Writer::close); }
+    }
+
+    /**
+     * The copy in Download, written in batches and closed after each: Android learns a file's size when it is closed, and one
+     * that stays open for the whole run cannot be sent from another app while its size is unknown or changes.
+     */
+    static final class Batches extends java.io.Writer {
+        interface Opener { OutputStream open() throws IOException; }
+        private static final int MOST = 1 << 20;
+        private final Opener opener;
+        private final StringBuilder waiting = new StringBuilder();
+        private int failures;
+
+        Batches(Opener opener) { this.opener = opener; }
+
+        @Override public void write(char[] b, int off, int len) throws IOException { write(new String(b, off, len)); }
+
+        @Override public synchronized void write(String s) throws IOException {
+            waiting.append(s);
+            if (waiting.length() > MOST) publish();
+        }
+
+        /** Lines wait for the next batch. */
+        @Override public void flush() { }
+
+        @Override public void close() throws IOException { publish(); }
+
+        /** Puts what waits into the file. What could not be written stays for the next time, unless it goes on failing. */
+        synchronized void publish() throws IOException {
+            if (waiting.length() == 0) return;
+            OutputStream out;
+            try {
+                out = opener.open();
+                if (out == null) throw new IOException("not to be opened");
+            } catch (IOException | RuntimeException e) {
+                if (++failures < 20) return;
+                waiting.setLength(0);
+                throw new IOException(e);
+            }
+            byte[] all = waiting.toString().getBytes(StandardCharsets.UTF_8);
+            waiting.setLength(0);  // before writing: half a batch must not come twice
+            failures = 0;
+            try (OutputStream o = out) { o.write(all); }
+        }
+    }
+
+    private static volatile Batches batches;
+    private static volatile boolean away;
+    private static final Object turn = new Object();
+
+    /** The user left the app, perhaps to send the log: it is complete at once, and then left alone for longer. */
+    static void away(boolean gone) {
+        away = gone;
+        synchronized (turn) { turn.notifyAll(); }
+    }
+
+    private static void keep(Context c, File last) {
+        try { complete(c, last); } catch (IOException | RuntimeException e) {
+            android.util.Log.w("iDroid", "app log: the previous run's copy not completed", e);
+        }
+        long told = 0;
+        while (true) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now - told > 30_000) {
+                told = now;
+                android.util.Log.i("iDroid", "load: " + PhoneLoad.now(c));
+            }
+            try {
+                Batches b = batches;
+                if (b != null) b.publish();
+            } catch (IOException | RuntimeException e) {
+                android.util.Log.w("iDroid", "app log: the copy in Download is not written", e);
+            }
+            synchronized (turn) {
+                try { turn.wait(away ? 120_000 : 5000); } catch (InterruptedException e) { return; }
+            }
+        }
+    }
+
+    /** The newest session file but this one, or null. */
+    private static File newest(File dir, File but) {
+        File best = null;
+        File[] files = dir.listFiles((d, name) -> name.startsWith("session-") && name.endsWith(".log"));
+        if (files != null) for (File x : files) if (!x.equals(but) && (best == null || x.getName().compareTo(best.getName()) > 0)) best = x;
+        return best;
+    }
+
+    /** A run that was killed leaves its copy in Download without the last lines: both files are alike up to there. */
+    private static void complete(Context c, File last) throws IOException {
+        if (last == null) return;
+        Uri uri = null;
+        try (android.database.Cursor q = c.getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, new String[] {MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DISPLAY_NAME + " IN (?, ?)", new String[] {last.getName(), last.getName() + ".txt"}, MediaStore.MediaColumns._ID)) {
+            if (q != null && q.moveToFirst()) uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, q.getLong(0));
+        }
+        if (uri == null) return;
+        long have;
+        try (android.os.ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(uri, "r")) { have = d == null ? -1 : d.getStatSize(); }
+        if (have < 0 || have >= last.length()) return;
+        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(last, "r"); OutputStream out = c.getContentResolver().openOutputStream(uri, "wa")) {
+            if (out == null) return;
+            in.seek(have);
+            byte[] buf = new byte[64 << 10];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        }
+        android.util.Log.i("iDroid", "app log: completed " + last.getName() + " in Download, " + (last.length() - have) + " bytes");
     }
 
     /** A writer whose calls are serialized, so the app's lines and the iOS blocks share one file. */
@@ -192,13 +305,21 @@ final class AppLog {
     /** As above in Download/SUBDIR (for example "aindroid/firmware"). */
     static OutputStream openDownload(Context c, String subdir, String name, String mime) {
         try {
+            Uri u = newDownload(c, subdir, name, mime);
+            return u == null ? null : c.getContentResolver().openOutputStream(u);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Uri newDownload(Context c, String subdir, String name, String mime) {
+        try {
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
             v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + subdir);
-            Uri u = c.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-            return u == null ? null : c.getContentResolver().openOutputStream(u);
-        } catch (IOException | RuntimeException e) {
+            return c.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        } catch (RuntimeException e) {
             return null;
         }
     }

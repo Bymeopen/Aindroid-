@@ -8,6 +8,7 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.hardware.camera2.CameraCharacteristics;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Log;
@@ -48,7 +49,8 @@ final class CameraSteady implements SensorEventListener {
     private final long[] zoomTimes = new long[16];
     private final float[] zooms = new float[16];
     private int zoomCount;
-    private long spent;
+    private long spent, recent;
+    private int logged;
     private int frames;
     /** Frames that came more than half a frame late or not at all, by the camera's own times. */
     private int gaps;
@@ -56,6 +58,29 @@ final class CameraSteady implements SensorEventListener {
     /** How fast the phone turns just now, in rad/s. */
     private volatile double turning;
     private byte[] scratch;
+    private final Context context;
+    /** Tells the phone how soon a frame has to be drawn, for it to choose fast enough cores. */
+    private android.os.PerformanceHintManager.Session hint;
+    private boolean hinted;
+    private static final long DRAW_NS = 9_000_000;
+
+    /** On the thread that draws. */
+    private void hint(long took) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        if (!hinted) {
+            hinted = true;
+            try {
+                int[] others = threads(handle), all = java.util.Arrays.copyOf(others, others.length + 1);
+                all[others.length] = android.os.Process.myTid();
+                android.os.PerformanceHintManager m = context.getSystemService(android.os.PerformanceHintManager.class);
+                hint = m == null ? null : m.createHintSession(all, DRAW_NS);
+                Log.i("iDroidCamera", "gyro stabilization: " + all.length + " threads, speed hints " + (hint == null ? "not offered" : "given"));
+            } catch (RuntimeException e) {
+                Log.w("iDroidCamera", "gyro stabilization: no speed hints", e);
+            }
+        }
+        if (hint != null && took > 0) hint.reportActualWorkDuration(took);
+    }
 
     /** degrees: how far CameraLink turns the picture. Null when this phone or camera cannot. */
     static CameraSteady open(Context context, CameraCharacteristics c, boolean front, int degrees, Float zoom, Size source, Size output) {
@@ -69,7 +94,7 @@ final class CameraSteady implements SensorEventListener {
         long handle = create(source.getWidth(), source.getHeight(), output.getWidth(), output.getHeight(), focal,
                 front ? FRONT : BACK, CROP);
         if (handle == 0) return null;
-        CameraSteady s = new CameraSteady(sensors, handle, degrees == 180, source, output, focal, zoom == null ? 1 : zoom);
+        CameraSteady s = new CameraSteady(context.getApplicationContext(), sensors, handle, degrees == 180, source, output, focal, zoom == null ? 1 : zoom);
         s.thread.start();
         if (!sensors.registerListener(s, gyro, 5000, 0, new Handler(s.thread.getLooper()))) {
             s.close();
@@ -79,7 +104,8 @@ final class CameraSteady implements SensorEventListener {
         return s;
     }
 
-    private CameraSteady(SensorManager sensors, long handle, boolean upsideDown, Size source, Size output, double focal, double base) {
+    private CameraSteady(Context context, SensorManager sensors, long handle, boolean upsideDown, Size source, Size output, double focal, double base) {
+        this.context = context;
         this.focal = focal;
         this.base = asked = drawn = base;
         this.sensors = sensors;
@@ -186,7 +212,10 @@ final class CameraSteady implements SensorEventListener {
     }
 
     private boolean done(long start, int result, long timestamp) {
-        spent += System.nanoTime() - start;
+        long took = System.nanoTime() - start;
+        spent += took;
+        recent += took;
+        hint(took);
         if (before != 0 && timestamp - before > 50_000_000) gaps++;
         before = timestamp;
         if (++frames % LOG_FRAMES == 0 || result == 2) log();
@@ -207,8 +236,11 @@ final class CameraSteady implements SensorEventListener {
         double[] v = new double[13];
         stats(handle, v);
         Log.i("iDroidCamera", String.format(Locale.ROOT, "gyro stabilization: %.0f frames (%.0f without gyro, %.0f at the edge), shake %.2f -> %.2f px,"
-                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame, exposure %.1f skew %.1f ms, zoom %.2f by camera %.2f (asked %.2f), %d late, %s copy",
-                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), exposure / 1e6, skew / 1e6, want, drawn, asked, gaps, scratch == null ? "no" : "with"));
+                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame (lately %.1f), exposure %.1f skew %.1f ms, zoom %.2f by camera %.2f (asked %.2f), %d late, %s copy",
+                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), recent / 1e6 / Math.max(1, frames - logged), exposure / 1e6, skew / 1e6, want, drawn, asked, gaps, scratch == null ? "no" : "with")
+                + "; " + PhoneLoad.now(context));
+        recent = 0;
+        logged = frames;
     }
 
     @Override public synchronized void onSensorChanged(SensorEvent e) {
@@ -225,10 +257,14 @@ final class CameraSteady implements SensorEventListener {
         synchronized (this) {
             if (handle == 0) return;
             if (frames > 0) log();
+            if (hint != null) hint.close();
+            hint = null;
             destroy(handle);
             handle = 0;
         }
     }
+
+    private static native int[] threads(long handle);
 
     private static native long create(int sw, int sh, int w, int h, double focal, double[] axes, double crop);
     private static native void destroy(long handle);

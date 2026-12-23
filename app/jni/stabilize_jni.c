@@ -19,6 +19,15 @@ JNIEXPORT void FN(destroy)(JNIEnv* e, jclass type, jlong s) {
   stab_free((Stab*)(intptr_t)s);
 }
 
+JNIEXPORT jintArray FN(threads)(JNIEnv* e, jclass type, jlong s) {
+  (void)type;
+  int tids[16];
+  int n = stab_threads((Stab*)(intptr_t)s, tids, 16);
+  jintArray a = (*e)->NewIntArray(e, n);
+  if (a) (*e)->SetIntArrayRegion(e, a, 0, n, tids);
+  return a;
+}
+
 JNIEXPORT void FN(gyro)(JNIEnv* e, jclass type, jlong s, jlong t, jfloat x, jfloat y, jfloat z) {
   (void)e; (void)type;
   stab_gyro((Stab*)(intptr_t)s, t, x, y, z);

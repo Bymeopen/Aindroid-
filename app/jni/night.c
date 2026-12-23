@@ -7,11 +7,12 @@
 #include "night.h"
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX = 16, BANDS = 6, TILE = 64, BLOCK = 8, BINS = 8, FULL = 32 };
+enum { MAX = 16, BANDS = 6, STRIPS = 48, TILE = 64, BLOCK = 8, BINS = 8, FULL = 32 };
 
 typedef struct { float x, y; } Vec;
 
@@ -34,20 +35,20 @@ struct Night {
   float most;    // no more noise than this is believed: frames of different things differ by more than noise
 };
 
-static void* one(void* p) { void** a = p; ((void (*)(Night*, int))a[0])(a[1], (int)(intptr_t)a[2]); return NULL; }
-// Runs f for 0..items-1, BANDS at a time.
+typedef struct { Night* n; void (*f)(Night*, int); int items; atomic_int next; } Work;
+static void* one(void* p) {
+  Work* w = p;
+  for (int i; (i = atomic_fetch_add(&w->next, 1)) < w->items;) w->f(w->n, i);
+  return NULL;
+}
+// Runs f for 0..items-1, BANDS at a time. Each thread takes the next one as it is ready: the phone's cores are not equally fast.
 static void spread(Night* n, void (*f)(Night*, int), int items) {
-  for (int at = 0; at < items; at += BANDS) {
-    pthread_t t[BANDS];
-    void* a[BANDS][3];
-    int running[BANDS] = {0}, m = items - at < BANDS ? items - at : BANDS;
-    for (int i = 0; i < m; i++) {
-      a[i][0] = (void*)f; a[i][1] = n; a[i][2] = (void*)(intptr_t)(at + i);
-      if (i) running[i] = !pthread_create(&t[i], NULL, one, a[i]);
-    }
-    for (int i = 0; i < m; i++) if (!running[i]) one(a[i]);
-    for (int i = 0; i < m; i++) if (running[i]) pthread_join(t[i], NULL);
-  }
+  Work w = {.n = n, .f = f, .items = items};
+  pthread_t t[BANDS];
+  int running = 1;
+  while (running < BANDS && running < items && !pthread_create(&t[running], NULL, one, &w)) running++;
+  one(&w);
+  for (int i = 1; i < running; i++) pthread_join(t[i], NULL);
 }
 
 Night* night_new(int w, int h, int frames) {
@@ -309,7 +310,7 @@ static void blend(Night* n, int band) {
   uint8_t* out = n->out;
   const uint8_t* ref = n->frame[n->ref];
   size_t uv = (size_t)w * n->h;
-  for (int by = n->bh * band / BANDS; by < n->bh * (band + 1) / BANDS; by++) {
+  for (int by = n->bh * band / STRIPS; by < n->bh * (band + 1) / STRIPS; by++) {
     int y = by * BLOCK;
     if (!sum) {
       memcpy(out + (size_t)y * w, ref + (size_t)y * w, (size_t)w * BLOCK);
@@ -398,8 +399,9 @@ static float frames(const Night* n, int k) {
 // The camera's own noise reduction is off for these photos: at high sensitivity it washes a colour over the edge of what
 // is as bright as its surroundings. So what the merging leaves is taken away here: a pixel becomes the mean of those
 // around it that differ by no more than noise does, brightness and colours alike. Fine detail is then drawn a little firmer.
+// Rows at a time, with plain loops that the compiler turns into vector instructions: 12 million pixels, each with 24 others.
 static void finish(Night* n, int band) {
-  int w = n->w, h = n->h, from = n->bh * band / BANDS * BLOCK, to = n->bh * (band + 1) / BANDS * BLOCK;
+  int w = n->w, h = n->h, from = n->bh * band / STRIPS * BLOCK, to = n->bh * (band + 1) / STRIPS * BLOCK;
   const uint8_t *y0 = n->out, *c0 = n->out + (size_t)w * h;
   uint8_t *y1 = n->done, *c1 = n->done + (size_t)w * h;
   float sigma[256];
@@ -407,58 +409,82 @@ static void finish(Night* n, int band) {
   for (int y = from; y < to; y += BLOCK) for (int x = 0; x < w; x += BLOCK) {
     float f = 1 / sqrtf(frames(n, y / BLOCK * n->bw + x / BLOCK));
     int inside = x >= 4 && y >= 4 && x + BLOCK + 4 <= w && y + BLOCK + 4 <= h;
-    int level = y0[(size_t)(y + 4) * w + x + 4];
-    float s = sigma[level] * f;
+    float s = sigma[y0[(size_t)(y + 4) * w + x + 4]] * f;
     // Triangles instead of bell curves; at 2.5 times the noise another pixel is something else.
-    int reach = (int)(2.5f * s * 16 + 0.5f), soft = (int)(s * 1.5f + 0.5f);
+    int16_t reach = (int16_t)(2.5f * s * 16 + 0.5f), soft = (int16_t)(s * 1.5f + 0.5f);
     for (int j = y; j < y + BLOCK; j++) {
-      const uint8_t* p = y0 + (size_t)j * w;
-      uint8_t* o = y1 + (size_t)j * w;
-      if (!inside || reach < 16) { memcpy(o + x, p + x, BLOCK); continue; }
-      for (int i = x; i < x + BLOCK; i++) {
-        int v = p[i], sum = v * reach, total = reach, near = 0;
-        for (int b = -2; b <= 2; b++) {
-          const uint8_t* q = p + (ptrdiff_t)b * w + i;
-          for (int a = -2; a <= 2; a++) {
-            if (!a && !b) continue;
-            int t = reach - 16 * abs(q[a] - v);
-            t &= ~(t >> 31);
-            sum += t * q[a];
-            total += t;
-          }
-          if (b >= -1 && b <= 1) near += q[-1] + q[0] + q[1];
+      const uint8_t* p = y0 + (size_t)j * w + x;
+      uint8_t* o = y1 + (size_t)j * w + x;
+      if (!inside || reach < 16) { memcpy(o, p, BLOCK); continue; }
+      int32_t sum[BLOCK], total[BLOCK];
+      int16_t near[BLOCK] = {0};
+      for (int i = 0; i < BLOCK; i++) { total[i] = reach; sum[i] = reach * p[i]; }
+      for (int b = -2; b <= 2; b++) for (int a = -2; a <= 2; a++) {
+        const uint8_t* q = p + (ptrdiff_t)b * w + a;
+        if (a || b) for (int i = 0; i < BLOCK; i++) {
+          int16_t d = (int16_t)(q[i] - p[i]), t = (int16_t)(reach - 16 * (d < 0 ? -d : d));
+          t = t < 0 ? 0 : t;
+          sum[i] += t * q[i];
+          total[i] += t;
         }
-        int flat = (sum + total / 2) / total, detail = v - (near + 4) / 9;
-        detail = detail > soft ? detail - soft : detail < -soft ? detail + soft : 0;  // more than noise
-        detail = detail > 24 ? 24 : detail < -24 ? -24 : detail;
-        flat += detail * 2 / 5;
+        if (a * a <= 1 && b * b <= 1) for (int i = 0; i < BLOCK; i++) near[i] = (int16_t)(near[i] + q[i]);
+      }
+      for (int i = 0; i < BLOCK; i++) {
+        int32_t flat = (int32_t)((float)sum[i] / (float)total[i] + 0.5f), detail = p[i] - (((near[i] + 4) * 7282) >> 16);  // a ninth
+        int32_t size = (detail < 0 ? -detail : detail) - soft;  // more than noise
+        size = size < 0 ? 0 : size > 24 ? 24 : size;
+        size = size * 2 / 5;
+        flat += detail < 0 ? -size : size;
         o[i] = (uint8_t)(flat < 0 ? 0 : flat > 255 ? 255 : flat);
       }
     }
   }
   // Colours: a wider look, as the eye forgives less detail there but no stains.
+  enum { EDGE = 6, PART = 256 };
   int cw = w / 2, ch = h / 2;
-  for (int y = from / 2; y < to / 2; y++) for (int x = 0; x < cw; x++) {
-    const uint8_t* p = c0 + (size_t)y * w + 2 * x;
-    uint8_t* o = c1 + (size_t)y * w + 2 * x;
-    int level = y0[(size_t)2 * y * w + 2 * x];
-    float s = n->colour * sigma[level] / sqrtf(frames(n, y / (BLOCK / 2) * n->bw + x / (BLOCK / 2)));
-    int reach = (int)(5 * s * 16 + 0.5f), bright = 1 + (int)(6 * sigma[level]);
-    if (reach < 16) { o[0] = p[0]; o[1] = p[1]; continue; }
-    int u = p[0], v = p[1], su = 0, sv = 0, total = 0;
-    for (int b = -6; b <= 6; b += 2) {
-      if (y + b < 0 || y + b >= ch) continue;
-      const uint8_t *q = p + (ptrdiff_t)b * w, *l = y0 + (size_t)2 * (y + b) * w + 2 * x;
-      for (int a = -6; a <= 6; a += 2) {
-        if (x + a < 0 || x + a >= cw || abs(l[2 * a] - level) > bright) continue;
-        int t = reach - 16 * (abs(q[2 * a] - u) + abs(q[2 * a + 1] - v));
-        if (t <= 0) continue;
-        su += t * q[2 * a]; sv += t * q[2 * a + 1];
-        total += t;
+  int16_t reach[PART], bright[PART];
+  int32_t su[PART], sv[PART], total[PART];
+  for (int y = from / 2; y < to / 2; y++) {
+    const uint8_t *row = c0 + (size_t)y * w, *lit = y0 + (size_t)2 * y * w;
+    uint8_t* o = c1 + (size_t)y * w;
+    memcpy(o, row, w);
+    if (y < EDGE || y >= ch - EDGE) continue;
+    for (int at = EDGE; at < cw - EDGE; at += PART) {
+      int m = cw - EDGE - at < PART ? cw - EDGE - at : PART, any = 0;
+      float few = 1;
+      const uint8_t *p = row + 2 * at, *l = lit + 2 * at;
+      for (int x = 0, k = -1; x < m; x++) {
+        int block = y / (BLOCK / 2) * n->bw + (at + x) / (BLOCK / 2);
+        if (block != k) { few = n->colour / sqrtf(frames(n, block)); k = block; }
+        float s = sigma[l[2 * x]];
+        reach[x] = (int16_t)(5 * s * few * 16 + 0.5f);
+        bright[x] = (int16_t)(1 + 6 * s);
+        if (reach[x] < 16) reach[x] = 1;
+        any |= reach[x] > 1;
+        total[x] = reach[x];
+        su[x] = reach[x] * p[2 * x];
+        sv[x] = reach[x] * p[2 * x + 1];
+      }
+      if (!any) continue;
+      for (int b = -EDGE; b <= EDGE; b += 3) for (int a = -EDGE; a <= EDGE; a += 3) {
+        if (!a && !b) continue;
+        const uint8_t *q = p + (ptrdiff_t)b * w + 2 * a, *g = l + (ptrdiff_t)2 * b * w + 2 * a;
+        for (int x = 0; x < m; x++) {
+          int16_t du = (int16_t)(q[2 * x] - p[2 * x]), dv = (int16_t)(q[2 * x + 1] - p[2 * x + 1]), dl = (int16_t)(g[2 * x] - l[2 * x]);
+          du = du < 0 ? -du : du; dv = dv < 0 ? -dv : dv; dl = dl < 0 ? -dl : dl;
+          int16_t t = (int16_t)(reach[x] - 16 * (du + dv));
+          t = t < 0 || dl > bright[x] ? 0 : t;
+          su[x] += t * q[2 * x];
+          sv[x] += t * q[2 * x + 1];
+          total[x] += t;
+        }
+      }
+      for (int x = 0; x < m; x++) {
+        float k = 1 / (float)total[x];
+        o[2 * (at + x)] = (uint8_t)(int32_t)((float)su[x] * k + 0.5f);
+        o[2 * (at + x) + 1] = (uint8_t)(int32_t)((float)sv[x] * k + 0.5f);
       }
     }
-    o[0] = (uint8_t)(total ? (su + total / 2) / total : u);
-    o[1] = (uint8_t)(total ? (sv + total / 2) / total : v);
   }
 }
 
@@ -516,9 +542,9 @@ const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* st) {
   }
   st->noise = bins ? sum / bins : 0;
   spread(n, weigh, n->count);
-  spread(n, blend, BANDS);
+  spread(n, blend, STRIPS);
   n->colour = colours(n);
-  spread(n, finish, BANDS);
+  spread(n, finish, STRIPS);
   double kept = 0;
   for (int i = 0; i < n->count; i++) {
     if (i == n->ref || !n->use[i]) continue;

@@ -55,6 +55,34 @@ public class AppLogTest {
         boolean threw = false;
         try { new AppLog.Tee(breaks).write("c"); } catch (java.io.IOException e) { threw = true; }
         eq("no file left is an error", true, threw);
+        java.io.ByteArrayOutputStream file = new java.io.ByteArrayOutputStream();
+        int[] opened = {0}, closed = {0};
+        boolean[] shut = {false};
+        AppLog.Batches b = new AppLog.Batches(() -> {
+            if (shut[0]) throw new java.io.IOException("busy");
+            opened[0]++;
+            return new java.io.FilterOutputStream(file) { @Override public void close() { closed[0]++; } };
+        });
+        b.publish();
+        eq("nothing to write opens nothing", 0, opened[0]);
+        b.write("satu\n");
+        b.flush();
+        b.write("dua \u00e9\n");
+        eq("lines wait", 0, file.size());
+        b.publish();
+        eq("then come together", "satu\ndua \u00e9\n", file.toString("UTF-8"));
+        eq("and the file is closed", "1 1", opened[0] + " " + closed[0]);
+        shut[0] = true;
+        b.write("tiga\n");
+        b.publish();
+        shut[0] = false;
+        b.publish();
+        eq("a busy file loses nothing", "satu\ndua \u00e9\ntiga\n", file.toString("UTF-8"));
+        shut[0] = true;
+        threw = false;
+        b.write("empat\n");
+        try { for (int i = 0; i < 30; i++) b.publish(); } catch (java.io.IOException e) { threw = true; }
+        eq("one that is gone is an error", true, threw);
         System.out.println(fails == 0 ? "AppLogTest: all passed" : "AppLogTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

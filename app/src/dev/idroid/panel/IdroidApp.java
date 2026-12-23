@@ -18,6 +18,16 @@ public final class IdroidApp extends Application {
     public void onCreate() {
         super.onCreate();
         AppLog.start(this);
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            private int shown;
+            @Override public void onActivityStarted(android.app.Activity a) { if (shown++ == 0) AppLog.away(false); }
+            @Override public void onActivityStopped(android.app.Activity a) { if (--shown == 0) AppLog.away(true); }
+            @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle b) { }
+            @Override public void onActivityResumed(android.app.Activity a) { }
+            @Override public void onActivityPaused(android.app.Activity a) { }
+            @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) { }
+            @Override public void onActivityDestroyed(android.app.Activity a) { }
+        });
         HostPrivilege.init(this);
     }
 

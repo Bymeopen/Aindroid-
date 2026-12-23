@@ -1611,6 +1611,7 @@ final class CameraLink implements Closeable {
             private void merge(Night n) {
                 ImageReader source = stillReader;
                 new Thread(() -> {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND);  // the merge's own threads inherit it
                     long ts = 0;
                     try { ts = n.merge.merge(frame, payload); }
                     finally {

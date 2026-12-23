@@ -7,12 +7,15 @@
 //
 // The gyroscope's motion is compared with the picture's all along. That finds a constant offset
 // between the two clocks, and notices axes that do not belong together, which would double the shake.
+#define _GNU_SOURCE
 #include "stabilize.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 enum { RING = 1024, NODES = 17, SEG = 32, REACH = 96, SHIFTS = 9, THREADS = 6, BAND = 48 };
 #define SHIFT_STEP 4000000LL  // ns between the clock offsets tried, -16 to 16 ms
@@ -35,7 +38,14 @@ struct Stab {
   double was_in[2], was_out[2], sum_in, sum_out;
   int runs, off, zoomed;  // zoomed: the picture's size changed since the previous frame
   StabStats st;
+  // Threads that draw, kept from frame to frame: new ones every time start on slow cores, and the phone cannot be told of them.
+  pthread_t threads[THREADS];
+  int running, tid[THREADS], started, busy, quit;
+  void* job;  // Job*, while there are bands to take
+  pthread_mutex_t lock;
+  pthread_cond_t wake, idle;
 };
+static void* worker(void* arg);
 
 static Quat mul(Quat a, Quat b) {
   Quat r = {a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -75,11 +85,23 @@ Stab* stab_new(int w, int h, int ow, int oh, double focal, const double axes[9],
   memcpy(s->axes, axes, sizeof s->axes);
   s->cols = calloc(2 * (size_t)(w + h), sizeof(float));
   if (!s->cols) { free(s); return NULL; }
+  pthread_mutex_init(&s->lock, NULL);
+  pthread_cond_init(&s->wake, NULL);
+  pthread_cond_init(&s->idle, NULL);
+  while (s->running < THREADS - 1 && !pthread_create(&s->threads[s->running], NULL, worker, s)) s->running++;
   s->rows = s->cols + w; s->old_cols = s->rows + h; s->old_rows = s->old_cols + w;
   return s;
 }
 void stab_free(Stab* s) {
   if (!s) return;
+  pthread_mutex_lock(&s->lock);
+  s->quit = 1;
+  pthread_cond_broadcast(&s->wake);
+  pthread_mutex_unlock(&s->lock);
+  for (int i = 0; i < s->running; i++) pthread_join(s->threads[i], NULL);
+  pthread_mutex_destroy(&s->lock);
+  pthread_cond_destroy(&s->wake);
+  pthread_cond_destroy(&s->idle);
   free(s->cols < s->old_cols ? s->cols : s->old_cols);
   free(s);
 }
@@ -264,13 +286,47 @@ static void* warp_band(void* arg) {
   return NULL;
 }
 
-static void warp(const Stab* s, const StabPicture* src, uint8_t* dst, double nodes[NODES][9]) {
+static void* worker(void* arg) {
+  Stab* s = arg;
+  pthread_mutex_lock(&s->lock);
+  s->tid[s->started++] = (int)syscall(SYS_gettid);
+  pthread_cond_broadcast(&s->idle);
+  void* did = NULL;
+  int64_t frame = -1;
+  while (!s->quit) {
+    if (!s->job || (s->job == did && frame == s->st.frames)) { pthread_cond_wait(&s->wake, &s->lock); continue; }
+    did = s->job;
+    frame = s->st.frames;
+    s->busy++;
+    pthread_mutex_unlock(&s->lock);
+    warp_band(did);
+    pthread_mutex_lock(&s->lock);
+    if (!--s->busy) pthread_cond_broadcast(&s->idle);
+  }
+  pthread_mutex_unlock(&s->lock);
+  return NULL;
+}
+
+int stab_threads(Stab* s, int* tids, int most) {
+  pthread_mutex_lock(&s->lock);
+  while (s->started < s->running) pthread_cond_wait(&s->idle, &s->lock);
+  int n = s->running < most ? s->running : most;
+  memcpy(tids, s->tid, n * sizeof *tids);
+  pthread_mutex_unlock(&s->lock);
+  return n;
+}
+
+static void warp(Stab* s, const StabPicture* src, uint8_t* dst, double nodes[NODES][9]) {
   Job job = {.s = s, .src = src, .dst = dst, .nodes = nodes};
-  pthread_t threads[THREADS];
-  int running = 1;
-  while (running < THREADS && !pthread_create(&threads[running], NULL, warp_band, &job)) running++;
+  pthread_mutex_lock(&s->lock);
+  s->job = &job;
+  pthread_cond_broadcast(&s->wake);
+  pthread_mutex_unlock(&s->lock);
   warp_band(&job);
-  for (int i = 1; i < running; i++) pthread_join(threads[i], NULL);
+  pthread_mutex_lock(&s->lock);
+  s->job = NULL;  // who has not begun has nothing left to do
+  while (s->busy) pthread_cond_wait(&s->idle, &s->lock);
+  pthread_mutex_unlock(&s->lock);
 }
 
 // Brightness across and down the picture's middle half, as slopes: enough to see it shift.
