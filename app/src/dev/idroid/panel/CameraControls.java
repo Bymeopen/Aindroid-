@@ -63,13 +63,26 @@ final class CameraControls {
     /** 0 near .. 1 far, or null; `held` keeps the lens where it is. */
     Float lens;
     boolean held, locked;
+    /** iOS says when exposure is automatic again. On 24B156 it does not: there the next focus setting ends a lock. */
+    private boolean tellsAuto;
     /** A manual exposure, 0 for what is not set. */
     float iso, seconds;
+
+    CameraControls() { this(false); }
+
+    /** `taps`: iOS is known to send its taps. */
+    CameraControls(boolean taps) { this.taps = taps; }
+
+    /**
+     * The lens is to stay where it is. iOS also holds it for every recording it starts, which would leave the video out
+     * of focus as soon as anything moves; only together with an exposure lock (AE/AF LOCK) is it the user's wish.
+     */
+    boolean holds() { return held && locked; }
 
     boolean manual() { return iso > 0 && seconds > 0; }
 
     /** A lock or a manual setting holds until iOS ends it, not for some seconds. */
-    boolean stays() { return held || locked || lens != null || manual(); }
+    boolean stays() { return locked || lens != null || manual(); }
 
     /** `tapped`: a focus point is in force, so a bias belongs to it. */
     Todo take(Message m, boolean tapped) {
@@ -77,6 +90,11 @@ final class CameraControls {
         switch (m.op) {
             case FOCUS_AUTO: {
                 boolean manual = held || lens != null;
+                if (!tellsAuto && (locked || manual())) {
+                    manual = true;
+                    locked = false;
+                    iso = seconds = 0;
+                }
                 held = false;
                 lens = null;
                 float[] at = m.middle();
@@ -105,6 +123,7 @@ final class CameraControls {
                 return Todo.APPLY;
             }
             case EXPOSURE_AUTO: {
+                tellsAuto = true;
                 boolean had = locked || manual() || exposure != null;
                 locked = false;
                 iso = seconds = 0;

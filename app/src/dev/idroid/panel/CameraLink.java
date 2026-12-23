@@ -69,7 +69,7 @@ final class CameraLink implements Closeable {
         String sentCameraId;
         Size sentPreview, sentStill;
         /** What iOS set on this connection, kept while Android has the camera elsewhere. */
-        final CameraControls controls = new CameraControls();
+        final CameraControls controls = new CameraControls(iosTaps);
         Client(LocalSocket socket, boolean front, boolean wide) {
             this.socket = socket;
             this.front = front;
@@ -976,6 +976,7 @@ final class CameraLink implements Closeable {
         if (activeClient != client || session == null) return;  // kept for when it opens
         switch (todo) {
             case FOCUS:
+                iosTaps = true;
                 if (!c.brightness) stops = 0;
                 adjustable = !client.front;
                 handler.removeCallbacks(nextTap);
@@ -1003,6 +1004,8 @@ final class CameraLink implements Closeable {
         }
     }
     private int controlLogs;
+    /** iOS sent a tap of its own since the app started: touches need no guessing any more. */
+    private static volatile boolean iosTaps;
 
     private final Runnable applySettings = this::applyNow;
 
@@ -1032,7 +1035,7 @@ final class CameraLink implements Closeable {
                 && offers(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, CaptureRequest.CONTROL_AF_MODE_OFF)) {
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
             builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, CameraControls.dioptres(c.lens, nearest));
-        } else if (c.held && offers(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, CaptureRequest.CONTROL_AF_MODE_AUTO))
+        } else if (c.holds() && offers(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, CaptureRequest.CONTROL_AF_MODE_AUTO))
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);  // moves on a trigger only
         if (c.exposure != null && regions(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) > 0) {
             MeteringRectangle[] at = area(sensorPoint(c.exposure));

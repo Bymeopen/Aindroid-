@@ -41,6 +41,13 @@ public final class CameraControlsTest {
         check(c.take(m(3, 0, -1), true) == APPLY && c.lastingStops == 0 && c.brightness, "slider");
         check(c.take(m(3, 0, 0.5f), false) == APPLY && c.lastingStops == 0.5f, "dial");
         check(c.take(m(3, 0, 0), false) == APPLY && c.lastingStops == 0, "dial back");
+        // On 24B156 iOS does not say that exposure is automatic again: the next focus setting does.
+        CameraControls old = new CameraControls(true);
+        check(old.take(m(2, 0, -1), false) == APPLY && !old.holds() && !old.stays(), "a recording does not stop the focus");
+        check(old.take(m(5, 0), false) == APPLY && old.holds() && old.stays(), "AE/AF lock");
+        check(old.take(m(1, 1, 0, 0, 1, 1), false) == APPLY && !old.holds() && !old.stays(), "lock ended");
+        old.take(m(6, 0, 400, 0.01f), false);
+        check(old.take(m(1, 0, 0.1f, 0.1f, 0.2f, 0.2f), false) == FOCUS && !old.manual(), "a tap ends a manual exposure");
         // Locks and manual settings stay until iOS ends them.
         check(c.take(m(5, 0), true) == APPLY && c.stays() && c.take(m(5, 0), true) == NOTHING, "lock");
         check(c.take(m(4, 0, 0.1f, 0.1f, 0.2f, 0.2f), true) == APPLY && !c.stays() && near(c.exposure, 0.2f, 0.2f), "unlock");

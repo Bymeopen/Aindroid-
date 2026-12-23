@@ -10,6 +10,7 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "controls.h"
@@ -114,6 +115,17 @@ void cameraInstallControls(void) {
       cameraNote([NSString stringWithFormat:@"control %@: %s (%s)", methods[i].name,
                   fits ? "taken" : method ? "other types" : "none", types ?: "-"]);
     }
+    // What else there is, by name, for the ones above that this firmware has not.
+    unsigned count = 0, noted = 0;
+    Method *all = class_copyMethodList(device, &count);
+    for (unsigned i = 0; i < count && noted < 60; ++i) {
+      const char *name = sel_getName(method_getName(all[i]));
+      if (strncmp(name, "set", 3) && strncmp(name, "_set", 4)) continue;
+      if (!strstr(name, "xposure") && !strstr(name, "WhiteBalance") && !strstr(name, "lash")) continue;
+      ++noted;
+      cameraNote([NSString stringWithFormat:@"device has %s (%s)", name, method_getTypeEncoding(all[i])]);
+    }
+    free(all);
   });
 }
 
