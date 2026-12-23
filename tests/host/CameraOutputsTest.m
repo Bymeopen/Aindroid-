@@ -154,6 +154,8 @@ static void test_zero_timestamps(void) {
 // The lens's zoom: what iOS writes goes to the app, and what the app says of a frame into that frame alone.
 static void test_zoom(void) {
   init_stream();
+  state.port = CFRetain(CFSTR("PortTypeBack"));
+  state.unique = CFRetain(CFSTR("zoom"));
   bool lens = !access(CAMERA_LENS_ZOOM, F_OK);
   CFTypeRef stream = CFSTR("zoom"), value = NULL;
   assert(!stream_copy(stream, CFSTR("SupportedPropertiesDictionary"), NULL, &value));
