@@ -147,12 +147,12 @@ final class CameraLink implements Closeable {
             socket.setSoTimeout(5000);
             InputStream in = new LocalSocketInput(socket.getInputStream());
             int mode = in.read();
-            if (mode == 8) {
+            if (mode == 8 || mode == 9) {
                 synchronized (this) {
                     if (closed) return;
                     encoders.add(socket);
                 }
-                try { VideoEncoderLink.serve(socket); }
+                try { VideoEncoderLink.serve(socket, mode == 9); }
                 finally {
                     synchronized (this) { encoders.remove(socket); }
                 }
@@ -494,7 +494,8 @@ final class CameraLink implements Closeable {
 
     /** Off by default: with the switch off the camera behaves as upstream iDroid does. */
     static boolean maxQualityDefault(Context c) {
-        return false;
+        // The smaller preview is what iOS records video from: 1440x1080 cropped to 16:9 has to be enlarged to 1080p.
+        return true;
     }
 
     static boolean maxQuality(Context c) {

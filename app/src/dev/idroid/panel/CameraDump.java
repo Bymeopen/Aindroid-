@@ -70,8 +70,8 @@ final class CameraDump {
             }
             Size[] top = sizes.clone();
             Arrays.sort(top, (x, y) -> Long.compare((long) y.getWidth() * y.getHeight(), (long) x.getWidth() * x.getHeight()));
-            for (int i = 0; i < Math.min(8, top.length); i++) b.append(i > 0 ? " " : "").append(top[i]);
-            b.append(top.length > 8 ? " ... (" + top.length + " sizes)\n" : "\n");
+            for (int i = 0; i < top.length; i++) b.append(i > 0 ? " " : "").append(top[i]);
+            b.append('\n');
         }
         return b.toString().replaceAll("\n$", "");
     }
