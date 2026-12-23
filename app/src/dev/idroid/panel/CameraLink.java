@@ -687,7 +687,8 @@ final class CameraLink implements Closeable {
             android.util.Range<Integer> fps = steadyFps();
             if (fps != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps);
         }
-        if (maxQuality(activity) && opticalStabilization())
+        // Steadier video where the lens has it; unlike electronic stabilization it crops nothing.
+        if (opticalStabilization())
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
         builder.addTarget(target);
         return builder.build();
