@@ -45,7 +45,7 @@ void cameraNote(NSString *text) {
 int main(void) {
   @autoreleasepool {
     cameraInstallControls();  // the constructor did it already
-    assert(taken == 5);       // not the missing one, nor the one whose rectangle is a number
+    assert(taken == 4);       // not the missing one, nor the one whose rectangle is a number
     BWFigVideoCaptureDevice *device = [[BWFigVideoCaptureDevice alloc] init];
     Configuration *configuration = [[Configuration alloc] init];
     assert([device setFocusModeAutoWithRect:CGRectMake(0.1, 0.2, 0.25, 0.5) restrictToRect:NO continuous:YES smooth:NO

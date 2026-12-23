@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [claude/dreamy-darwin-6f55fd]
-    paths: ['.github/workflows/camera-build.yml', 'guest/camera/**', 'scripts/build-camera.sh']
+    paths: ['.github/workflows/camera-build.yml', 'guest/camera/**', 'scripts/build-camera.sh', 'tests/host/Camera*.m']
 
 permissions:
   contents: read
@@ -38,13 +38,15 @@ jobs:
           lipo -info build/camera/ISP.mediacapture
           shasum -a 256 build/camera/ISP.mediacapture
       - name: Tests
-        run: |
+        run: |  # all of them, also after one failed
+          bad=0
           clang tests/host/CameraControlsHookTest.m guest/camera/controls.m -framework Foundation \
-              -framework CoreMedia -framework CoreGraphics -o /tmp/camera-hooks && /tmp/camera-hooks
+              -framework CoreMedia -framework CoreGraphics -o /tmp/camera-hooks && /tmp/camera-hooks || bad=1
           clang tests/host/CameraOutputsTest.m -framework Foundation -framework CoreMedia \
-              -framework CoreVideo -framework Accelerate -o /tmp/camera-outputs && /tmp/camera-outputs
+              -framework CoreVideo -framework Accelerate -o /tmp/camera-outputs && /tmp/camera-outputs || bad=1
           clang tests/host/CameraOutputsTest.m -DCAMERA_LENS_ZOOM='"/usr/bin/true"' -framework Foundation -framework CoreMedia \
-              -framework CoreVideo -framework Accelerate -o /tmp/camera-zoom && /tmp/camera-zoom
+              -framework CoreVideo -framework Accelerate -o /tmp/camera-zoom && /tmp/camera-zoom || bad=1
+          exit $bad
       - if: always()
         uses: actions/upload-artifact@v4
         with:
