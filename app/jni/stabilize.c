@@ -28,7 +28,8 @@ struct Stab {
   double rate[3];  // of the imaginary camera
   int64_t last;    // middle of the previous frame, 0 before the first
   int64_t shift;
-  Fit fit[SHIFTS][2];
+  Fit fit[SHIFTS][2], recent[2];
+  double gain[2];  // how far the picture moves for what the gyroscope tells
   float *cols, *rows, *old_cols, *old_rows;
   double was_in[2], was_out[2], sum_in, sum_out;
   int runs, off;
@@ -69,7 +70,7 @@ Stab* stab_new(int w, int h, int ow, int oh, double focal, const double axes[9],
       !(focal > 0) || !(crop > 1)) return NULL;
   Stab* s = calloc(1, sizeof *s);
   if (!s) return NULL;
-  s->w = w; s->h = h; s->ow = ow; s->oh = oh; s->f = focal; s->crop = crop;
+  s->w = w; s->h = h; s->gain[0] = s->gain[1] = 1; s->ow = ow; s->oh = oh; s->f = focal; s->crop = crop;
   memcpy(s->axes, axes, sizeof s->axes);
   s->cols = calloc(2 * (size_t)(w + h), sizeof(float));
   if (!s->cols) { free(s); return NULL; }
@@ -131,10 +132,10 @@ static void moved(const Stab* s, Quat a, Quat b, double out[2]) {
 
 // Source position, from the middle, of a point of the output (in source pixels, from the middle) for the orientation change m.
 static void place(const Stab* s, const double m[9], double x, double y, double* sx, double* sy) {
-  double k = 1 / s->crop, X = x * k, Y = y * k, f = s->f;
-  double z = (m[6] * X + m[7] * Y) / f + m[8];
-  *sx = (m[0] * X + m[1] * Y + m[2] * f) / z;
-  *sy = (m[3] * X + m[4] * Y + m[5] * f) / z;
+  double fx = s->f * s->gain[0], fy = s->f * s->gain[1], X = x / s->crop / fx, Y = y / s->crop / fy;
+  double z = m[6] * X + m[7] * Y + m[8];
+  *sx = fx * (m[0] * X + m[1] * Y + m[2]) / z;
+  *sy = fy * (m[3] * X + m[4] * Y + m[5]) / z;
 }
 
 static int fits(const Stab* s, Quat view, const Quat edge[3]) {
@@ -151,9 +152,8 @@ static int fits(const Stab* s, Quat view, const Quat edge[3]) {
 }
 
 // Moves the imaginary camera to the middle of this frame, never so far that an edge would show.
-static void follow(Stab* s, Quat now, const Quat edge[3], double dt) {
+static void spring(Stab* s, Quat now, double dt) {
   double d[3], limit = atan(s->w / 2.0 * (1 - 1 / s->crop) / s->f), size = 0;
-  Quat before = s->view;
   s->view = unit(mul(s->view, turn(s->rate, dt)));
   angles(mul(inv(s->view), now), d);
   for (int i = 0; i < 3; i++) size += d[i] * d[i];
@@ -167,6 +167,14 @@ static void follow(Stab* s, Quat now, const Quat edge[3], double dt) {
     s->rate[i] += k * k * d[i] / dt;
   }
   s->view = unit(mul(s->view, turn(step, 1)));
+}
+static void follow(Stab* s, Quat old, Quat now, const Quat edge[3], double dt) {
+  double d[3];
+  Quat before = s->view;
+  // After a stall, step by step along the way the phone went: one long step would overshoot.
+  int steps = (int)ceil(dt / 0.04);
+  angles(mul(inv(old), now), d);
+  for (int i = 1; i <= steps; i++) spring(s, i == steps ? now : mul(old, turn(d, (double)i / steps)), dt / steps);
   if (fits(s, s->view, edge)) return;
   s->st.clamped++;
   angles(mul(inv(now), s->view), d);
@@ -301,6 +309,10 @@ static int compare(Stab* s, int64_t before, int64_t now) {
   double seen[2];
   int ok[2] = {shifted(s->old_cols, s->cols, s->w, &seen[0]), shifted(s->old_rows, s->rows, s->h, &seen[1])};
   if (!ok[0] && !ok[1]) return 1;
+  // Away from the middle a turn moves the picture further than in it, and the profiles see all of it: a
+  // share found with a scene whose motion is known (stabilizetest.c).
+  seen[0] /= 1 + 0.13 * pow(s->w / 2.0 / s->f, 2);
+  seen[1] /= 1 + 0.13 * pow(s->h / 2.0 / s->f, 2);
   double told[SHIFTS][2];
   for (int i = 0; i < SHIFTS; i++) {
     int64_t by = (i - SHIFTS / 2) * SHIFT_STEP;
@@ -308,7 +320,7 @@ static int compare(Stab* s, int64_t before, int64_t now) {
     if (!orientation(s, before + by, &a) || !orientation(s, now + by, &b)) return 1;
     moved(s, a, b, told[i]);
   }
-  int zero = SHIFTS / 2;
+  int zero = SHIFTS / 2, used = zero + (int)(s->shift / SHIFT_STEP);
   for (int axis = 0; axis < 2; axis++) {
     double told0 = fabs(told[zero][axis]);
     // A phone held still tells nothing, whatever moves before it, and a fast turn is beyond the search.
@@ -320,6 +332,16 @@ static int compare(Stab* s, int64_t before, int64_t now) {
       f->mm += seen[axis] * seen[axis];
       f->pm += told[i][axis] * seen[axis];
     }
+    // A wrist turns the phone about a point behind it, so the phone also moves sideways, and what is near
+    // moves further than turning alone explains, in proportion. Follow that while it holds.
+    Fit* r = &s->recent[axis];
+    double p = told[used][axis], m = seen[axis];
+    r->n = 0.985 * r->n + 1;
+    r->pp = 0.985 * r->pp + p * p;
+    r->mm = 0.985 * r->mm + m * m;
+    r->pm = 0.985 * r->pm + p * m;
+    double want = r->n > 25 && corr(r) > 0.93 ? fmin(1.25, fmax(0.9, r->pm / r->pp)) : 1;
+    s->gain[axis] += 0.04 * (want - s->gain[axis]);
   }
   const Fit* x = &s->fit[zero][0], *y = &s->fit[zero][1];
   s->st.samples = (int)(x->n + y->n);
@@ -368,13 +390,14 @@ int stab_frame(Stab* s, const uint8_t* src, uint8_t* dst, int64_t ts, int64_t ex
   } else {
     Quat was = s->view;
     double in[2], out[2];
-    follow(s, now, edge, dt);
+    follow(s, old, now, edge, dt);
     moved(s, old, now, in);
     moved(s, was, s->view, out);
+    for (int i = 0; i < 2; i++) { in[i] /= 30 * dt; out[i] /= 30 * dt; }  // a dropped frame is not a shake
     if (s->runs++) {
       for (int i = 0; i < 2; i++) {
-        s->sum_in += (in[i] - s->was_in[i]) * (in[i] - s->was_in[i]);
-        s->sum_out += (out[i] - s->was_out[i]) * (out[i] - s->was_out[i]);
+        s->sum_in += fabs(in[i] - s->was_in[i]);
+        s->sum_out += fabs(out[i] - s->was_out[i]);
       }
     }
     memcpy(s->was_in, in, sizeof in);
@@ -396,8 +419,9 @@ int stab_frame(Stab* s, const uint8_t* src, uint8_t* dst, int64_t ts, int64_t ex
 void stab_stats(const Stab* s, StabStats* out) {
   *out = s->st;
   int n = s->st.frames > 0 ? s->st.frames : 1;
+  memcpy(out->gain, s->gain, sizeof s->gain);
   out->shift_ms = s->shift / 1e6;
-  out->shake_in = sqrt(s->sum_in / n);
-  out->shake_out = sqrt(s->sum_out / n);
+  out->shake_in = s->sum_in / n;
+  out->shake_out = s->sum_out / n;
 }
 void stab_view(const Stab* s, double q[4]) { q[0] = s->view.w; q[1] = s->view.x; q[2] = s->view.y; q[3] = s->view.z; }

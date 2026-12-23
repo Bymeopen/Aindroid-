@@ -42,6 +42,6 @@ JNIEXPORT void FN(stats)(JNIEnv* e, jclass type, jlong s, jdoubleArray into) {
   (void)type;
   StabStats t;
   stab_stats((const Stab*)(intptr_t)s, &t);
-  double v[] = {t.frames, t.blind, t.clamped, t.samples, t.slope[0], t.slope[1], t.corr[0], t.corr[1], t.shift_ms, t.shake_in, t.shake_out};
+  double v[] = {t.frames, t.blind, t.clamped, t.samples, t.slope[0], t.slope[1], t.corr[0], t.corr[1], t.shift_ms, t.shake_in, t.shake_out, t.gain[0], t.gain[1]};
   if ((*e)->GetArrayLength(e, into) == sizeof v / sizeof *v) (*e)->SetDoubleArrayRegion(e, into, 0, sizeof v / sizeof *v, v);
 }

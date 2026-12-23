@@ -107,11 +107,11 @@ final class CameraSteady implements SensorEventListener {
     }
 
     private void log() {
-        double[] v = new double[11];
+        double[] v = new double[13];
         stats(handle, v);
         Log.i("iDroidCamera", String.format(Locale.ROOT, "gyro stabilization: %.0f frames (%.0f without gyro, %.0f at the edge), shake %.2f -> %.2f px,"
-                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, %.1f ms a frame, exposure %.1f skew %.1f ms",
-                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], spent / 1e6 / Math.max(1, frames), exposure / 1e6, skew / 1e6));
+                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame, exposure %.1f skew %.1f ms",
+                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), exposure / 1e6, skew / 1e6));
     }
 
     @Override public synchronized void onSensorChanged(SensorEvent e) {

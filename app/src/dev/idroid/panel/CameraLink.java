@@ -453,6 +453,7 @@ final class CameraLink implements Closeable {
             if (s == session) {
                 afState = af;
                 iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+                exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
                 boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
                 if (steady != null) steady.timing(result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW));
             }
@@ -712,7 +713,9 @@ final class CameraLink implements Closeable {
             dragX = x;
             dragY = y;
             dragBase = stops;
-            dragging = adjustable;
+            boolean video;
+            synchronized (this) { video = !encoders.isEmpty(); }
+            dragging = adjustable && CameraTap.point(x, y, w, h, 90, video) != null;
         } else if (kind == 3) dragging = false;
         if (kind == 2 && dragging && CameraTap.vertical(x - dragX, y - dragY, w)) {
             stops = CameraTap.stops(dragBase, dragY, y, h);
@@ -742,7 +745,7 @@ final class CameraLink implements Closeable {
             Log.i("iDroidCamera", "brightness " + stops + " stops");
             if (metered == null) return;
             handler.removeCallbacks(unmeter);
-            handler.postDelayed(unmeter, METER_MS);
+            handler.postDelayed(unmeter, 3 * METER_MS);
         } catch (CameraAccessException | RuntimeException e) {
             Log.w("iDroidCamera", "brightness not set", e);
         }
@@ -773,6 +776,11 @@ final class CameraLink implements Closeable {
     /** Photos of one frame asked for whose frame has not gone to the guest yet. */
     private int plainOut;
     private Integer iso, boost;
+    private Long exposure;
+    /** The preview's brightness, 0..255, or 0 when unknown. */
+    private double mean;
+    /** Time and ISO for the photos of the burst being asked for, or null. */
+    private long[] manual;
     /** The request being built is one of several for a merged photo. */
     private boolean inBurst;
     private Night night;
@@ -825,9 +833,12 @@ final class CameraLink implements Closeable {
             List<CaptureRequest> burst = new ArrayList<>();
             CaptureRequest shot;
             inBurst = true;
+            manual = nightExposure();
             try { shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface()); }
             catch (CameraAccessException | RuntimeException e) { merge.close(); throw e; }
             finally { inBurst = false; }
+            Log.i("iDroidCamera", "night photo: preview " + (exposure == null ? "?" : exposure / 1e6) + " ms, ISO " + iso + ", brightness "
+                    + Math.round(mean) + "; asking for " + (manual == null ? "the same" : manual[0] / 1e6 + " ms, ISO " + manual[1]));
             for (int i = 0; i < n; i++) burst.add(shot);
             night = made;
             made.late = () -> nightOver(made, "late");
@@ -851,6 +862,16 @@ final class CameraLink implements Closeable {
             nightDrop();
             return false;
         }
+    }
+
+    private long[] nightExposure() throws CameraAccessException {
+        CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+        android.util.Range<Integer> isos = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        android.util.Range<Long> times = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        if (torchOn || isos == null || times == null
+                || !offers(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
+                || !offers(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, CaptureRequest.CONTROL_AE_MODE_OFF)) return null;
+        return CameraRank.nightExposure(iso, boost, exposure, mean, isos.getLower(), isos.getUpper(), times.getLower(), times.getUpper());
     }
 
     /** All frames of the burst are in, or no more will come. */
@@ -923,6 +944,7 @@ final class CameraLink implements Closeable {
     /** Back to continuous focus and the camera's own exposure. */
     private void endMetering() {
         adjustable = false;
+        stops = 0;  // or a brightness set long ago would darken every photo after it
         if (metered == null) return;
         metered = null;
         if (session == null) return;
@@ -992,7 +1014,13 @@ final class CameraLink implements Closeable {
                 builder.set(CaptureRequest.NOISE_REDUCTION_MODE, noise);
             if (offers(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edges)) builder.set(CaptureRequest.EDGE_MODE, edges);
             if (inBurst) {  // all alike in brightness and colour
-                builder.set(CaptureRequest.CONTROL_AE_LOCK, true);
+                if (manual != null) {
+                    builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+                    builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, manual[0]);
+                    builder.set(CaptureRequest.SENSOR_SENSITIVITY, (int) manual[1]);
+                    builder.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(33_333_333L, manual[0]));
+                    if (boost != null) builder.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100);
+                } else builder.set(CaptureRequest.CONTROL_AE_LOCK, true);
                 builder.set(CaptureRequest.CONTROL_AWB_LOCK, true);
             }
         }
@@ -1263,6 +1291,16 @@ final class CameraLink implements Closeable {
         configureSession(client);
     }
 
+    /** Average brightness, from some thousand points. */
+    private static double mean(Image.Plane y, int width, int height) {
+        ByteBuffer b = y.getBuffer();
+        int base = b.position(), row = y.getRowStride(), pixel = y.getPixelStride(), n = 0;
+        long sum = 0;
+        for (int j = height / 80; j < height; j += height / 40)
+            for (int i = width / 80; i < width; i += width / 40, n++) sum += b.get(base + j * row + i * pixel) & 255;
+        return n == 0 ? 0 : (double) sum / n;
+    }
+
     private ImageReader makeReader(Client client, OutputStream out, Size size, int tag) {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
         int payload = 1 + Long.BYTES;
@@ -1278,6 +1316,7 @@ final class CameraLink implements Closeable {
             private boolean sending;
             private Image pending;
             private boolean shotAtAcquisition;
+            private int counted;
             { if (tag == 1) nightReady = this::merge; }
 
             @Override public void onImageAvailable(ImageReader source) {
@@ -1353,6 +1392,7 @@ final class CameraLink implements Closeable {
                 try (Image image = next) {
                     retries = errors = 0;
                     header.putLong(1, image.getTimestamp());
+                    if (tag == 0 && ++counted % 8 == 0) mean = mean(image.getPlanes()[0], width, height);
                     copy(image, steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0);
                     if (steadier != null && !steadier.frame(frame, payload, image.getTimestamp())) handler.post(CameraLink.this::gyroRefused);
                     if (tag == 0) {
@@ -1502,6 +1542,8 @@ final class CameraLink implements Closeable {
         shots = 0;
         plainOut = 0;
         iso = boost = null;
+        exposure = null;
+        mean = 0;
         nightDrop();
         focusLocked = false;
         lastMeter = 0;

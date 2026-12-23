@@ -46,6 +46,8 @@ final class CameraTap {
         float u = x / w, v = (y - MIDDLE * h) / high + 0.5f;
         // The strip along the bottom edge holds the lens buttons.
         if (u < 0 || u > 1 || v < 0 || v > 0.88f) return null;
+        // While a video is recorded they lie on the picture, further up: touching them zooms.
+        if (video && Math.abs(u - 0.5f) < 0.3f && y > 0.66f * h && y < 0.76f * h) return null;
         if (video) u = 0.5f + (u - 0.5f) * 0.75f;
         switch (orientation) {
             case 90: return new float[] {v, 1 - u};

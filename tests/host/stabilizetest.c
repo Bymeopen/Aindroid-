@@ -33,7 +33,7 @@ static Mat rodrigues(double x, double y, double z) {
 }
 
 // Device turning rate: hand shake, steps, and a pan (from side to side, held sideways). pan in rad/s.
-static double pan, hand = 1;
+static double pan, hand = 1, near = 1;  // near: how much further than turning alone the picture moves
 static void rate(double t, double w[3]) {
   w[0] = 0.10 * sin(2 * M_PI * 1.9 * t) + 0.12 * sin(2 * M_PI * 5.3 * t + 1) + pan;
   w[1] = 0.12 * sin(2 * M_PI * 1.6 * t + 2) + 0.10 * sin(2 * M_PI * 6.1 * t);
@@ -57,7 +57,7 @@ static void film(double seconds) {
 }
 static double scene(const Mat* r, double x, double y) {
   const double* m = r->m;
-  double X = x / F, Y = y / F, a = m[0] * X + m[1] * Y + m[2], b = m[3] * X + m[4] * Y + m[5], c = m[6] * X + m[7] * Y + m[8];
+  double X = x / F / near, Y = y / F / near, a = m[0] * X + m[1] * Y + m[2], b = m[3] * X + m[4] * Y + m[5], c = m[6] * X + m[7] * Y + m[8];
   double u = atan2(a, c), v = b / sqrt(a * a + c * c);
   double g = sin(23 * u + 3 * sin(5 * v)) + sin(31 * v + 2 * sin(7 * u)) + sin(47 * u - 11) * 0.7 + sin(13 * u + 41 * v) * 0.6;
   return 128 + 28 * g;
@@ -93,7 +93,7 @@ static Run run(double seconds, double skew, double late, double sign, const doub
     int code = stab_frame(s, in, out, base + (int64_t)(t * 1e9), 0, (int64_t)(skew * 1e9));
     if (code == 2) { r.code = 2; break; }
     if (code) r.code = code;
-    if (late || n % 15 != 14) continue;
+    if (late || n % 15 != 14 || (near > 1 && n < 150)) continue;
     // The world starts where the gyroscope did, so the steadied view can be drawn directly.
     double q[4], sum = 0;
     int count = 0;
@@ -156,6 +156,12 @@ int main(void) {
   show("held still", r);
   check(r.code == 0 && r.st.samples == 0, "nothing learnt without motion", r.st.samples);
   hand = 1;
+
+  near = 1.15;
+  r = run(8, 0, 0, 1, BACK);
+  show("near things", r);
+  check(r.worst < 5, "near things held still too", r.worst);
+  near = 1;
 
   r = run(8, 0, 0.008, 1, BACK);
   show("late clock", r);

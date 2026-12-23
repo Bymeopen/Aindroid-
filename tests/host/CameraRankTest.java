@@ -39,6 +39,17 @@ public class CameraRankTest {
         eq("night", 7, CameraRank.photos(1600, null));
         eq("boosted after the sensor", 7, CameraRank.photos(400, 400));
         eq("sensitivity unknown", 1, CameraRank.photos(null, 100));
+        long[] e = CameraRank.nightExposure(1088, 100, 10_000_000L, 80, 64, 4079, 25950, 1_000_000_000L);
+        eq("lit room: twice as long", 20_000_000L, e[0]);
+        eq("and half the ISO", 544L, e[1]);
+        e = CameraRank.nightExposure(4079, 100, 10_000_000L, 40, 64, 4079, 25950, 1_000_000_000L);
+        eq("dark: 50 ms", 50_000_000L, e[0]);
+        eq("and more light in all", true, e[0] / 1e7 * e[1] > 3 * 4079 && e[1] < 4079);
+        e = CameraRank.nightExposure(4079, 100, 10_000_000L, 90, 64, 4079, 25950, 1_000_000_000L);
+        eq("bright enough: no more light", true, Math.abs(e[0] / 1e7 * e[1] - 4079) < 5);
+        e = CameraRank.nightExposure(2000, 100, 8_333_333L, 80, 64, 4079, 25950, 1_000_000_000L);
+        eq("lamps at 60 Hz", 0L, Math.round(e[0] * 120 / 1e9 * 100) % 100);
+        eq("nothing known", true, CameraRank.nightExposure(null, 100, 10_000_000L, 80, 64, 4079, 0, 1) == null);
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

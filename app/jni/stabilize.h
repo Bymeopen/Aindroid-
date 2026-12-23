@@ -20,7 +20,8 @@ typedef struct {
   int frames, blind, clamped, samples;  // blind: without gyroscope data; samples: measured motions
   double slope[2], corr[2];             // picture's motion against the gyroscope's, x and y (1 is perfect)
   double shift_ms;                      // correction found for the clocks
-  double shake_in, shake_out;           // rms change of motion between frames, source pixels, before and after
+  double shake_in, shake_out;           // mean change of motion between frames, source pixels, before and after
+  double gain[2];                       // enlargement of the gyroscope's motion in use
 } StabStats;
 void stab_stats(const Stab* s, StabStats* out);
 void stab_view(const Stab* s, double q[4]);  // the steadied camera's orientation (tests)
