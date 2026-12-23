@@ -8,6 +8,7 @@ import android.app.ActivityManager;
 import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.*;
+import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.OutputConfiguration;
 import android.hardware.camera2.params.SessionConfiguration;
 import android.hardware.camera2.params.StreamConfigurationMap;
@@ -679,7 +680,75 @@ final class CameraLink implements Closeable {
         return CaptureRequest.SCALER_ROTATE_AND_CROP_NONE;
     }
 
+    private final CameraTap tap = new CameraTap();  // UI thread only
+    /** Camera handler only: where a tap asked for focus and exposure, or null for the camera's own choice. */
+    private MeteringRectangle[] metered;
+    private final Runnable unmeter = this::endMetering;
+    private static final long METER_MS = 5000;
+
+    /** UI thread: every touch of the panel; iOS gets it all the same. A tap on the open back camera's preview focuses there. */
+    void touched(android.view.MotionEvent e, android.view.View screen) {
+        Client client = current;
+        if (client == null || client.front) return;
+        int action = e.getActionMasked();
+        int kind = action == android.view.MotionEvent.ACTION_DOWN ? 0 : action == android.view.MotionEvent.ACTION_UP ? 1
+                : action == android.view.MotionEvent.ACTION_MOVE ? 2 : 3;
+        float w = screen.getWidth(), h = screen.getHeight(), x = e.getX(), y = e.getY();
+        if (tap.follow(kind, x, y, w, e.getEventTime())) handler.post(() -> meter(client, x, y, w, h));
+    }
+
+    private void meter(Client client, float x, float y, float w, float h) {
+        if (current != client || activeClient != client || session == null || !maxQuality(activity)) return;
+        boolean video;
+        synchronized (this) { video = !encoders.isEmpty(); }
+        try {
+            CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+            Integer mount = c.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            android.graphics.Rect sensor = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            float[] point = CameraTap.point(x, y, w, h, mount == null ? -1 : mount, video);
+            if (point == null || sensor == null) return;
+            int[] a = CameraTap.area(point, sensor.left, sensor.top, sensor.width(), sensor.height());
+            metered = new MeteringRectangle[] {
+                    new MeteringRectangle(a[0], a[1], a[2], a[3], MeteringRectangle.METERING_WEIGHT_MAX - 1)};
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), new ActiveLensLog(), handler);
+            session.capture(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface(), CaptureRequest.CONTROL_AF_TRIGGER_START),
+                    null, handler);
+            Log.i("iDroidCamera", "tap to focus: area " + java.util.Arrays.toString(a) + (video ? ", recording" : ""));
+            handler.removeCallbacks(unmeter);
+            handler.postDelayed(unmeter, METER_MS);
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w("iDroidCamera", "tap to focus failed", e);
+            handler.removeCallbacks(unmeter);
+            endMetering();
+        }
+    }
+
+    /** Back to continuous focus and the camera's own exposure. */
+    private void endMetering() {
+        if (metered == null) return;
+        metered = null;
+        if (session == null) return;
+        try {
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), new ActiveLensLog(), handler);
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w("iDroidCamera", "continuous focus not restored", e);
+        }
+    }
+
+    private int regions(CameraCharacteristics.Key<Integer> key) {
+        try {
+            Integer n = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId()).get(key);
+            return n == null ? 0 : n;
+        } catch (CameraAccessException | RuntimeException e) {
+            return 0;
+        }
+    }
+
     private CaptureRequest request(int template, Surface target) throws CameraAccessException {
+        return request(template, target, CaptureRequest.CONTROL_AF_TRIGGER_IDLE);
+    }
+
+    private CaptureRequest request(int template, Surface target, int trigger) throws CameraAccessException {
         CaptureRequest.Builder builder = camera.createCaptureRequest(template);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cameraRotation != null)
             builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, cameraRotation);
@@ -689,6 +758,15 @@ final class CameraLink implements Closeable {
         if (maxQuality(activity)) {  // otherwise the camera's template decides, as upstream
             int af = autoFocusMode();
             if (af >= 0) builder.set(CaptureRequest.CONTROL_AF_MODE, af);
+        }
+        if (metered != null) {
+            if (regions(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) > 0) {
+                builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);
+                builder.set(CaptureRequest.CONTROL_AF_REGIONS, metered);
+                builder.set(CaptureRequest.CONTROL_AF_TRIGGER, trigger);
+            }
+            if (regions(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) > 0)
+                builder.set(CaptureRequest.CONTROL_AE_REGIONS, metered);
         }
         if (template == CameraDevice.TEMPLATE_PREVIEW && maxQuality(activity)) {
             android.util.Range<Integer> fps = steadyFps();
@@ -1034,6 +1112,8 @@ final class CameraLink implements Closeable {
     private void releaseCamera() {
         generation++;
         activeClient = null;
+        metered = null;
+        handler.removeCallbacks(unmeter);
         torchOn = false;
         TorchLink.cameraClosed(torch);
         if (session != null) { session.close(); session = null; }

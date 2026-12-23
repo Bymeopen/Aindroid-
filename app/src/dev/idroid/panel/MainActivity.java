@@ -625,6 +625,7 @@ public final class MainActivity extends Activity {
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent e) {
         if (!watch && !mac && e.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD) && gamepad.touch(e)) return true;
+        if (!watch && !mac && camera != null) camera.touched(e, getWindow().getDecorView());
         return super.dispatchTouchEvent(e);
     }
 
