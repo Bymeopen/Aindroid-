@@ -309,10 +309,18 @@ final class CameraLink implements Closeable {
             h = 1080;
         }
         // Camera2 PREVIEW is bounded by the display and 1080p when paired with maximum YUV.
-        // Maximum quality raises the 1080p ceiling to 1440p; the display still bounds it.
-        int longCap = maxQuality(context) ? 2560 : 1920, shortCap = maxQuality(context) ? 1440 : 1080;
-        return selectSize(sizes, Math.min(longCap, Math.max(w, h)),
-                          Math.min(shortCap, Math.min(w, h)));
+        return previewSize(sizes, w, h, maxQuality(context));
+    }
+
+    /**
+     * By default bounded by the display and 1080p. A display whose short side is under 1440 then gets 1440x1080,
+     * of which a 1920x1080 video is an upscaled 1440x810 crop. Maximum quality drops the display bound for up to
+     * 1440p (1920x1440), so the video is cropped from full 1920x1080 pixels.
+     */
+    static Size previewSize(Size[] sizes, int displayW, int displayH, boolean maxQuality) {
+        if (maxQuality) return selectSize(sizes, 2560, 1440);
+        return selectSize(sizes, Math.min(1920, Math.max(displayW, displayH)),
+                          Math.min(1080, Math.min(displayW, displayH)));
     }
 
     private static boolean constrainedMemory(Context context) {
