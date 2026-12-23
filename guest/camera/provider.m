@@ -7,6 +7,7 @@
 #include <CoreMedia/CMSync.h>
 #include <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -471,6 +472,38 @@ void cameraSendControl(const struct CameraControl *control) {
   pthread_mutex_unlock(&state->lock);
   CFRelease(stream);
 }
+/* The latest zoom, for a stream that starts after iOS set it: g_zoomPort is the camera that ran then, if any. */
+static id g_zoomDevice; /* weak */
+static float g_zoom;
+static CFStringRef g_zoomPort;
+static CFAbsoluteTime g_zoomTime;
+static void send_zoom(float zoom) {
+  struct CameraControl control = {.op = OP_ZOOM, .value = {zoom}};
+  cameraSendControl(&control);
+}
+void cameraSetZoom(id device, float zoom) {
+  pthread_mutex_lock(&g_activeLock);
+  objc_storeWeak(&g_zoomDevice, device);
+  g_zoom = zoom;
+  g_zoomTime = CFAbsoluteTimeGetCurrent();
+  CFStringRef old = g_zoomPort;
+  g_zoomPort = g_activeState && g_activeState->port ? CFRetain(g_activeState->port) : NULL;
+  pthread_mutex_unlock(&g_activeLock);
+  if (old) CFRelease(old);
+  send_zoom(zoom);
+}
+/* The stream of `port` just became the running one. A zoom set shortly before was meant for it even if another
+   camera still ran; an older one only if it was this camera's. */
+static void restore_zoom(CFStringRef port) {
+  @autoreleasepool {
+    pthread_mutex_lock(&g_activeLock);
+    float zoom = g_zoom;
+    bool mine = !g_zoomPort || (port && CFEqual(g_zoomPort, port)) || CFAbsoluteTimeGetCurrent() - g_zoomTime < 2;
+    bool alive = objc_loadWeak(&g_zoomDevice) != nil;
+    pthread_mutex_unlock(&g_activeLock);
+    if (alive && mine && zoom > 1) send_zoom(zoom);
+  }
+}
 static NSString *describe_value(CFTypeRef v) {
   CFStringRef d = v ? CFCopyDescription(v) : NULL;
   NSString *text = d ? [NSString stringWithString:(NSString *)d] : @"(null)";
@@ -930,6 +963,7 @@ static int start_stream(CFTypeRef stream) {
   // What iOS set or asked for before the control socket existed.
   for (NSString *text in early) report_text(state, text);
   [early release];
+  restore_zoom(port);
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
                  ^{
                    pump(stream, fd, session, port);

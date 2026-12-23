@@ -327,6 +327,14 @@ final class GuestFiles {
                 && hasAsset(c, "assets/camera-x/ISP.mediacapture") ? "assets/camera-x/" : "assets/camera/";
         // Not cached by stamp: switching back must restore the other component.
         if (copy(c, cameraAssets, staging, false) == 0) return;
+        // Tells the component that this app zooms (guest/camera/controls.m); without it iOS enlarges the picture itself.
+        File zoom = new File(root, "usr/libexec/idroid-camera-lens-zoom");
+        try {
+            if (c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraLink.LENS_ZOOM, true)) zoom.createNewFile();
+            else zoom.delete();
+        } catch (java.io.IOException e) {
+            Log.w(TAG, "Lens zoom not switched on", e);
+        }
         org.json.JSONObject lenses = null;
         try {
             lenses = CameraLink.capabilities(c);

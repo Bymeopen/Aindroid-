@@ -13,7 +13,7 @@ import java.util.Locale;
  * 0..1 of the picture iOS gets. Used on the camera's handler; the volatile fields are read elsewhere too.
  */
 final class CameraControls {
-    static final int FOCUS_AUTO = 1, FOCUS_POSITION = 2, BIAS = 3, EXPOSURE_AUTO = 4, EXPOSURE_LOCK = 5, EXPOSURE_CUSTOM = 6;
+    static final int FOCUS_AUTO = 1, FOCUS_POSITION = 2, BIAS = 3, EXPOSURE_AUTO = 4, EXPOSURE_LOCK = 5, EXPOSURE_CUSTOM = 6, ZOOM = 7;
     static final int CONTINUOUS = 1, DEFAULT_AREA = 4;
     static final int BYTES = 20;
 
@@ -43,7 +43,7 @@ final class CameraControls {
         }
 
         @Override public String toString() {
-            String[] names = {"?", "focus", "lens", "bias", "exposure", "lock exposure", "custom exposure"};
+            String[] names = {"?", "focus", "lens", "bias", "exposure", "lock exposure", "custom exposure", "zoom"};
             return String.format(Locale.ROOT, "%s%s%s %.3f %.3f %.3f %.3f", op > 0 && op < names.length ? names[op] : "op " + op,
                     (flags & CONTINUOUS) != 0 ? " continuous" : "", (flags & DEFAULT_AREA) != 0 ? " default" : "",
                     value[0], value[1], value[2], value[3]);
@@ -51,7 +51,7 @@ final class CameraControls {
     }
 
     /** What is left to do after a message: nothing, focus at `focus`, go back to the camera's own choice, or send the settings. */
-    enum Todo { NOTHING, FOCUS, RELEASE, APPLY }
+    enum Todo { NOTHING, FOCUS, RELEASE, APPLY, ZOOM }
 
     /** iOS sends taps and brightness itself: the app no longer guesses them from the touches. */
     volatile boolean taps, brightness;
@@ -63,6 +63,8 @@ final class CameraControls {
     /** 0 near .. 1 far, or null; `held` keeps the lens where it is. */
     Float lens;
     boolean held, locked;
+    /** iOS's zoom, which the lens does instead of iOS: 1 is the whole picture. */
+    float zoom = 1;
     /** iOS says when exposure is automatic again. On 24B156 it does not: there the next focus setting ends a lock. */
     private boolean tellsAuto;
     /** A manual exposure, 0 for what is not set. */
@@ -139,6 +141,12 @@ final class CameraControls {
                 iso = Math.max(0, m.value[0]);
                 seconds = Math.max(0, m.value[1]);
                 return Todo.APPLY;
+            case ZOOM: {
+                float to = Math.max(1, Math.min(100, m.value[0]));
+                if (to == zoom) return Todo.NOTHING;
+                zoom = to;
+                return Todo.ZOOM;
+            }
             default:
                 return Todo.NOTHING;
         }
@@ -158,6 +166,12 @@ final class CameraControls {
         }
         return new float[] {(float) (0.5 + x / crop), (float) (0.5 + y / crop)};
     }
+
+    /**
+     * Of a zoom, how much is left to drawing: up to this much costs no detail, as the source has more pixels than
+     * the output, and it leaves twice the room to steady a picture that shakes more the closer it is.
+     */
+    static double spare(double zoom) { return Math.max(1, Math.min(1.25, zoom)); }
 
     /** Camera2's focus distance, in dioptres, for iOS's lens position; 0 is far away. */
     static float dioptres(float lens, float nearest) { return (1 - lens) * nearest; }

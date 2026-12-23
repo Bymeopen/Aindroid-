@@ -409,6 +409,8 @@
     <string name="applog_save_failed">Could not save: %1$s</string>
     <string name="camera_stabilize">Camera: video stabilization</string>
     <string name="camera_stabilize_detail">Smooths shaky video electronically. The edges of the preview and video are cropped a little; photos are not. On by default. Applies the next time the iOS camera opens.</string>
+    <string name="camera_lens_zoom">Camera: zoom with the lenses</string>
+    <string name="camera_lens_zoom_detail">iOS\'s zoom moves the phone\'s own camera and its lenses, instead of enlarging a finished picture. Turn off if the zoom in Camera misbehaves. Applies after restarting iOS.</string>
     <string name="camera_stabilize_gyro">Camera: stabilize with the gyroscope</string>
     <string name="camera_stabilize_gyro_detail">aiDroid steadies the video itself from the phone\'s motion sensor, instead of the camera\'s own stabilization. Needs video stabilization and maximum quality. On by default. Applies the next time the iOS camera opens.</string>
     <string name="camera_night_merge">Camera: merge photos in the dark</string>

@@ -5,6 +5,7 @@
 #include <CoreGraphics/CGGeometry.h>
 #include <CoreMedia/CMTime.h>
 #include <assert.h>
+#include <unistd.h>
 
 static struct CameraControl last;
 static int sent, taken, passed;
@@ -13,6 +14,9 @@ void cameraNote(NSString *text) {
   puts(text.UTF8String);
   if ([text containsString:@": taken"]) taken++;
 }
+
+static float zoomed;
+void cameraSetZoom(id device, float zoom) { assert(device); zoomed = zoom; }
 
 @interface Configuration : NSObject
 @end
@@ -25,7 +29,9 @@ void cameraNote(NSString *text) {
 // Stands in for CMCapture's class, with the methods' argument types on 24B156 but for the lock's.
 @interface BWFigVideoCaptureDevice : NSObject
 @end
+static float cut;
 @implementation BWFigVideoCaptureDevice
+- (int)setZoomFactor:(float)zoom continueExistingRamp:(BOOL)ramp { assert(ramp); cut = zoom; return 12; }
 - (int)setFocusModeAutoWithRect:(CGRect)rect restrictToRect:(BOOL)restrict_ continuous:(BOOL)continuous
                          smooth:(BOOL)smooth tracking:(BOOL)tracking trackingLensPositionBias:(float)bias
            trackingSeedingPoint:(CGPoint)seed rangeRestrictionNear:(float)near_ rangeRestrictionFar:(float)far_
@@ -45,7 +51,7 @@ void cameraNote(NSString *text) {
 int main(void) {
   @autoreleasepool {
     cameraInstallControls();  // the constructor did it already
-    assert(taken == 4);       // not the missing one, nor the one whose rectangle is a number
+    assert(taken == 5);       // not the missing one, nor the one whose rectangle is a number
     BWFigVideoCaptureDevice *device = [[BWFigVideoCaptureDevice alloc] init];
     Configuration *configuration = [[Configuration alloc] init];
     assert([device setFocusModeAutoWithRect:CGRectMake(0.1, 0.2, 0.25, 0.5) restrictToRect:NO continuous:YES smooth:NO
@@ -59,6 +65,12 @@ int main(void) {
     assert(last.op == OP_EXPOSURE_AUTO && last.flags == CONTROL_DEFAULT_AREA);
     assert([device setExposureModeCustomWithConfiguration:configuration normalizedRectOfInterest:0] == 11);
     assert(sent == 4 && passed == 5 && sizeof(struct CameraControl) == 20);
+    // Without the app's file iOS zooms as ever.
+    bool lens = !access(CAMERA_LENS_ZOOM, F_OK);
+    assert([device setZoomFactor:2.5f continueExistingRamp:YES] == 12);
+    assert(lens ? zoomed == 2.5f && cut == 1 : zoomed == 0 && cut == 2.5f);
+    assert([device setZoomFactor:16 continueExistingRamp:YES] == 12);
+    assert(lens ? zoomed == 8 && cut == 2 : cut == 16);
     puts("camera controls: taken, passed on, others left alone: OK");
   }
   return 0;

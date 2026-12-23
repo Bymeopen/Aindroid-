@@ -38,6 +38,14 @@ final class CameraSteady implements SensorEventListener {
     private final int needed;
     private long handle;
     private volatile long exposure = 10_000_000, skew = 15_000_000;
+    /** The focal length at the camera's zoom ratio `base`, where iOS's own zoom is 1. */
+    private final double focal, base;
+    private volatile double want = 1;
+    private volatile long wanted;
+    /** The camera's zoom ratio of the latest frames: a result can come before its picture, or after. */
+    private final long[] zoomTimes = new long[16];
+    private final float[] zooms = new float[16];
+    private int zoomCount;
     private long spent;
     private int frames;
 
@@ -53,7 +61,7 @@ final class CameraSteady implements SensorEventListener {
         long handle = create(source.getWidth(), source.getHeight(), output.getWidth(), output.getHeight(), focal,
                 front ? FRONT : BACK, CROP);
         if (handle == 0) return null;
-        CameraSteady s = new CameraSteady(sensors, handle, degrees == 180, source, output);
+        CameraSteady s = new CameraSteady(sensors, handle, degrees == 180, source, output, focal, zoom == null ? 1 : zoom);
         s.thread.start();
         if (!sensors.registerListener(s, gyro, 5000, 0, new Handler(s.thread.getLooper()))) {
             s.close();
@@ -63,7 +71,9 @@ final class CameraSteady implements SensorEventListener {
         return s;
     }
 
-    private CameraSteady(SensorManager sensors, long handle, boolean upsideDown, Size source, Size output) {
+    private CameraSteady(SensorManager sensors, long handle, boolean upsideDown, Size source, Size output, double focal, double base) {
+        this.focal = focal;
+        this.base = base;
         this.sensors = sensors;
         this.handle = handle;
         this.upsideDown = upsideDown;
@@ -94,9 +104,50 @@ final class CameraSteady implements SensorEventListener {
         if (skew != null && skew > 0 && skew < 100_000_000) this.skew = skew;
     }
 
+    /** iOS's zoom, 1 for the whole picture. */
+    void want(double zoom) {
+        if (zoom == want) return;
+        want = zoom;
+        wanted = System.nanoTime();
+    }
+
+    /** How much of the camera's picture is cut away around what iOS gets, for points in it. */
+    static double crop(double zoom) { return CROP * CameraControls.spare(zoom); }
+
+    /** From the capture results, on any thread: the zoom ratio the frame of this time was taken with. */
+    void zoomed(Long timestamp, Float ratio) {
+        if (timestamp == null || ratio == null || !(ratio > 0)) return;
+        synchronized (zooms) {
+            int newest = (zoomCount + 15) % 16;
+            if (zoomCount > 0 && zoomTimes[newest] == timestamp) return;
+            zoomTimes[zoomCount % 16] = timestamp;
+            zooms[zoomCount++ % 16] = ratio;
+            if (zoomCount == 32) zoomCount = 16;
+            zooms.notifyAll();
+        }
+    }
+
+    /** That frame's ratio; while zooming its result is worth a short wait, or the picture's size would jump. */
+    private double ratio(long timestamp) {
+        long until = System.nanoTime() + (System.nanoTime() - wanted < 1_000_000_000L && wanted != 0 ? 15_000_000 : 0);
+        synchronized (zooms) {
+            while (true) {
+                for (int i = 0; i < Math.min(16, zoomCount); i++) if (zoomTimes[i] == timestamp) return zooms[i];
+                long left = (until - System.nanoTime()) / 1_000_000;
+                if (left <= 0) return zoomCount == 0 ? base : zooms[(zoomCount + 15) % 16];
+                try { zooms.wait(left); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    until = 0;
+                }
+            }
+        }
+    }
+
     /** Draws the steadied frame at `at`. False once, when the gyroscope turns out not to match the picture. */
     synchronized boolean frame(byte[] into, int at, long timestamp) {
         if (handle == 0 || at < 0 || into.length - at < needed) return true;
+        double ratio = ratio(timestamp);
+        zoom(handle, focal * ratio / base, Math.max(1.02, CROP * want * base / ratio));
         long start = System.nanoTime();
         int result = frame(handle, scratch, into, at, timestamp, exposure, upsideDown ? -skew : skew);
         spent += System.nanoTime() - start;
@@ -134,6 +185,7 @@ final class CameraSteady implements SensorEventListener {
     private static native long create(int sw, int sh, int w, int h, double focal, double[] axes, double crop);
     private static native void destroy(long handle);
     private static native void gyro(long handle, long t, float x, float y, float z);
+    private static native void zoom(long handle, double focal, double crop);
     private static native int frame(long handle, byte[] src, byte[] dst, int at, long timestamp, long exposure, long skew);
     private static native void stats(long handle, double[] into);
 }

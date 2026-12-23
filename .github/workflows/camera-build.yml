@@ -41,6 +41,8 @@ jobs:
         run: |
           clang tests/host/CameraControlsHookTest.m guest/camera/controls.m -framework Foundation \
               -framework CoreMedia -framework CoreGraphics -o /tmp/camera-hooks && /tmp/camera-hooks
+          clang tests/host/CameraControlsHookTest.m guest/camera/controls.m -DCAMERA_LENS_ZOOM='"/usr/bin/true"' \
+              -framework Foundation -framework CoreMedia -framework CoreGraphics -o /tmp/camera-zoom && /tmp/camera-zoom
           clang tests/host/CameraOutputsTest.m -framework Foundation -framework CoreMedia \
               -framework CoreVideo -framework Accelerate -o /tmp/camera-outputs && /tmp/camera-outputs
       - if: always()

@@ -17,11 +17,16 @@ enum CameraOp {
   OP_EXPOSURE_AUTO = 4,   // value: as OP_FOCUS_AUTO
   OP_EXPOSURE_LOCK = 5,
   OP_EXPOSURE_CUSTOM = 6, // value[0]: ISO, value[1]: seconds; 0 leaves it
+  OP_ZOOM = 7,            // value[0]: 1 for the whole picture
 };
 enum { CONTROL_CONTINUOUS = 1, CONTROL_SMOOTH = 2, CONTROL_DEFAULT_AREA = 4 };
 
 // provider.m
 void cameraSendControl(const struct CameraControl *control);  // to the stream that is running, if any
+void cameraSetZoom(id device, float zoom);                    // kept for the stream if none runs yet
 void cameraNote(NSString *text);                              // a line for the app's log
 // controls.m
+#ifndef CAMERA_LENS_ZOOM
+#define CAMERA_LENS_ZOOM "/usr/libexec/idroid-camera-lens-zoom"  // there when the app zooms (GuestFiles.java)
+#endif
 void cameraInstallControls(void);

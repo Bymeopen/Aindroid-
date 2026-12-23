@@ -407,6 +407,8 @@
     <string name="applog_save_failed">Gagal menyimpan: %1$s</string>
     <string name="camera_stabilize">Kamera: stabilisasi video</string>
     <string name="camera_stabilize_detail">Meredam video goyang secara elektronik. Tepi pratinjau dan video sedikit terpotong; foto tidak. Aktif secara bawaan. Berlaku saat kamera iOS dibuka lagi.</string>
+    <string name="camera_lens_zoom">Kamera: zoom memakai lensa</string>
+    <string name="camera_lens_zoom_detail">Zoom di iOS menggerakkan kamera dan lensa ponsel, bukan memperbesar gambar yang sudah jadi. Matikan bila zoom di Kamera bermasalah. Berlaku setelah iOS dimulai ulang.</string>
     <string name="camera_stabilize_gyro">Kamera: stabilisasi dengan giroskop</string>
     <string name="camera_stabilize_gyro_detail">aiDroid menstabilkan video sendiri memakai sensor gerak ponsel, menggantikan stabilisasi bawaan kamera. Perlu stabilisasi video dan kualitas maksimum. Aktif secara bawaan. Berlaku saat kamera iOS dibuka lagi.</string>
     <string name="camera_night_merge">Kamera: gabungkan foto di tempat gelap</string>

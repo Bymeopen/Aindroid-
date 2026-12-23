@@ -49,11 +49,16 @@ final class CameraLink implements Closeable {
     static final String HAS_WIDE = "camera_has_ultra_wide";
     /** Settings switch, on by default: aiDroid's iOS camera component (assets/camera-x): right sample range, reports iOS properties. */
     static final String IOS_X = "camera_ios_x";
+    /** Settings switch, on by default: iOS's zoom moves the camera's lenses instead of enlarging the picture (guest/camera/controls.m). */
+    static final String LENS_ZOOM = "camera_lens_zoom";
     static final String PREFER_WIDE = "iphone_prefer_ultra_wide";
     static final int REQUEST = 71;
     private final Activity activity;
     private final HandlerThread thread = new HandlerThread("camera-frames");
     private final Handler handler;
+    /** Capture results: apart from the frames, which wait for theirs while zooming. */
+    private final HandlerThread resultThread = new HandlerThread("camera-results");
+    private final Handler results;
     private final HandlerThread socketThread = new HandlerThread("camera-socket");
     private final Handler sender;
     private static final class Client {
@@ -114,7 +119,7 @@ final class CameraLink implements Closeable {
     /** Degrees the picture is turned, by the camera or by us. */
     private int turned;
     /** Steadies the preview stream, or null. Then `reader` is larger than `shown`, what the guest gets. */
-    private CameraSteady steady;
+    private volatile CameraSteady steady;
     private Size shown;
 
     CameraLink(Activity activity) throws IOException {
@@ -128,6 +133,8 @@ final class CameraLink implements Closeable {
         handler = new Handler(thread.getLooper());
         CameraManager manager = activity.getSystemService(CameraManager.class);
         if (manager != null) manager.registerAvailabilityCallback(availability, handler);
+        resultThread.start();
+        results = new Handler(resultThread.getLooper());
         socketThread.start();
         sender = new Handler(socketThread.getLooper());
         new Thread(this::serve, "camera-link").start();
@@ -454,7 +461,21 @@ final class CameraLink implements Closeable {
         private int afLogs;
 
         @Override
+        public void onCaptureProgressed(CameraCaptureSession s, CaptureRequest req, CaptureResult partial) { zoomed(partial); }
+
+        @Override
         public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
+            zoomed(result);
+            handler.post(() -> completed(s, result));
+        }
+
+        private void zoomed(CaptureResult result) {
+            CameraSteady to = steady;
+            if (to != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                to.zoomed(result.get(CaptureResult.SENSOR_TIMESTAMP), result.get(CaptureResult.CONTROL_ZOOM_RATIO));
+        }
+
+        private void completed(CameraCaptureSession s, TotalCaptureResult result) {
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
             if (s == session) {
                 afState = af;
@@ -733,7 +754,10 @@ final class CameraLink implements Closeable {
         if (tap.follow(kind, x, y, w, e.getEventTime())) handler.post(() -> {
             // Taps in quick succession would each start the scan again and none would end: the last one counts.
             handler.removeCallbacks(nextTap);
-            if (client.controls.taps) return;  // iOS sends its own
+            if (client.controls.taps) {  // iOS sends its own
+                if (client.controls.zoom != 1 && touchLogs++ < 40) Log.i("iDroidCamera", String.format(java.util.Locale.ROOT, "touch at %.3f %.3f, zoom %.2f", x / w, y / h, client.controls.zoom));
+                return;
+            }
             nextTap = () -> meter(client, x, y, w, h);
             handler.postDelayed(nextTap, CameraRank.tapWait(android.os.SystemClock.uptimeMillis(), lastMeter, TAP_GAP_MS));
         });
@@ -750,7 +774,7 @@ final class CameraLink implements Closeable {
     private void applyBrightness() {
         if (session == null) return;
         try {
-            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, results);
             Log.i("iDroidCamera", "brightness " + stops + " stops");
             if (metered == null) return;
             handler.removeCallbacks(unmeter);
@@ -918,6 +942,7 @@ final class CameraLink implements Closeable {
                 + " edges " + r.get(CaptureResult.EDGE_MODE));
     }
     private boolean focusLocked;
+    private int touchLogs;
 
     private void meter(Client client, float x, float y, float w, float h) {
         if (current != client || activeClient != client || session == null || !maxQuality(activity)) return;
@@ -929,7 +954,7 @@ final class CameraLink implements Closeable {
             float[] point = CameraTap.point(x, y, w, h, mount == null ? -1 : mount, video);
             if (point == null) return;
             // What is shown is the middle of what the camera sees.
-            if (steady != null) for (int i = 0; i < 2; i++) point[i] = (float) (0.5 + (point[i] - 0.5) / CameraSteady.CROP);
+            if (steady != null) for (int i = 0; i < 2; i++) point[i] = (float) (0.5 + (point[i] - 0.5) / CameraSteady.crop(client.controls.zoom));
             stops = 0;
             adjustable = true;
             focusAt(point, video ? "tap to focus, recording" : "tap to focus");
@@ -952,7 +977,7 @@ final class CameraLink implements Closeable {
             MeteringRectangle[] at = area(point);
             if (at == null) return;
             metered = at;
-            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, results);
             session.capture(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface(), CaptureRequest.CONTROL_AF_TRIGGER_START),
                     null, handler);
             lastMeter = android.os.SystemClock.uptimeMillis();
@@ -971,7 +996,9 @@ final class CameraLink implements Closeable {
         if (current != client) return;
         CameraControls c = client.controls;
         CameraControls.Todo todo = c.take(m, metered != null);
-        if (controlLogs++ < 400) Log.i("iDroidCamera", "iOS sets " + m + " -> " + todo);
+        boolean step = m.op != CameraControls.ZOOM || Math.abs(c.zoom / loggedZoom - 1) > 0.15 || c.zoom == 1 && loggedZoom != 1;
+        if (step && m.op == CameraControls.ZOOM) loggedZoom = c.zoom;
+        if (step && controlLogs++ < 400) Log.i("iDroidCamera", "iOS sets " + m + " -> " + todo);
         if (m.op == CameraControls.BIAS && c.brightness) stops = m.value[0];
         if (activeClient != client || session == null) return;  // kept for when it opens
         switch (todo) {
@@ -985,6 +1012,12 @@ final class CameraLink implements Closeable {
                     if (activeClient == client && session != null) focusAt(sensorPoint(at), "iOS focuses");
                 };
                 handler.postDelayed(nextTap, CameraRank.tapWait(android.os.SystemClock.uptimeMillis(), lastMeter, TAP_GAP_MS));
+                break;
+            case ZOOM:
+                if (steady != null) steady.want(c.zoom);
+                if (applying) break;
+                applying = true;
+                handler.postDelayed(applySettings, 30);
                 break;
             case RELEASE:
                 handler.removeCallbacks(unmeter);
@@ -1004,6 +1037,7 @@ final class CameraLink implements Closeable {
         }
     }
     private int controlLogs;
+    private float loggedZoom = 1;
     /** iOS sent a tap of its own since the app started: touches need no guessing any more. */
     private static volatile boolean iosTaps;
 
@@ -1013,7 +1047,7 @@ final class CameraLink implements Closeable {
         applying = false;
         if (session == null) return;
         try {
-            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, results);
         } catch (CameraAccessException | RuntimeException e) {
             Log.w("iDroidCamera", "iOS's setting not made", e);
         }
@@ -1024,7 +1058,7 @@ final class CameraLink implements Closeable {
         if (cameraRotation != null && cameraRotation != CaptureRequest.SCALER_ROTATE_AND_CROP_NONE) return null;
         boolean video;
         synchronized (this) { video = !encoders.isEmpty(); }
-        return CameraControls.onSensor(point, turned, video, steady != null ? CameraSteady.CROP : 1);
+        return CameraControls.onSensor(point, turned, video, steady != null ? CameraSteady.crop(activeClient == null ? 1 : activeClient.controls.zoom) : 1);
     }
 
     /** iOS's focus and exposure settings, over the camera's own. */
@@ -1063,7 +1097,7 @@ final class CameraLink implements Closeable {
         metered = null;
         if (session == null) return;
         try {
-            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, results);
         } catch (CameraAccessException | RuntimeException e) {
             Log.w("iDroidCamera", "continuous focus not restored", e);
         }
@@ -1086,8 +1120,10 @@ final class CameraLink implements Closeable {
         CaptureRequest.Builder builder = camera.createCaptureRequest(template);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cameraRotation != null)
             builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, cameraRotation);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
-            builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Float ratio = lensZoom(template != CameraDevice.TEMPLATE_STILL_CAPTURE);
+            if (ratio != null) builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio);
+        }
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
         if (maxQuality(activity)) {  // otherwise the camera's template decides, as upstream
             int af = autoFocusMode();
@@ -1143,6 +1179,17 @@ final class CameraLink implements Closeable {
         return builder.build();
     }
 
+    /** The camera's zoom ratio for iOS's zoom, or null to leave it alone. The steadied stream is drawn enlarged for the rest. */
+    private Float lensZoom(boolean stream) throws CameraAccessException {
+        double zoom = activeClient == null ? 1 : activeClient.controls.zoom;
+        if (zoom == 1) return zoomRatio;
+        android.util.Range<Float> range = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId())
+                .get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+        if (range == null) return zoomRatio;
+        if (stream && steady != null) zoom /= CameraControls.spare(zoom);
+        return range.clamp((float) (zoom * (zoomRatio == null ? 1 : zoomRatio)));
+    }
+
     private void startPreview(Client client, Source source) {
         try {
             OutputStream out = client.socket.getOutputStream();
@@ -1174,6 +1221,7 @@ final class CameraLink implements Closeable {
             if (!sourceRefused) source = steadySource(c, preview);
             steady = CameraSteady.open(activity, c, client.front, turned, zoomRatio, source, preview);
             if (steady == null) source = preview;
+            else steady.want(client.controls.zoom);
         }
         reader = makeReader(client, out, source, 0);
     }
@@ -1209,7 +1257,7 @@ final class CameraLink implements Closeable {
         Log.w("iDroidCamera", "gyro stabilization does not match the picture; using the camera's own");
         if (session == null) return;
         try {
-            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, results);
         } catch (CameraAccessException | RuntimeException e) {
             Log.w("iDroidCamera", "camera's own stabilization not set", e);
         }
@@ -1244,7 +1292,7 @@ final class CameraLink implements Closeable {
                     Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + shown + " from " + reader.getWidth() + "x" +
                           reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation
                           + (zoomRatio == null ? "" : " zoom " + zoomRatio));
-                    configured.setRepeatingRequest(preview, lensLog, handler);
+                    configured.setRepeatingRequest(preview, lensLog, results);
                     TorchLink.cameraStreaming(camera.getId(), torch);
                 } catch (CameraAccessException | IllegalStateException e) { lose(); }
                 catch (IOException e) { disconnect(client.socket); }
@@ -1618,7 +1666,7 @@ final class CameraLink implements Closeable {
             if (torchOn != on) {
                 torchOn = on;
                 try {
-                    session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+                    session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, results);
                 } catch (CameraAccessException | IllegalStateException e) {
                     releaseCamera();  // or the reopening would undo a later request
                     lose();
@@ -1729,6 +1777,7 @@ final class CameraLink implements Closeable {
         if (manager != null) manager.unregisterAvailabilityCallback(availability);
         releaseNow();
         thread.quitSafely();
+        resultThread.quitSafely();
         socketThread.quitSafely();
     }
 }

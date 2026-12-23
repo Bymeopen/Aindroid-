@@ -32,7 +32,7 @@ struct Stab {
   double gain[2];  // how far the picture moves for what the gyroscope tells
   float *cols, *rows, *old_cols, *old_rows;
   double was_in[2], was_out[2], sum_in, sum_out;
-  int runs, off;
+  int runs, off, zoomed;  // zoomed: the picture's size changed since the previous frame
   StabStats st;
 };
 
@@ -81,6 +81,13 @@ void stab_free(Stab* s) {
   if (!s) return;
   free(s->cols < s->old_cols ? s->cols : s->old_cols);
   free(s);
+}
+
+void stab_zoom(Stab* s, double focal, double crop) {
+  if (!(focal > 0) || !(crop > 1) || !isfinite(focal) || !isfinite(crop)) return;
+  if (fabs(focal / s->f - 1) > 0.001) s->zoomed = 1;
+  s->f = focal;
+  s->crop = crop;
 }
 
 static const Sample* at(const Stab* s, int back) { return &s->ring[(s->head - 1 - back + RING) % RING]; }
@@ -402,9 +409,10 @@ int stab_frame(Stab* s, const uint8_t* src, uint8_t* dst, int64_t ts, int64_t ex
     }
     memcpy(s->was_in, in, sizeof in);
     memcpy(s->was_out, out, sizeof out);
-    fine = compare(s, s->last, mine);
+    fine = s->zoomed || compare(s, s->last, mine);  // two pictures of different size do not compare
   }
   s->last = mine;
+  s->zoomed = 0;
   for (int i = 0; i < NODES; i++) {
     Quat q = now;
     orientation(s, first + skew * i / (NODES - 1), &q);

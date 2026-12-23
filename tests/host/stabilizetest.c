@@ -33,6 +33,7 @@ static Mat rodrigues(double x, double y, double z) {
 }
 
 // Device turning rate: hand shake, steps, and a pan (from side to side, held sideways). pan in rad/s.
+static double lens = 1;  // the zoom ratio of the camera that films
 static double pan, hand = 1, near = 1;  // near: how much further than turning alone the picture moves
 static void rate(double t, double w[3]) {
   w[0] = 0.10 * sin(2 * M_PI * 1.9 * t) + 0.12 * sin(2 * M_PI * 5.3 * t + 1) + pan;
@@ -57,7 +58,7 @@ static void film(double seconds) {
 }
 static double scene(const Mat* r, double x, double y) {
   const double* m = r->m;
-  double X = x / F / near, Y = y / F / near, a = m[0] * X + m[1] * Y + m[2], b = m[3] * X + m[4] * Y + m[5], c = m[6] * X + m[7] * Y + m[8];
+  double X = x / F / near / lens, Y = y / F / near / lens, a = m[0] * X + m[1] * Y + m[2], b = m[3] * X + m[4] * Y + m[5], c = m[6] * X + m[7] * Y + m[8];
   double u = atan2(a, c), v = b / sqrt(a * a + c * c);
   double g = sin(23 * u + 3 * sin(5 * v)) + sin(31 * v + 2 * sin(7 * u)) + sin(47 * u - 11) * 0.7 + sin(13 * u + 41 * v) * 0.6;
   return 128 + 28 * g;
@@ -73,6 +74,7 @@ static void shoot(uint8_t* out, double start, double skew) {
   }
 }
 
+static int zooming;
 typedef struct { int code; double worst; StabStats st; } Run;
 // late: how much later the gyroscope's clock is. sign: -1 for a gyroscope that turns the other way.
 static Run run(double seconds, double skew, double late, double sign, const double axes[9]) {
@@ -89,7 +91,18 @@ static Run run(double seconds, double skew, double late, double sign, const doub
       rate(fed, w);
       stab_gyro(s, base + (int64_t)((fed + late) * 1e9), sign * w[0], sign * w[1], sign * w[2]);
     }
+    // Zooming to 5: the camera follows late and in steps, for a quarter less, and drawing makes up for the difference.
+    double want = 1, crop = 1.2;
+    if (zooming) {
+      double late_t = (n / 5 * 5 - 3) / 30.0;
+      want = fmin(5, pow(5, t / 3));
+      double had = late_t < 0 ? 1 : fmin(5, pow(5, late_t / 3));
+      lens = had / fmax(1, fmin(1.25, had));
+      crop = 1.2 * want / lens;
+      stab_zoom(s, F * lens, crop);
+    }
     shoot(in, t, skew);
+    lens = 1;
     int code = stab_frame(s, in, out, base + (int64_t)(t * 1e9), 0, (int64_t)(skew * 1e9));
     if (code == 2) { r.code = 2; break; }
     if (code) r.code = code;
@@ -101,7 +114,7 @@ static Run run(double seconds, double skew, double late, double sign, const doub
     double half = acos(fmax(-1, fmin(1, q[0]))), k = half < 1e-9 ? 2 : 2 * half / sin(half);
     Mat view = rodrigues(q[1] * k, q[2] * k, q[3] * k);
     for (int y = 4; y < OH - 4; y += 3) for (int x = 4; x < OW - 4; x += 3) {
-      double k = (double)W / OW / 1.2, e = out[y * OW + x] - scene(&view, (x + 0.5 - OW / 2) * k, (y + 0.5 - OH / 2) * k);
+      double k = (double)W / OW / 1.2 / want, e = out[y * OW + x] - scene(&view, (x + 0.5 - OW / 2) * k, (y + 0.5 - OH / 2) * k);
       sum += e * e;
       count++;
     }
@@ -149,6 +162,15 @@ int main(void) {
   check(r.code == 0, "a pan is no reason to stop", r.code);
   check(r.st.shake_out < 0.3 * r.st.shake_in, "a pan is smooth", r.st.shake_out / r.st.shake_in);
   pan = 0;
+
+  zooming = 1;
+  hand = 0.4;
+  r = run(6, 0.01, 0, 1, BACK);
+  show("zooming", r);
+  check(r.worst < 6, "the size iOS asked for in every frame", r.worst);
+  check(r.code == 0, "zooming is no reason to stop", r.code);
+  check(r.st.shake_out < 0.2 * r.st.shake_in, "steady while zooming", r.st.shake_out / r.st.shake_in);
+  zooming = 0;
 
   // Hardly any motion: not enough to judge by, even where the gyroscope contradicts the picture.
   hand = 0.02;

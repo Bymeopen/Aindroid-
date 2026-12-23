@@ -9,6 +9,8 @@ typedef struct Stab Stab;
 // axes as rows in the sensors' coordinates, and how much the picture is enlarged to have edges to spare.
 Stab* stab_new(int sw, int sh, int w, int h, double focal, const double axes[9], double crop);
 void stab_free(Stab* s);
+// The camera zoomed: the next frame's focal length, and the enlargement to draw it with. Both may change with every frame.
+void stab_zoom(Stab* s, double focal, double crop);
 // Turning rate in rad/s about the device's axes; ns on the clock the frames have.
 void stab_gyro(Stab* s, int64_t t, double x, double y, double z);
 // ts: start of the first row's exposure. skew: from the first row to the last, negative when the
