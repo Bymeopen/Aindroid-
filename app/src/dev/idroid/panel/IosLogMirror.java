@@ -26,11 +26,15 @@ final class IosLogMirror {
             "fwprep-registry.log", "fwprep-camera.log", "fwprep-locale.log"};
     static final String[] DIRS = {"root/private/var/log", "root/private/var/mobile/Library/Logs",
             "root/private/var/root/Library/Logs", "root/private/var/mobile/Library/Logs/CrashReporter"};
+    /** How far the logs inside the iOS root were copied, for the next run: iOS keeps them for days. */
+    static final String STATE = "ios-log-offsets";
     private static final long PER_PASS = 4L << 20;
 
     private final File home;
     private final Writer out;
     private final Map<String, Long> offsets = new HashMap<>();
+    private final Map<String, Long> remembered = new HashMap<>();
+    private boolean moved;
     private String lastSource = "";
     private long bytes;
     private int files;
@@ -38,6 +42,37 @@ final class IosLogMirror {
     IosLogMirror(File home, Writer out) {
         this.home = home;
         this.out = out;
+        restore();
+    }
+
+    private void restore() {
+        try {
+            for (String line : java.nio.file.Files.readAllLines(new File(home, STATE).toPath(), StandardCharsets.UTF_8)) {
+                int tab = line.indexOf('\t');
+                if (tab > 0) remembered.put(line.substring(tab + 1), Long.parseLong(line.substring(0, tab)));
+            }
+        } catch (IOException | RuntimeException e) {
+            // none yet, or unreadable: the logs are read from their start
+        }
+    }
+
+    private void save() {
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, Long> e : offsets.entrySet()) {
+            String rel = relative(e.getKey());
+            if (rel.startsWith("root/")) b.append(e.getValue()).append('\t').append(rel).append('\n');
+        }
+        File next = new File(home, STATE + ".new");
+        try {
+            java.nio.file.Files.write(next.toPath(), b.toString().getBytes(StandardCharsets.UTF_8));
+            next.renameTo(new File(home, STATE));
+        } catch (IOException | RuntimeException e) {
+            // the next run repeats some lines
+        }
+    }
+
+    private String relative(String key) {
+        return key.startsWith(home.getPath()) ? key.substring(home.getPath().length() + 1) : key;
     }
 
     /** One look at every file. `scan` also lists the iOS folders for new files (done less often). */
@@ -52,8 +87,11 @@ final class IosLogMirror {
             File f = new File(key);
             if (f.isFile() && !files.contains(f)) files.add(f);  // files found by an earlier scan
         }
+        moved = false;
         for (File f : files) follow(f);
+        if (!moved) return;
         out.flush();
+        save();
     }
 
     private static void collect(File dir, int depth, List<File> into) {
@@ -78,9 +116,11 @@ final class IosLogMirror {
         String key = f.getPath();
         long len = f.length();
         Long known = offsets.get(key);
-        long off = known == null ? 0 : known;
-        String rel = key.startsWith(home.getPath()) ? key.substring(home.getPath().length() + 1) : key;
+        String rel = relative(key);
         StringBuilder block = new StringBuilder();
+        Long before = known == null ? remembered.get(rel) : null;
+        if (before != null && before > len) before = null;  // another file by now
+        long off = known != null ? known : before != null ? before : 0;
         if (len < off) {
             block.append(heading(rel, key));
             block.append("[").append(rel).append(" ditulis ulang atau dipotong; dibaca dari awal]\n");
@@ -107,12 +147,14 @@ final class IosLogMirror {
         }
         n = buf.length;
         block.append(heading(rel, key));
+        if (before != null && off > 0) block.append("[").append(off).append(" byte pertama ada di log sesi sebelumnya]\n");
         block.append(new String(buf, StandardCharsets.UTF_8));
         if (buf[buf.length - 1] != '\n') block.append('\n');
         out.write(block.toString());  // one write, so a line of another writer cannot land inside it
         if (known == null) files++;
         bytes += n;
         offsets.put(key, off + n);
+        moved = true;
     }
 
     private String heading(String rel, String key) {

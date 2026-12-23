@@ -110,7 +110,7 @@ final class AppLog {
                     if (mirror != null) {
                         try {
                             mirror.write(line + "\n");
-                            mirror.flush();
+                            if (!r.ready()) mirror.flush();  // a burst of lines goes to shared storage at once
                         } catch (IOException e) {
                             mirror = null;  // the copy is lost; the app's own file goes on
                         }

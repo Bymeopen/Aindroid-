@@ -834,7 +834,7 @@ final class CameraLink implements Closeable {
 
     /** The stabilization mode to ask for, or -1 to leave the camera's own. */
     private int videoStabilization() {
-        if (!activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(STABILIZE, true)) return -1;
+        if (steadyRefused || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(STABILIZE, true)) return -1;
         try {
             CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
             return CameraRank.bestStabilization(c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES));
@@ -855,12 +855,18 @@ final class CameraLink implements Closeable {
         return false;
     }
 
-    /** This camera refused the session with stream use cases, or the larger preview: not asked for again. */
-    private static volatile boolean useCasesRefused, largeRefused;
+    /** This camera refused the session with stabilization, stream use cases or the larger preview: not asked for again. */
+    private static volatile boolean steadyRefused, useCasesRefused, largeRefused;
     private boolean usedUseCases;
 
     /** One step back from maximum quality towards the plain session, tried before stills are given up. */
     private boolean stepDown(Client client) throws CameraAccessException {
+        if (videoStabilization() >= 0) {
+            Log.w("iDroidCamera", "session with electronic stabilization refused; trying without");
+            steadyRefused = true;
+            configureSession(client);
+            return true;
+        }
         if (usedUseCases) {
             Log.w("iDroidCamera", "session with stream use cases refused; trying without");
             useCasesRefused = true;
@@ -970,6 +976,11 @@ final class CameraLink implements Closeable {
     }
 
     private void captureStill(Client client) {
+        captureStill(client, 2);
+    }
+
+    /** A photo that fails is taken again: cutting the connection freezes the iOS camera until it is reopened. */
+    private void captureStill(Client client, int more) {
         if (current != client || activeClient != client || session == null) return;
         if (stillReader == null) { client.pendingPreviewShots++; return; }
         try {
@@ -977,7 +988,10 @@ final class CameraLink implements Closeable {
             session.capture(shot, new CameraCaptureSession.CaptureCallback() {
                 @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest req,
                                                       CaptureFailure failure) {
-                    if (!paused && !lost) disconnect(client.socket);
+                    if (paused || lost || s != session) return;
+                    Log.w("iDroidCamera", "photo failed, reason " + failure.getReason() + ", tries left " + more);
+                    if (more > 0) captureStill(client, more - 1);
+                    else disconnect(client.socket);
                 }
             }, handler);
         } catch (CameraAccessException | IllegalStateException e) { lose(); }

@@ -54,6 +54,21 @@ public class IosLogMirrorTest {
         Files.write(part.toPath(), split);
         m.pass(false);
         has("then comes whole", sw.toString(), "half \u00e9 done", true);
+        // The next run of the app goes on where this one stopped in the logs iOS keeps, and reads this boot's own logs whole.
+        Files.write(part.toPath(), "whole\nhalf \u00e9 done\nafter restart\n".getBytes("UTF-8"));
+        StringWriter again = new StringWriter();
+        IosLogMirror second = new IosLogMirror(home, again);
+        second.pass(true);
+        has("new line after a restart", again.toString(), "after restart", true);
+        has("old lines not repeated", again.toString(), "half", false);
+        has("says where it goes on", again.toString(), "sesi sebelumnya", true);
+        has("ikernel.log whole again", again.toString(), "next boot", true);
+        Files.write(part.toPath(), "fresh\n".getBytes());  // shorter than remembered: a new file
+        StringWriter third = new StringWriter();
+        new IosLogMirror(home, third).pass(true);
+        has("replaced file read whole", third.toString(), "fresh", true);
+        Files.write(new File(home, IosLogMirror.STATE).toPath(), "rubbish\n\tx\n12\n".getBytes());
+        new IosLogMirror(home, new StringWriter()).pass(true);  // must not throw
         System.out.println(fails == 0 ? "IosLogMirrorTest: all passed" : "IosLogMirrorTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }
