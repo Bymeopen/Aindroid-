@@ -51,8 +51,8 @@ final class LogShare {
                     + "\n- GPU driver: " + Gpu.driverSummary(c, home)
                     + ExitReport.archiveDetail(c, guest.system)
                     + "\n\n" + listing(home));
-            text(out, "device-check.txt", DeviceReport.build(c));
-            text(out, "camera-dump.txt", CameraDump.build(c));
+            text(out, "device-check.txt", report(() -> DeviceReport.build(c)));
+            text(out, "camera-dump.txt", report(() -> CameraDump.build(c)));
             tail(out, "camera-capabilities.json", new File(c.getFilesDir(), "camera-capabilities.json"), 64 << 10);
             File[] runs = AppLog.sessions(AppLog.dir(c));
             for (int i = 0; i < Math.min(3, runs.length); i++) tail(out, "applog/" + runs[i].getName(), runs[i], LOG_TAIL);
@@ -187,6 +187,15 @@ final class LogShare {
             s.append("  ").append(f.getName()).append(f.isDirectory() ? "/"
                     : "  " + f.length() + " bytes  " + time.format(new Date(f.lastModified()))).append('\n');
         return s.toString();
+    }
+
+    /** A report's text, or why there is none: one that fails must not take the whole archive with it. */
+    private static String report(java.util.concurrent.Callable<String> build) {
+        try {
+            return build.call();
+        } catch (Exception e) {
+            return "failed: " + android.util.Log.getStackTraceString(e);
+        }
     }
 
     private static void text(ZipOutputStream out, String name, String text) throws IOException {

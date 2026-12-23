@@ -78,7 +78,7 @@
             android:exported="false"
             android:label="@string/settings_title"
             android:theme="@style/Theme.Idroid"
-            android:taskAffinity="dev.idroid.panel.settings"
+            android:taskAffinity="com.byme.aindroid.settings"
             android:screenOrientation="portrait" />
         <activity
             android:name=".SetupActivity"

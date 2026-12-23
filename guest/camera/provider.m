@@ -396,28 +396,51 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
 /* Debug channel to the app (message code 9): a line of text for the app's log. It reports what iOS sets on a
    stream or the device and which properties it asks for that this provider does not have, so that tap to focus and
    exposure can be mapped to Camera2. A message is 9, a 16-bit length, then UTF-8 text (at most 500 bytes). At most
-   800 per process; never blocks. */
-static volatile uint32_t g_reportedProperties;
-static void report_text(struct StreamState *state, NSString *text) {
-  if (g_reportedProperties >= 800 || !state->lockInit) return;
-  pthread_mutex_lock(&state->lock);
-  int fd = state->control ? state->control - 1 : -1;
-  pthread_mutex_unlock(&state->lock);
-  if (fd < 0) return;
-  text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+   400 a session. What comes before a stream has its socket is kept and sent when it does. */
+enum { kMaxReports = 400, kMaxPending = 200 };
+static pthread_mutex_t g_reportLock = PTHREAD_MUTEX_INITIALIZER; /* taken after a stream's lock */
+static NSMutableArray *g_pendingReports;
+static uint32_t g_reports;
+/* With g_reportLock held. A message once begun is finished, or the app would take the shutter's byte for text. */
+static void send_report(int fd, NSString *text) {
+  if (g_reports >= kMaxReports) return;
   NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
-  size_t n = bytes.length > 500 ? 500 : bytes.length;
+  size_t n = bytes.length > 500 ? 500 : bytes.length, done = 0;
   uint8_t msg[3 + 500];
   msg[0] = 9;
   msg[1] = (uint8_t)(n & 0xff);
   msg[2] = (uint8_t)((n >> 8) & 0xff);
   memcpy(msg + 3, bytes.bytes, n);
-  g_reportedProperties++;
-  ssize_t w;
-  do {
-    w = send(fd, msg, 3 + n, MSG_DONTWAIT);
-  } while (w < 0 && errno == EINTR);
-  if (w != (ssize_t)(3 + n)) g_reportedProperties = 800; /* stop at the first short write */
+  g_reports++;
+  while (done < 3 + n) {
+    ssize_t w = send(fd, msg + done, 3 + n - done, MSG_DONTWAIT);
+    if (w > 0) {
+      done += (size_t)w;
+    } else if (w < 0 && errno == EINTR) {
+      continue;
+    } else if (w < 0 && errno == EAGAIN && done) {
+      struct pollfd ready = {.fd = fd, .events = POLLOUT};
+      if (poll(&ready, 1, 100) <= 0) break;
+    } else {
+      break;
+    }
+  }
+  if (done != 3 + n) g_reports = kMaxReports; /* the socket is full or gone: no more this session */
+}
+static void report_text(struct StreamState *state, NSString *text) {
+  if (!state->lockInit) return;
+  text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+  /* The stream's lock is held while sending: stop_stream closes the descriptor after clearing it there. */
+  pthread_mutex_lock(&state->lock);
+  pthread_mutex_lock(&g_reportLock);
+  if (state->control) {
+    send_report(state->control - 1, text);
+  } else {
+    if (!g_pendingReports) g_pendingReports = [[NSMutableArray alloc] init];
+    if (g_pendingReports.count < kMaxPending) [g_pendingReports addObject:text];
+  }
+  pthread_mutex_unlock(&g_reportLock);
+  pthread_mutex_unlock(&state->lock);
 }
 static NSString *describe_value(CFTypeRef v) {
   CFStringRef d = v ? CFCopyDescription(v) : NULL;
@@ -852,15 +875,15 @@ static int start_stream(CFTypeRef stream) {
   state->pumping = true;
   state->hasPumpThread = false;
   CFRetain(stream);
+  pthread_mutex_lock(&g_reportLock);
+  g_reports = 0;
+  NSArray *early = g_pendingReports;
+  g_pendingReports = nil;
+  pthread_mutex_unlock(&g_reportLock);
   pthread_mutex_unlock(&state->lock);
-  {
-    // What iOS set before the control socket existed.
-    NSDictionary *before = [state->properties copy];
-    for (NSString *key in before)
-      if (![key hasPrefix:@"VideoOutput"])
-        report_property(state, "preset", (CFStringRef)key, (CFTypeRef)before[key]);
-    [before release];
-  }
+  // What iOS set or asked for before the control socket existed.
+  for (NSString *text in early) report_text(state, text);
+  [early release];
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
                  ^{
                    pump(stream, fd, session, port);

@@ -45,6 +45,15 @@ public class IosLogMirrorTest {
         Files.write(new File(crashDir, "data.bin").toPath(), "x".getBytes());
         m.pass(true);
         has("other extensions skipped", sw.toString(), "data.bin", false);
+        byte[] split = "whole\nhalf \u00e9 done\n".getBytes("UTF-8");
+        int inside = "whole\nhalf ".length() + 1;  // between the two bytes of the accented letter
+        File part = new File(crashDir, "part.log");
+        Files.write(part.toPath(), java.util.Arrays.copyOf(split, inside));
+        m.pass(true);
+        has("half a line waits", sw.toString(), "half", false);
+        Files.write(part.toPath(), split);
+        m.pass(false);
+        has("then comes whole", sw.toString(), "half \u00e9 done", true);
         System.out.println(fails == 0 ? "IosLogMirrorTest: all passed" : "IosLogMirrorTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

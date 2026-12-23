@@ -99,6 +99,13 @@ final class IosLogMirror {
         } catch (IOException e) {
             return;  // gone or unreadable now; try again next pass
         }
+        // Up to the last whole line: a line, or a character of several bytes, still being written is read next time.
+        for (int i = buf.length - 1; i >= 0; i--) {
+            if (buf[i] != '\n') continue;
+            if (i + 1 < buf.length) buf = java.util.Arrays.copyOf(buf, i + 1);
+            break;
+        }
+        n = buf.length;
         block.append(heading(rel, key));
         block.append(new String(buf, StandardCharsets.UTF_8));
         if (buf[buf.length - 1] != '\n') block.append('\n');

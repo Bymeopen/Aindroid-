@@ -82,6 +82,7 @@ final class UpdateCheck {
 
     /** At a start of the app (an activity's onCreate): a newer release the user has not put off is offered. */
     static void onLaunch(Activity a) {
+        if (fork(a)) return;
         showOn = new java.lang.ref.WeakReference<>(a);
         if (launched) {
             showPending();
@@ -99,6 +100,14 @@ final class UpdateCheck {
             pending = newer;
             showPending();
         });
+    }
+
+    /**
+     * This app is a fork under its own package: a release of the project's installs beside it, without its iOS, and
+     * does not update it. So none is offered at a start, and the settings' check leads to its page, not its APK.
+     */
+    static boolean fork(Context c) {
+        return !"dev.idroid.panel".equals(c.getPackageName());
     }
 
     private static void showPending() {
@@ -396,9 +405,13 @@ final class UpdateCheck {
                 });
             }
         } else {
-            b.setPositiveButton(R.string.update_download, (d, w) -> open(a, r.download));
             b.setNegativeButton(R.string.update_later, null);
-            b.setNeutralButton(R.string.update_page, (d, w) -> open(a, r.page));
+            if (fork(a)) {
+                b.setPositiveButton(R.string.update_page, (d, w) -> open(a, r.page));
+            } else {
+                b.setPositiveButton(R.string.update_download, (d, w) -> open(a, r.download));
+                b.setNeutralButton(R.string.update_page, (d, w) -> open(a, r.page));
+            }
         }
         b.show();
     }

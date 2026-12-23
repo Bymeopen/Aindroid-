@@ -309,11 +309,11 @@ final class CameraLink implements Closeable {
             h = 1080;
         }
         // Camera2 PREVIEW is bounded by the display and 1080p when paired with maximum YUV.
-        return previewSize(sizes, w, h, maxQuality(context));
+        return previewSize(sizes, w, h, maxQuality(context) && !largeRefused);
     }
 
     /**
-     * By default bounded by the display and 1080p. A display whose short side is under 1440 then gets 1440x1080,
+     * Without maximum quality bounded by the display and 1080p. A display whose short side is under 1440 then gets 1440x1080,
      * of which a 1920x1080 video is an upscaled 1440x810 crop. Maximum quality drops the display bound for up to
      * 1440p (1920x1440), so the video is cropped from full 1920x1080 pixels.
      */
@@ -372,9 +372,6 @@ final class CameraLink implements Closeable {
         }
         return best;
     }
-
-    // Prefer pixels that survive the guest sensor's 4:3 crop within the stream's budget.
-
 
     /** Role of each physical lens id ("ultrawide", "main", "tele"), filled by classifyLenses. */
     private static final java.util.Map<String, String> LENS_ROLE = new java.util.concurrent.ConcurrentHashMap<>();
@@ -489,10 +486,10 @@ final class CameraLink implements Closeable {
         }
     }
 
-    /** Settings switch (Camera: maximum quality); read when iOS starts. Off by default. */
+    /** Settings switch (Camera: maximum quality); read when iOS starts. On by default. */
     static final String MAX_QUALITY = "camera_max_quality";
 
-    /** Off by default: with the switch off the camera behaves as upstream iDroid does. */
+    /** With the switch off the camera behaves as upstream iDroid does. */
     static boolean maxQualityDefault(Context c) {
         // The smaller preview is what iOS records video from: 1440x1080 cropped to 16:9 has to be enlarged to 1080p.
         return true;
@@ -502,6 +499,7 @@ final class CameraLink implements Closeable {
         return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(MAX_QUALITY, maxQualityDefault(c));
     }
 
+    // Prefer pixels that survive the guest sensor's 4:3 crop within the stream's budget.
     static Size selectSize(Size[] sizes, int maxLongSide, int maxShortSide) {
         Size best = null;
         long bestUsable = 0, bestArea = Long.MAX_VALUE;
@@ -680,7 +678,7 @@ final class CameraLink implements Closeable {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
-        if (maxQuality(activity)) {  // only with the opt-in switch; by default the camera's template decides, as upstream
+        if (maxQuality(activity)) {  // otherwise the camera's template decides, as upstream
             int af = autoFocusMode();
             if (af >= 0) builder.set(CaptureRequest.CONTROL_AF_MODE, af);
         }
@@ -756,7 +754,8 @@ final class CameraLink implements Closeable {
         };
         // With maximum quality the 12 MP stream is declared a still capture and the other a preview, which
         // lets the camera HAL choose its high-quality pipeline for photos. The plain session stays the fallback.
-        if (stillReader != null && maxQuality(activity) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        usedUseCases = false;
+        if (stillReader != null && !useCasesRefused && maxQuality(activity) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && supportsUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW)
                 && supportsUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_STILL_CAPTURE)) {
             try {
@@ -766,6 +765,7 @@ final class CameraLink implements Closeable {
                 st.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_STILL_CAPTURE);
                 camera.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
                         java.util.Arrays.asList(p, st), handler::post, stateCallback));
+                usedUseCases = true;
                 Log.i("iDroidCamera", "stream use cases: preview + still capture");
                 return;
             } catch (RuntimeException e) {
@@ -826,7 +826,40 @@ final class CameraLink implements Closeable {
         return false;
     }
 
+    /** This camera refused the session with stream use cases, or the larger preview: not asked for again. */
+    private static volatile boolean useCasesRefused, largeRefused;
+    private boolean usedUseCases;
+
+    /** One step back from maximum quality towards the plain session, tried before stills are given up. */
+    private boolean stepDown(Client client) throws CameraAccessException {
+        if (usedUseCases) {
+            Log.w("iDroidCamera", "session with stream use cases refused; trying without");
+            useCasesRefused = true;
+            configureSession(client);
+            return true;
+        }
+        // Only while the guest has no frame size yet: it cannot change under it.
+        if (client.sentPreview != null || largeRefused || !maxQuality(activity)) return false;
+        Size[] sizes = yuvSizes(activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId()));
+        if (sizes == null) return false;
+        largeRefused = true;
+        Size smaller = previewSize(activity, sizes);
+        if (smaller == null || (smaller.getWidth() == reader.getWidth() && smaller.getHeight() == reader.getHeight()))
+            return false;
+        Log.w("iDroidCamera", "preview " + reader.getWidth() + "x" + reader.getHeight() + " refused; trying " + smaller);
+        ImageReader old = reader;
+        try {
+            reader = makeReader(client, client.socket.getOutputStream(), smaller, 0);
+        } catch (IOException e) {
+            return false;
+        }
+        old.close();
+        configureSession(client);
+        return true;
+    }
+
     private void retryPreviewOnly(Client client) throws CameraAccessException {
+        if (stepDown(client)) return;
         // A guest told of a larger still stream cannot take stills from the preview's.
         if (stillReader == null || (client.sentStill != null && !client.sentStill.equals(client.sentPreview))) {
             disconnect(client.socket);
