@@ -59,6 +59,17 @@ public class CameraRankTest {
         eq("shorter when the hand moves", true, e[0] == 20_000_000L && e[1] == 2400);
         e = CameraRank.nightExposure(2400, 100, 20_000_000L, 90, 64, 4079, 25950, 1_000_000_000L, 5_000_000L);
         eq("but never darker", true, e[0] == 20_000_000L && e[1] == 2400);
+        e = CameraRank.nightExposure(4000, 100, 30_000_000L, 60, 25, 4000, 25950, 1_000_000_000L, 20_000_000L, 300);
+        eq("in the dark a moving hand gets a boost, not a smear", true, e[0] == 20_000_000L && e[1] == 4000 && e[2] > 150 && e[2] <= 300);
+        e = CameraRank.nightExposure(4000, 100, 30_000_000L, 60, 25, 4000, 25950, 1_000_000_000L, 50_000_000L, 300);
+        eq("a still one does not", true, e[0] == 50_000_000L && e[2] == 100);
+        eq("walking in a lit room", 10_000_000L, CameraRank.shutter(1376, 100, 20_000_000L, 400, 0));
+        eq("held still", 0L, CameraRank.shutter(1376, 100, 20_000_000L, 40, 0));
+        eq("goes on while it moves a little", 10_000_000L, CameraRank.shutter(2752, 100, 10_000_000L, 100, 10_000_000L));
+        eq("then ends", 0L, CameraRank.shutter(2752, 100, 10_000_000L, 40, 10_000_000L));
+        eq("in the dark a compromise", 20_000_000L, CameraRank.shutter(4000, 100, 30_000_000L, 400, 0));
+        eq("lamps at 60 Hz", 8_333_333L, CameraRank.shutter(1000, 100, 16_666_667L, 400, 0));
+        eq("daylight", 0L, CameraRank.shutter(50, 100, 2_000_000L, 900, 0));
         eq("nothing known", true, CameraRank.nightExposure(null, 100, 10_000_000L, 80, 64, 4079, 0, 1) == null);
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);

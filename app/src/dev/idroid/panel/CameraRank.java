@@ -80,23 +80,53 @@ final class CameraRank {
 
     /** `most`: no longer than this, as far as the sensor's sensitivity makes up for it. */
     static long[] nightExposure(Integer iso, Integer boost, Long exposure, double mean, int minIso, int maxIso, long minTime, long maxTime, long most) {
+        return nightExposure(iso, boost, exposure, mean, minIso, maxIso, minTime, maxTime, most, 100);
+    }
+
+    /**
+     * And the boost after the sensor, up to `mostBoost`, as the third: used only for a hand that moves, as it adds noise
+     * but no smear, and merging takes noise away.
+     */
+    static long[] nightExposure(Integer iso, Integer boost, Long exposure, double mean, int minIso, int maxIso, long minTime, long maxTime, long most, int mostBoost) {
         if (iso == null || iso <= 0 || exposure == null || exposure <= 0 || maxIso <= minIso) return null;
         double total = (double) iso * (boost == null || boost <= 0 ? 100 : boost) / 100 * exposure;
         // At its limit the camera wanted more light than it took: longer times too. Otherwise only a little is added,
         // by sensitivity alone, or people who move would blur more.
         double lift = mean > 0 && mean < NIGHT_MEAN ? Math.pow(NIGHT_MEAN / mean, 2.2) : 1;
+        boolean moves = most < 50_000_000 && mostBoost > 100;
+        double limit = moves ? maxIso * (mostBoost / 100.0) : maxIso;
         if (iso >= maxIso * 0.93) {
-            total *= Math.min(4, lift);
+            total *= Math.min(moves ? 2 : 4, lift);
             lift = 1;
         } else lift = Math.min(1.6, lift);
         // Whole periods of the lamps' flicker, which the camera's own time tells: 1/100 s, or 1/120 s.
         double r100 = exposure / 1e7, r120 = exposure * 120 / 1e9;
         double period = Math.abs(r120 - Math.rint(r120)) + 0.02 < Math.abs(r100 - Math.rint(r100)) && r120 > 0.9 ? 1e9 / 120 : 1e7;
         long steps = Math.max(1, Math.min((long) (50_000_000 / period), (long) Math.ceil(total / 800 / period)));
-        long fewest = Math.max(1, (long) Math.ceil(total * lift / maxIso / period - 0.05));
+        long fewest = Math.max(1, (long) Math.ceil(total * lift / limit / period - 0.05));
         steps = Math.min(steps, Math.max(fewest, (long) (most / period)));
         long time = Math.max(minTime, Math.min(maxTime, Math.round(steps * period)));
-        return new long[] {time, Math.max(minIso, Math.min(maxIso, Math.round(total * lift / time)))};
+        long sensor = Math.max(minIso, Math.min(maxIso, Math.round(total * lift / time)));
+        long after = Math.max(100, Math.min(moves ? mostBoost : 100, Math.round(100 * total * lift / time / sensor)));
+        return new long[] {time, sensor, after};
     }
+
+    /**
+     * The exposure for the stream while the phone moves, in ns, or 0 to leave it to the camera: a frame smeared by 20 ms
+     * of walking stays smeared however well it is steadied. Always whole periods of the lamps' flicker. `smear`: pixels a
+     * second in the stream; `now`: what was last asked for.
+     */
+    static long shutter(Integer iso, Integer boost, Long exposure, double smear, long now) {
+        if (iso == null || iso <= 0 || exposure == null || exposure <= 0) return 0;
+        double r100 = exposure / 1e7, r120 = exposure * 120 / 1e9;
+        if (r100 < 1.5 && now == 0) return 0;  // short already
+        if (smear < (now == 0 ? 150 : 60)) return 0;
+        double period = Math.abs(r120 - Math.rint(r120)) + 0.02 < Math.abs(r100 - Math.rint(r100)) ? 1e9 / 120 : 1e7;
+        double total = (double) iso * (boost == null || boost <= 0 ? 100 : boost) / 100 * exposure;
+        long time = Math.round(Math.max(1, Math.ceil(total / MOST_STREAM_ISO / period - 0.05)) * period);
+        return time > 30_000_000 || now == 0 && time >= exposure ? 0 : time;
+    }
+    /** Beyond this the noise is worse than the smear. */
+    private static final double MOST_STREAM_ISO = 8000;
     private static final double NIGHT_MEAN = 70;
 }

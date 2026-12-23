@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX = 16, BANDS = 4, TILE = 64, BLOCK = 8, BINS = 8, FULL = 32 };
+enum { MAX = 16, BANDS = 6, TILE = 64, BLOCK = 8, BINS = 8, FULL = 32 };
 
 typedef struct { float x, y; } Vec;
 
@@ -29,7 +29,9 @@ struct Night {
   uint8_t* weight[MAX];  // per block, 0 to FULL
   float *ms[MAX], *mean[MAX];  // per block, difference from the reference: mean square, and square of the mean
   double base_ms[BINS], base_mean[BINS];
-  uint8_t* out;
+  uint8_t *out, *done;
+  float colour;  // noise of the colours against that of the brightness
+  float most;    // no more noise than this is believed: frames of different things differ by more than noise
 };
 
 static void* one(void* p) { void** a = p; ((void (*)(Night*, int))a[0])(a[1], (int)(intptr_t)a[2]); return NULL; }
@@ -63,7 +65,7 @@ void night_free(Night* n) {
     free(n->frame[i]); free(n->quarter[i]); free(n->small[i]); free(n->field[i]);
     free(n->move[i]); free(n->weight[i]); free(n->ms[i]); free(n->mean[i]);
   }
-  free(n->out);
+  free(n->out); free(n->done);
   free(n);
 }
 int night_add(Night* n, const uint8_t* nv12, int64_t ts) {
@@ -350,6 +352,116 @@ static void blend(Night* n, int band) {
   free(sum);
 }
 
+// What noise is left after the merging, in the brightness at this value, for a pixel made of `total` halves of FULL.
+static void left(const Night* n, float sigma[256]) {
+  for (int v = 0; v < 256; v++) {
+    double p = v * BINS / 256.0 - 0.5;
+    int a = p < 0 ? 0 : (int)p, b = a + 1 < BINS ? a + 1 : a;
+    double f = p < 0 ? 0 : p - a;
+    sigma[v] = fminf(n->most, (float)sqrt((n->base_ms[a] * (1 - f) + n->base_ms[b] * f) / 2));  // two frames differ by the noise of both
+  }
+}
+
+// The noise of the colours, as a share of the brightness's: from how much neighbours differ within the reference, taking the
+// quieter part of the picture, where nothing but noise makes them differ.
+static float colours(Night* n) {
+  enum { CELLS = 64 };
+  int hy[CELLS * 8] = {0}, hc[CELLS * 8] = {0}, all = 0;
+  const uint8_t *y = n->frame[n->ref], *c = y + (size_t)n->w * n->h;
+  for (int by = 1; by < n->bh - 1; by += 2) for (int bx = 1; bx < n->bw - 1; bx += 2) {
+    int a = 0, b = 0;
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+      const uint8_t *p = y + (size_t)(by * BLOCK + 2 * j) * n->w + bx * BLOCK + 2 * i, *q = c + (size_t)(by * BLOCK / 2 + j) * n->w + bx * BLOCK + 2 * i;
+      a += abs(p[0] - p[1]);
+      b += abs(q[0] - q[2]);
+    }
+    hy[a < CELLS * 8 ? a : CELLS * 8 - 1]++;
+    hc[b < CELLS * 8 ? b : CELLS * 8 - 1]++;
+    all++;
+  }
+  int seen = 0, a = 0, b = 0;
+  while (a < CELLS * 8 - 1 && (seen += hy[a]) < all * 3 / 10) a++;
+  seen = 0;
+  while (b < CELLS * 8 - 1 && (seen += hc[b]) < all * 3 / 10) b++;
+  n->most = 2.5f * (a + 1) / 16;
+  float share = (b + 1.0f) / (a + 1.0f);
+  return share < 0.3f ? 0.3f : share > 1.5f ? 1.5f : share;
+}
+
+// How many frames a block is made of.
+static float frames(const Night* n, int k) {
+  int sum = FULL;
+  for (int i = 0; i < n->count; i++) if (i != n->ref && n->use[i]) sum += n->weight[i][k];
+  return (float)sum / FULL;
+}
+
+// The camera's own noise reduction is off for these photos: at high sensitivity it washes a colour over the edge of what
+// is as bright as its surroundings. So what the merging leaves is taken away here: a pixel becomes the mean of those
+// around it that differ by no more than noise does, brightness and colours alike. Fine detail is then drawn a little firmer.
+static void finish(Night* n, int band) {
+  int w = n->w, h = n->h, from = n->bh * band / BANDS * BLOCK, to = n->bh * (band + 1) / BANDS * BLOCK;
+  const uint8_t *y0 = n->out, *c0 = n->out + (size_t)w * h;
+  uint8_t *y1 = n->done, *c1 = n->done + (size_t)w * h;
+  float sigma[256];
+  left(n, sigma);
+  for (int y = from; y < to; y += BLOCK) for (int x = 0; x < w; x += BLOCK) {
+    float f = 1 / sqrtf(frames(n, y / BLOCK * n->bw + x / BLOCK));
+    int inside = x >= 4 && y >= 4 && x + BLOCK + 4 <= w && y + BLOCK + 4 <= h;
+    int level = y0[(size_t)(y + 4) * w + x + 4];
+    float s = sigma[level] * f;
+    // Triangles instead of bell curves; at 2.5 times the noise another pixel is something else.
+    int reach = (int)(2.5f * s * 16 + 0.5f), soft = (int)(s * 1.5f + 0.5f);
+    for (int j = y; j < y + BLOCK; j++) {
+      const uint8_t* p = y0 + (size_t)j * w;
+      uint8_t* o = y1 + (size_t)j * w;
+      if (!inside || reach < 16) { memcpy(o + x, p + x, BLOCK); continue; }
+      for (int i = x; i < x + BLOCK; i++) {
+        int v = p[i], sum = v * reach, total = reach, near = 0;
+        for (int b = -2; b <= 2; b++) {
+          const uint8_t* q = p + (ptrdiff_t)b * w + i;
+          for (int a = -2; a <= 2; a++) {
+            if (!a && !b) continue;
+            int t = reach - 16 * abs(q[a] - v);
+            t &= ~(t >> 31);
+            sum += t * q[a];
+            total += t;
+          }
+          if (b >= -1 && b <= 1) near += q[-1] + q[0] + q[1];
+        }
+        int flat = (sum + total / 2) / total, detail = v - (near + 4) / 9;
+        detail = detail > soft ? detail - soft : detail < -soft ? detail + soft : 0;  // more than noise
+        detail = detail > 24 ? 24 : detail < -24 ? -24 : detail;
+        flat += detail * 2 / 5;
+        o[i] = (uint8_t)(flat < 0 ? 0 : flat > 255 ? 255 : flat);
+      }
+    }
+  }
+  // Colours: a wider look, as the eye forgives less detail there but no stains.
+  int cw = w / 2, ch = h / 2;
+  for (int y = from / 2; y < to / 2; y++) for (int x = 0; x < cw; x++) {
+    const uint8_t* p = c0 + (size_t)y * w + 2 * x;
+    uint8_t* o = c1 + (size_t)y * w + 2 * x;
+    int level = y0[(size_t)2 * y * w + 2 * x];
+    float s = n->colour * sigma[level] / sqrtf(frames(n, y / (BLOCK / 2) * n->bw + x / (BLOCK / 2)));
+    int reach = (int)(5 * s * 16 + 0.5f), bright = 1 + (int)(6 * sigma[level]);
+    if (reach < 16) { o[0] = p[0]; o[1] = p[1]; continue; }
+    int u = p[0], v = p[1], su = 0, sv = 0, total = 0;
+    for (int b = -6; b <= 6; b += 2) {
+      if (y + b < 0 || y + b >= ch) continue;
+      const uint8_t *q = p + (ptrdiff_t)b * w, *l = y0 + (size_t)2 * (y + b) * w + 2 * x;
+      for (int a = -6; a <= 6; a += 2) {
+        if (x + a < 0 || x + a >= cw || abs(l[2 * a] - level) > bright) continue;
+        int t = reach - 16 * (abs(q[2 * a] - u) + abs(q[2 * a + 1] - v));
+        if (t <= 0) continue;
+        su += t * q[2 * a]; sv += t * q[2 * a + 1];
+        total += t;
+      }
+    }
+    o[0] = (uint8_t)(total ? (su + total / 2) / total : u);
+    o[1] = (uint8_t)(total ? (sv + total / 2) / total : v);
+  }
+}
+
 const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* st) {
   memset(st, 0, sizeof *st);
   if (!n->count) return NULL;
@@ -358,7 +470,8 @@ const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* st) {
   st->sharp[0] = 1;
   size_t all = (size_t)n->bw * n->bh;
   n->out = n->out ? n->out : malloc((size_t)n->w * n->h * 3 / 2);
-  int ok = n->out != NULL;
+  n->done = n->done ? n->done : malloc((size_t)n->w * n->h * 3 / 2);
+  int ok = n->out && n->done;
   for (int i = 0; i < n->count && ok; i++) {
     n->quarter[i] = malloc((size_t)n->w * n->h / 16);
     n->small[i] = malloc((size_t)n->w * n->h / 256);
@@ -404,6 +517,8 @@ const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* st) {
   st->noise = bins ? sum / bins : 0;
   spread(n, weigh, n->count);
   spread(n, blend, BANDS);
+  n->colour = colours(n);
+  spread(n, finish, BANDS);
   double kept = 0;
   for (int i = 0; i < n->count; i++) {
     if (i == n->ref || !n->use[i]) continue;
@@ -416,5 +531,5 @@ const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* st) {
   st->kept = kept / (n->count - 1);
   st->reference = n->ref;
   *ts = n->ts[n->ref];
-  return n->out;
+  return n->done;
 }

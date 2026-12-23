@@ -15,6 +15,7 @@ static double uniform(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= se
 static double gauss(void) { return sqrt(-2 * log(uniform() + 1e-12)) * cos(2 * M_PI * uniform()); }
 
 // Fine texture above, a plain wall below, lamps, and a ball at (bx, by).
+static int patch;  // a patch of colour as bright as what is around it
 static double scene(double x, double y, double bx, double by, int* colour) {
   double d = hypot(x - bx, y - by);
   *colour = 0;
@@ -25,6 +26,10 @@ static double scene(double x, double y, double bx, double by, int* colour) {
   return v;
 }
 typedef struct { double dx, dy, turn, bx, by, blur; } Shot;
+static int patched(int x, int y, Shot s) {
+  double c = cos(s.turn), n = sin(s.turn), X = x - W / 2 - s.dx, Y = y - H / 2 - s.dy, a = c * X + n * Y + W / 2, b = -n * X + c * Y + H / 2;
+  return patch && a > 700 && a < 1300 && b > 1100 && b < 1400;
+}
 static void shoot(uint8_t* out, Shot s, double noise) {
   double c = cos(s.turn), n = sin(s.turn);
   uint8_t* uv = out + W * H;
@@ -38,7 +43,7 @@ static void shoot(uint8_t* out, Shot s, double noise) {
     double g = v + noise * gauss();
     out[y * W + x] = (uint8_t)fmax(0, fmin(255, g + 0.5));
     if (!(x & 1) && !(y & 1)) for (int e = 0; e < 2; e++)
-      uv[y / 2 * W + x + e] = (uint8_t)fmax(0, fmin(255, (ball ? 90 + 70 * e : 128) + noise * 0.6 * gauss() + 0.5));
+      uv[y / 2 * W + x + e] = (uint8_t)fmax(0, fmin(255, (ball ? 90 + 70 * e : patched(x, y, s) ? 128 + 50 * e : 128) + noise * 0.6 * gauss() + 0.5));
   }
 }
 static double error(const uint8_t* a, const uint8_t* b, int x0, int y0, int x1, int y1) {
@@ -74,7 +79,7 @@ static NightStats run(const char* name, const Shot* shots, int count, double noi
   return st;
 }
 
-// An argument picks one of the six cases.
+// An argument picks one of the seven cases.
 int main(int argc, char** argv) {
   int only = argc > 1 ? atoi(argv[1]) : -1;
   NightStats st;
@@ -133,6 +138,23 @@ int main(int argc, char** argv) {
   night_merge(n, &ts, &st);
   clock_gettime(CLOCK_MONOTONIC, &b);
   printf("7 of 12 MP: %.0f ms here\n", (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6);
+  night_free(n);
+  free(f);
+  }
+  if (only < 0 || only == 6) {
+  patch = 1;
+  W = 2048; H = 1536;
+  size_t size = (size_t)W * H * 3 / 2;
+  uint8_t* f = malloc(size);
+  Night* n = night_new(W, H, 7);
+  for (int i = 0; i < 7; i++) { shoot(f, hand[i], 10); night_add(n, f, i); }
+  int64_t ts;
+  const uint8_t* out = night_merge(n, &ts, &st) + (size_t)W * H;
+  int left = 700 + (int)lround(hand[st.reference].dx);
+  double in = 0, outside = 0;
+  for (int y = 580; y < 670; y++) { in += out[y * W + ((left + 12) | 1)] / 90.0; outside += out[y * W + ((left - 12) | 1)] / 90.0; }
+  printf("colour edge: %.1f inside, %.1f outside\n", in, outside);
+  check(in > 170 && outside < 136, "a colour stays within its edge", in - outside);
   night_free(n);
   free(f);
   }

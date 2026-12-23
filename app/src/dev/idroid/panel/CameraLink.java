@@ -166,10 +166,12 @@ final class CameraLink implements Closeable {
                 synchronized (this) {
                     if (closed) return;
                     encoders.add(socket);
+                    handler.post(this::applyNow);
                 }
                 try { VideoEncoderLink.serve(socket); }
                 finally {
                     synchronized (this) { encoders.remove(socket); }
+                    handler.post(this::applyNow);
                 }
                 return;
             }
@@ -486,6 +488,7 @@ final class CameraLink implements Closeable {
                 iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
                 exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
                 boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
+                if (++metadata % 8 == 0) handler.post(() -> { if (s == session) shutter(); });
                 if (steady != null) steady.timing(result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW));
             }
             if ((af == null ? lastAf != null : !af.equals(lastAf)) && afLogs++ < 400) {
@@ -877,7 +880,7 @@ final class CameraLink implements Closeable {
             finally { inBurst = false; }
             made.zoom = stillZoom;
             Log.i("iDroidCamera", "night photo: preview " + (exposure == null ? "?" : exposure / 1e6) + " ms, ISO " + iso + ", brightness "
-                    + Math.round(mean) + "; hand " + (steady == null ? "?" : Math.round(steady.smear(w))) + " px/s; asking for " + (manual == null ? "the same" : manual[0] / 1e6 + " ms, ISO " + manual[1]));
+                    + Math.round(mean) + "; hand " + (steady == null ? "?" : Math.round(steady.smear(w))) + " px/s; asking for " + (manual == null ? "the same" : manual[0] / 1e6 + " ms, ISO " + manual[1] + " boost " + manual[2]));
             for (int i = 0; i < n; i++) burst.add(shot);
             night = made;
             made.late = () -> nightOver(made, "late");
@@ -907,11 +910,13 @@ final class CameraLink implements Closeable {
         CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
         android.util.Range<Integer> isos = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
         android.util.Range<Long> times = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        android.util.Range<Integer> boosts = c.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE);
         if (torchOn || isos == null || times == null
                 || !offers(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
                 || !offers(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, CaptureRequest.CONTROL_AE_MODE_OFF)) return null;
         return CameraRank.nightExposure(iso, boost, exposure, stops < 0 ? 0 : mean, isos.getLower(), isos.getUpper(), times.getLower(), times.getUpper(),
-                CameraRank.still(steady == null || stillReader == null ? 0 : steady.smear(stillReader.getWidth())));
+                CameraRank.still(steady == null || stillReader == null ? 0 : steady.smear(stillReader.getWidth())),
+                boosts == null || boost == null ? 100 : Math.min(300, boosts.getUpper()));
     }
 
     /** All frames of the burst are in, or no more will come. */
@@ -950,6 +955,30 @@ final class CameraLink implements Closeable {
     }
     private boolean focusLocked;
     private int touchLogs;
+
+    private int metadata;
+    /** The stream's exposure while the phone moves, in ns, or 0 for the camera's own; and since when it could end. */
+    private long shutter, calm;
+    private int shutterLogs;
+
+    /** Shorter exposures for the stream while the phone moves, the camera making up for it with sensitivity. */
+    private void shutter() {
+        if (session == null || steady == null || reader == null || !shutterFirst()) return;
+        long time = night != null || shots > 0 ? shutter : torchOn || activeClient == null || activeClient.controls.manual() || activeClient.controls.locked ? 0
+                : CameraRank.shutter(iso, boost, exposure, steady.smear(1920), shutter);
+        long now = android.os.SystemClock.uptimeMillis();
+        if (time != 0 || shutter == 0) calm = now;
+        if (time == shutter || time == 0 && now - calm < 1500) return;
+        shutter = time;
+        if (shutterLogs++ < 100) Log.i("iDroidCamera", "stream exposure " + (time == 0 ? "left to the camera" : time / 1e6 + " ms: the phone moves")
+                + ", was " + (exposure == null ? "?" : exposure / 1e6) + " ms, ISO " + iso + " boost " + boost);
+        applyNow();
+    }
+
+    private boolean shutterFirst() {
+        return Build.VERSION.SDK_INT >= 36 && maxQuality(activity) && offers(CameraCharacteristics.CONTROL_AE_AVAILABLE_PRIORITY_MODES,
+                CaptureRequest.CONTROL_AE_PRIORITY_MODE_SENSOR_EXPOSURE_TIME_PRIORITY);
+    }
 
     private void meter(Client client, float x, float y, float w, float h) {
         if (current != client || activeClient != client || session == null || !maxQuality(activity)) return;
@@ -1155,6 +1184,11 @@ final class CameraLink implements Closeable {
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
         if (maxQuality(activity)) {  // otherwise the camera's template decides, as upstream
             int af = autoFocusMode();
+            boolean video;
+            synchronized (this) { video = !encoders.isEmpty(); }
+            // While recording the lens moves gently instead of hunting.
+            if (video && offers(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO))
+                af = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO;
             if (af >= 0) builder.set(CaptureRequest.CONTROL_AF_MODE, af);
         }
         if (metered != null) {
@@ -1176,6 +1210,10 @@ final class CameraLink implements Closeable {
         }
         // Electronic stabilization of the stream iOS shows and records. Photos (TEMPLATE_STILL_CAPTURE) stay uncropped.
         if (template == CameraDevice.TEMPLATE_PREVIEW) {
+            if (shutter > 0 && Build.VERSION.SDK_INT >= 36) {
+                builder.set(CaptureRequest.CONTROL_AE_PRIORITY_MODE, CaptureRequest.CONTROL_AE_PRIORITY_MODE_SENSOR_EXPOSURE_TIME_PRIORITY);
+                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, shutter);
+            }
             int steady = videoStabilization();
             if (steady >= 0) builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, steady);
         }
@@ -1186,9 +1224,10 @@ final class CameraLink implements Closeable {
         } else if (opticalStabilization())
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
         if (template == CameraDevice.TEMPLATE_STILL_CAPTURE && maxQuality(activity)) {
-            // Merging removes the noise itself: strong noise reduction before it would only smear the detail.
-            int noise = inBurst ? CaptureRequest.NOISE_REDUCTION_MODE_FAST : CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY;
-            int edges = inBurst ? CaptureRequest.EDGE_MODE_FAST : CaptureRequest.EDGE_MODE_HIGH_QUALITY;
+            // Merging removes the noise itself (night.c): the camera's, before it, washes a colour over the edge of what is
+            // as bright as its surroundings, and smears fine detail.
+            int noise = inBurst ? CaptureRequest.NOISE_REDUCTION_MODE_MINIMAL : CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY;
+            int edges = inBurst ? CaptureRequest.EDGE_MODE_OFF : CaptureRequest.EDGE_MODE_HIGH_QUALITY;
             if (offers(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, noise))
                 builder.set(CaptureRequest.NOISE_REDUCTION_MODE, noise);
             if (offers(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edges)) builder.set(CaptureRequest.EDGE_MODE, edges);
@@ -1198,7 +1237,7 @@ final class CameraLink implements Closeable {
                     builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, manual[0]);
                     builder.set(CaptureRequest.SENSOR_SENSITIVITY, (int) manual[1]);
                     builder.set(CaptureRequest.SENSOR_FRAME_DURATION, Math.max(33_333_333L, manual[0]));
-                    if (boost != null) builder.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100);
+                    if (boost != null) builder.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, (int) manual[2]);
                 } else builder.set(CaptureRequest.CONTROL_AE_LOCK, true);
                 builder.set(CaptureRequest.CONTROL_AWB_LOCK, true);
             }
@@ -1650,8 +1689,9 @@ final class CameraLink implements Closeable {
         if (stillReader == null || !maxQuality(activity)) { captureStill(client, 2); return; }
         shots++;
         long now = android.os.SystemClock.uptimeMillis();
-        // Continuous focus is on its way: have it finish and stay there for the photo.
-        if (CameraRank.scanning(afState) && metered == null && !focusLocked && !client.controls.stays() && trigger(CaptureRequest.CONTROL_AF_TRIGGER_START))
+        // Continuous focus stays where it is for the photo, after finishing what it is at: it starts anew at any moment, and
+        // did so in the middle of a night photo's frames.
+        if (afState != null && afState != CaptureResult.CONTROL_AF_STATE_INACTIVE && metered == null && !focusLocked && !client.controls.stays() && trigger(CaptureRequest.CONTROL_AF_TRIGGER_START))
             focusLocked = true;
         whenFocused(client, generation, now, now + (metered != null ? TAP_WAIT_MS : FOCUS_WAIT_MS));
     }
@@ -1752,6 +1792,7 @@ final class CameraLink implements Closeable {
     private void releaseCamera() {
         generation++;
         activeClient = null;
+        shutter = 0;
         stillZoom = streamZoom = 1;
         resultZoom = 0;
         stillZooms.clear();

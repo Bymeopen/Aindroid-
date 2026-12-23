@@ -98,7 +98,7 @@ final class AppLog {
     private static void record(File f, java.io.Writer w) {
         java.lang.Process p = null;
         try {
-            p = new ProcessBuilder("logcat", "-v", "threadtime", "--pid=" + Process.myPid())
+            p = new ProcessBuilder("logcat", "-v", "threadtime")
                     .redirectErrorStream(true).start();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 long lines = 0;

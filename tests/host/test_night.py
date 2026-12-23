@@ -18,7 +18,7 @@ class Night(unittest.TestCase):
             subprocess.run(["cc", "-O3", "-Wall", "-Wextra", "-Werror", "-o", program, str(ROOT / "tests/host/nighttest.c"),
                             str(ROOT / "app/jni/night.c"), "-lm", "-pthread"], check=True, timeout=60)
             with concurrent.futures.ThreadPoolExecutor(3) as pool:
-                for done in pool.map(lambda case: subprocess.run([program, str(case)], capture_output=True, text=True, timeout=100), range(6)):
+                for done in pool.map(lambda case: subprocess.run([program, str(case)], capture_output=True, text=True, timeout=100), range(7)):
                     self.assertEqual(done.returncode, 0, done.stdout)
 
 

@@ -166,12 +166,13 @@ static void spring(Stab* s, Quat now, double dt) {
   angles(mul(inv(s->view), now), d);
   for (int i = 0; i < 3; i++) size += d[i] * d[i];
   size = fmin(1, sqrt(size) / limit);
-  // A critically damped spring, slow while there is room and stiffer towards the edge.
-  double k = 2 * M_PI * (0.22 + 1.0 * size * size * size) * dt;
+  // A damped spring, slow while there is room and stiffer only near the edge: the steps of someone walking (1 to 2 a
+  // second) stay well within it, and a stiffer one would follow them.
+  double k = 2 * M_PI * (0.15 + 2.0 * pow(size, 6)) * dt;
   if (k > 0.7) k = 0.7;
   double step[3];
   for (int i = 0; i < 3; i++) {
-    step[i] = fmin(1, 2 * k) * d[i];
+    step[i] = fmin(1, 1.4 * k) * d[i];
     s->rate[i] += k * k * d[i] / dt;
   }
   s->view = unit(mul(s->view, turn(step, 1)));
