@@ -171,6 +171,4 @@ final class VideoEncoderLink {
             }
         }
     }
-
-    }
 }

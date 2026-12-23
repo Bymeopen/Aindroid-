@@ -12,6 +12,7 @@ const void *FigCaptureStreamGetClassID(void) { abort(); }
 int CMDerivedObjectCreate(CFAllocatorRef a, const void *b, const void *c, CFTypeRef *d) { abort(); }
 void registerVideoEncoder(OSType codec, NSString *identifier) {}
 bool cameraEncoderStarting(void) { return false; }
+void cameraInstallControls(void) {}
 
 static NSDictionary *pool_config(int width, int height, OSType format) {
   NSDictionary *attrs = @{(id)kCVPixelBufferWidthKey: @(width),
@@ -48,7 +49,7 @@ static void test_dynamic_outputs(void) {
       assert(CVPixelBufferGetWidth(image) == 640 && CVPixelBufferGetHeight(image) == 480);
       assert(CMTIME_IS_VALID(pts) && CMTimeCompare(pts, previewTime) == 0);
       assert(!CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly));
-      assert(*(uint8_t *)CVPixelBufferGetBaseAddressOfPlane(image, 0) == 42);
+      assert(*(uint8_t *)CVPixelBufferGetBaseAddressOfPlane(image, 0) == 52);  // 42 in video range
       CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
       if (++frames == 2)
         set(stream, CFSTR("VideoOutputsEnabled"), (CFTypeRef)previewOnly);
@@ -198,13 +199,13 @@ static void test_bgra_output(bool native) {
   assert(input);
   struct FrameSize sizes[] = {{32, 16}, {16, 16}};
   assert(fwrite(sizes, sizeof sizes, 1, input) == 1);
-  // BT.601 video-range red. In the resized case, the dark sides must be cropped.
+  // BT.601 full-range red. In the resized case, the dark sides must be cropped.
   uint8_t pixels[32 * 16 * 3 / 2];
   for (int i = 0; i < 32 * 16; ++i)
-    pixels[i] = (native || (i % 32 >= 8 && i % 32 < 24)) ? 81 : 16;
+    pixels[i] = (native || (i % 32 >= 8 && i % 32 < 24)) ? 76 : 0;
   for (int i = 32 * 16; i < sizeof pixels; i += 2) {
-    pixels[i] = 90;
-    pixels[i + 1] = 240;
+    pixels[i] = 85;
+    pixels[i + 1] = 255;
   }
   for (int i = 1; i <= 3; ++i) {
     int64_t ts = i * 33333333LL;

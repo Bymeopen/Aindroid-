@@ -37,7 +37,14 @@ jobs:
           file build/camera/ISP.mediacapture
           lipo -info build/camera/ISP.mediacapture
           shasum -a 256 build/camera/ISP.mediacapture
-      - uses: actions/upload-artifact@v4
+      - name: Tests
+        run: |
+          clang tests/host/CameraControlsHookTest.m guest/camera/controls.m -framework Foundation \
+              -framework CoreMedia -framework CoreGraphics -o /tmp/camera-hooks && /tmp/camera-hooks
+          clang tests/host/CameraOutputsTest.m -framework Foundation -framework CoreMedia \
+              -framework CoreVideo -framework Accelerate -o /tmp/camera-outputs && /tmp/camera-outputs
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: ISP.mediacapture-${{ matrix.os }}
           path: build/camera/ISP.mediacapture
