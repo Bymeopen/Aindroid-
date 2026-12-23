@@ -77,6 +77,7 @@ struct StreamState {
   bool pumping;
   pthread_t pumpThread;
   bool hasPumpThread;
+  float sentZoom; /* what the app last heard of ZoomFactor */
 };
 
 static void report_asked(struct StreamState *state, const char *kind,
@@ -494,9 +495,14 @@ void cameraSendControl(const struct CameraControl *control) {
   pthread_mutex_unlock(&state->lock);
   CFRelease(stream);
 }
-static void send_zoom(float zoom) {
+/* Tells the app of a zoom it does not have yet. With the stream's lock held; tried again with each frame until it is sent. */
+static void sync_zoom(struct StreamState *state) {
+  float zoom = zoom_value(state->properties[@"ZoomFactor"]);
+  if (!state->control || zoom == state->sentZoom) return;
   struct CameraControl control = {.op = OP_ZOOM, .value = {zoom}};
-  cameraSendControl(&control);
+  uint8_t msg[1 + sizeof(control)] = {2};
+  memcpy(msg + 1, &control, sizeof(control));
+  if (send_message(state->control - 1, msg, sizeof(msg))) state->sentZoom = zoom;
 }
 /* A frame's metadata, with the zoom the lens took it at. For a photo iOS does not read ZoomFactor, but the zoom of the
    stream's format, which counts for every output. */
@@ -571,13 +577,8 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
     state->properties[(NSString *)k] = (id)v;
   else
     [state->properties removeObjectForKey:(NSString *)k];
+  if (zoom) sync_zoom(state);
   pthread_mutex_unlock(&state->lock);
-  if (zoom && zoom_value((id)v) != zoom_value(old)) {
-    pthread_mutex_lock(&g_activeLock);
-    bool running = g_activeState == state;
-    pthread_mutex_unlock(&g_activeLock);
-    if (running) send_zoom(zoom_value((id)v)); /* else when it starts */
-  }
   [old release];
   return 0;
 }
@@ -818,6 +819,7 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
         NSArray *previous = nil;
         pthread_mutex_lock(&state->lock);
         active = (state->session == session && state->control != 0);
+        if (active) sync_zoom(state);
         if (active && (!outputs || state->outputsChanged)) {
           previous = outputs;
           outputs = [stream_outputs(state->properties, &state->hasStillOutput, false) retain];
@@ -968,6 +970,7 @@ static int start_stream(CFTypeRef stream) {
   uint64_t session = ++state->session;
   state->hasStillOutput = hasStillOutput;
   state->control = control + 1;
+  state->sentZoom = 1;
   state->pumping = true;
   state->hasPumpThread = false;
   CFRetain(stream);
@@ -985,9 +988,8 @@ static int start_stream(CFTypeRef stream) {
   for (NSString *text in early) report_text(state, text);
   [early release];
   pthread_mutex_lock(&state->lock);
-  float zoom = zoom_value(state->properties[@"ZoomFactor"]);
+  if (state->session == session) sync_zoom(state);
   pthread_mutex_unlock(&state->lock);
-  if (zoom > 1) send_zoom(zoom);
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
                  ^{
                    pump(stream, fd, session, port);

@@ -22,8 +22,10 @@ import java.util.Map;
  * truncates its log at each boot) is read again from its start. Each change of source gets a heading.
  */
 final class IosLogMirror {
+    /** This one is not appended to but written anew. */
+    private static final String WHOLE = "exit-snapshot.txt";
     static final String[] FILES = {"ikernel.log", "gpu-host.log", "gpu-probe.log", "fwprep.log", "fwprep-job.log",
-            "fwprep-registry.log", "fwprep-camera.log", "fwprep-locale.log", "exit-snapshot.txt"};
+            "fwprep-registry.log", "fwprep-camera.log", "fwprep-locale.log", WHOLE};
     static final String[] DIRS = {"root/private/var/log", "root/private/var/mobile/Library/Logs",
             "root/private/var/root/Library/Logs", "root/private/var/mobile/Library/Logs/CrashReporter"};
     /** How far the logs inside the iOS root were copied, for the next run: iOS keeps them for days. */
@@ -35,6 +37,7 @@ final class IosLogMirror {
     private final Map<String, Long> offsets = new HashMap<>();
     private final Map<String, Long> remembered = new HashMap<>();
     private boolean moved;
+    private long wholeTime;
     private String lastSource = "";
     private long bytes;
     private int files;
@@ -121,6 +124,10 @@ final class IosLogMirror {
         Long before = known == null ? remembered.get(rel) : null;
         if (before != null && before > len) before = null;  // another file by now
         long off = known != null ? known : before != null ? before : 0;
+        if (f.getName().equals(WHOLE) && f.lastModified() != wholeTime) {
+            wholeTime = f.lastModified();
+            off = 0;
+        }
         if (len < off) {
             block.append(heading(rel, key));
             block.append("[").append(rel).append(" ditulis ulang atau dipotong; dibaca dari awal]\n");

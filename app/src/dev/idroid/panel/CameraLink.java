@@ -473,6 +473,10 @@ final class CameraLink implements Closeable {
             CameraSteady to = steady;
             if (to != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
                 to.zoomed(result.get(CaptureResult.SENSOR_TIMESTAMP), result.get(CaptureResult.CONTROL_ZOOM_RATIO));
+            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Float ratio = result.get(CaptureResult.CONTROL_ZOOM_RATIO), base = zoomRatio;
+                if (ratio != null) resultZoom = Math.max(1, ratio / (base == null ? 1 : base));
+            }
         }
 
         private void completed(CameraCaptureSession s, TotalCaptureResult result) {
@@ -826,6 +830,7 @@ final class CameraLink implements Closeable {
         final CameraNight merge;
         final Client client;
         final long asked = android.os.SystemClock.uptimeMillis();
+        float zoom = 1;
         int expected, got, waiting;  // waiting: photos asked for meanwhile
         boolean merging;
         Runnable late;
@@ -870,6 +875,7 @@ final class CameraLink implements Closeable {
             try { shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface()); }
             catch (CameraAccessException | RuntimeException e) { merge.close(); throw e; }
             finally { inBurst = false; }
+            made.zoom = stillZoom;
             Log.i("iDroidCamera", "night photo: preview " + (exposure == null ? "?" : exposure / 1e6) + " ms, ISO " + iso + ", brightness "
                     + Math.round(mean) + "; hand " + (steady == null ? "?" : Math.round(steady.smear(w))) + " px/s; asking for " + (manual == null ? "the same" : manual[0] / 1e6 + " ms, ISO " + manual[1]));
             for (int i = 0; i < n; i++) burst.add(shot);
@@ -1135,16 +1141,17 @@ final class CameraLink implements Closeable {
         CaptureRequest.Builder builder = camera.createCaptureRequest(template);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cameraRotation != null)
             builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, cameraRotation);
+        float relative = 1;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Float ratio = lensZoom(template != CameraDevice.TEMPLATE_STILL_CAPTURE);
             if (ratio != null) {
                 builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio);
                 if (steady != null && template == CameraDevice.TEMPLATE_PREVIEW) steady.asked(ratio);
-                float relative = Math.max(1, ratio / (zoomRatio == null ? 1 : zoomRatio));
-                if (template == CameraDevice.TEMPLATE_STILL_CAPTURE) stillZoom = relative;
-                else streamZoom = relative;
+                relative = Math.max(1, ratio / (zoomRatio == null ? 1 : zoomRatio));
             }
         }
+        if (template == CameraDevice.TEMPLATE_STILL_CAPTURE) stillZoom = relative;
+        else streamZoom = relative;
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
         if (maxQuality(activity)) {  // otherwise the camera's template decides, as upstream
             int af = autoFocusMode();
@@ -1202,11 +1209,22 @@ final class CameraLink implements Closeable {
 
     /** What the latest requests zoom to, against iOS's whole picture. */
     private float stillZoom = 1, streamZoom = 1;
+    /** The zoom of the photos under way, by the camera's time for them: it can change before their pictures come. */
+    private final java.util.LinkedHashMap<Long, Float> stillZooms = new java.util.LinkedHashMap<Long, Float>() {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, Float> e) { return size() > 16; }
+    };
+    /** From the latest result: what the stream that is not steadied shows. */
+    private volatile float resultZoom;
+
+    private float zoomOf(Image still) {
+        Float zoom = stillZooms.remove(still.getTimestamp());
+        return zoom == null ? stillZoom : zoom;
+    }
 
     /** The camera's zoom ratio for iOS's zoom, or null to leave it alone. The steadied stream is drawn enlarged for the rest. */
     private Float lensZoom(boolean stream) throws CameraAccessException {
         double zoom = activeClient == null ? 1 : activeClient.controls.zoom;
-        if (zoom == 1 && (zoomRatio != null || steady == null)) return zoomRatio;
+        if (zoom == 1 && zoomRatio != null) return zoomRatio;
         android.util.Range<Float> range = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId())
                 .get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
         if (range == null) return zoomRatio;
@@ -1567,7 +1585,7 @@ final class CameraLink implements Closeable {
                             else {
                                 Log.i("iDroidCamera", "night photo: " + (android.os.SystemClock.uptimeMillis() - n.asked) + " ms in all");
                                 header.putLong(start + 1, at);
-                                header.putFloat(1, stillZoom);
+                                header.putFloat(1, n.zoom);
                                 plainOut++;
                                 transmit(source);
                                 shotDone();
@@ -1589,7 +1607,7 @@ final class CameraLink implements Closeable {
                         drawn = steadier == null || steadier.frame(frame, payload, image.getTimestamp());
                     }
                     if (!drawn) handler.post(CameraLink.this::gyroRefused);
-                    header.putFloat(1, tag == 1 ? stillZoom : steadier == null ? streamZoom : steadier.shown());
+                    header.putFloat(1, tag == 1 ? zoomOf(image) : steadier != null ? steadier.shown() : resultZoom > 0 ? resultZoom : streamZoom);
                     if (tag == 0) {
                         frame[start] = 0;
                         if (shotAtAcquisition) {
@@ -1674,7 +1692,11 @@ final class CameraLink implements Closeable {
         try {
             CaptureRequest shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface());
             plainOut++;
+            float zoom = stillZoom;
             session.capture(shot, new CameraCaptureSession.CaptureCallback() {
+                @Override public void onCaptureStarted(CameraCaptureSession s, CaptureRequest req, long timestamp, long frame) {
+                    stillZooms.put(timestamp, zoom);
+                }
                 @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult r) {
                     if (s != session) return;
                     logPhoto(r);
@@ -1730,6 +1752,9 @@ final class CameraLink implements Closeable {
     private void releaseCamera() {
         generation++;
         activeClient = null;
+        stillZoom = streamZoom = 1;
+        resultZoom = 0;
+        stillZooms.clear();
         metered = null;
         afState = null;
         stops = 0;

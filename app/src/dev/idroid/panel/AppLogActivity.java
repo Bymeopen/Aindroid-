@@ -95,8 +95,13 @@ public final class AppLogActivity extends Activity {
 
     private void save() {
         if (selected == null) return;
-        Toast.makeText(this, AppLog.exportToDownloads(this, selected) ? getString(R.string.applog_saved)
-                : getString(R.string.applog_save_failed, ""), Toast.LENGTH_LONG).show();
+        File which = selected;
+        Toast.makeText(this, R.string.applog_full_working, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean saved = AppLog.exportToDownloads(this, which);
+            runOnUiThread(() -> Toast.makeText(this, saved ? getString(R.string.applog_saved)
+                    : getString(R.string.applog_save_failed, ""), Toast.LENGTH_LONG).show());
+        }, "applog-save").start();
     }
 
     /** A text report about the camera only, in Download/aindroid. */

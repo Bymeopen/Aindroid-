@@ -13,19 +13,36 @@ final class CameraReport {
     static final Pattern CAMERA = Pattern.compile(
             "(?i)camera|iDroidCamera|CameraDevice|ImageReader|cameracaptured|appleh13|AVCapture|mediasafetynet|ISP\\.|lens request|focus|stream use cases|stream ended");
     private static final int MAX_LINES = 6000;
-    private static final int TAIL = 8 << 20;
 
     private CameraReport() {}
 
     /** The lines of `text` that match, at most `max` (the last ones). */
     static String filter(String text, Pattern p, int max) {
+        return filter(new java.io.BufferedReader(new java.io.StringReader(text)), p, max);
+    }
+
+    private static String filter(java.io.BufferedReader from, Pattern p, int max) {
         java.util.ArrayDeque<String> keep = new java.util.ArrayDeque<>();
-        for (String line : text.split("\n")) {
-            if (!p.matcher(line).find()) continue;
-            if (keep.size() == max) keep.removeFirst();
-            keep.addLast(line);
+        try {
+            for (String line; (line = from.readLine()) != null; ) {
+                if (!p.matcher(line).find()) continue;
+                if (keep.size() == max) keep.removeFirst();
+                keep.addLast(line);
+            }
+        } catch (java.io.IOException e) {
+            keep.addLast("[" + e + "]");
         }
         return String.join("\n", keep);
+    }
+
+    /** Of a whole file, however long: iOS's logs in it can be far more than the app's. */
+    private static String filter(File f) {
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8))) {
+            return filter(r, CAMERA, MAX_LINES);
+        } catch (java.io.IOException e) {
+            return "[" + e + "]";
+        }
     }
 
     static String build(Context c) {
@@ -39,13 +56,13 @@ final class CameraReport {
         File[] runs = AppLog.sessions(AppLog.dir(c));
         for (int i = 0; i < Math.min(3, runs.length); i++) {
             s.append("\n## App log, camera lines: ").append(runs[i].getName()).append('\n')
-                    .append(filter(AppLog.tail(runs[i], TAIL), CAMERA, MAX_LINES)).append('\n');
+                    .append(filter(runs[i])).append('\n');
         }
         for (String rel : new String[] {"ikernel.log", "root/private/var/log/com.apple.xpc.launchd/launchd.log", "gpu-host.log"}) {
             File f = new File(home, rel);
             if (!f.isFile()) continue;
             s.append("\n## iOS side, camera lines: ").append(rel).append('\n')
-                    .append(filter(AppLog.tail(f, TAIL), CAMERA, MAX_LINES)).append('\n');
+                    .append(filter(f)).append('\n');
         }
         File crashes = new File(home, "root/private/var/mobile/Library/Logs/CrashReporter");
         File[] list = crashes.listFiles((d, n) -> n.toLowerCase(java.util.Locale.ROOT).contains("camera"));

@@ -180,6 +180,12 @@ static void test_zoom(void) {
     memcpy(&c[1], got + 2 + sizeof *c, sizeof *c);
     assert(c[0].op == OP_ZOOM && c[0].value[0] == 2.5f && c[1].value[0] == 8);
   } else assert(n < 0);
+  // One the app has not got is sent again with the next frame, one it has is not.
+  state.sentZoom = 3;
+  sync_zoom(&state);
+  sync_zoom(&state);
+  n = recv(pair[1], got, sizeof got, MSG_DONTWAIT);
+  assert(n == 1 + (ssize_t)sizeof(struct CameraControl));
   assert(zoom_value(@(NAN)) == 1 && zoom_value(nil) == 1 && zoom_value(@0.5f) == 1);
   g_active = NULL;
   g_activeState = NULL;

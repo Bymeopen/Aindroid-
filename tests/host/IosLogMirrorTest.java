@@ -69,6 +69,15 @@ public class IosLogMirrorTest {
         has("replaced file read whole", third.toString(), "fresh", true);
         Files.write(new File(home, IosLogMirror.STATE).toPath(), "rubbish\n\tx\n12\n".getBytes());
         new IosLogMirror(home, new StringWriter()).pass(true);  // must not throw
+        File exit = new File(home, "exit-snapshot.txt");
+        Files.write(exit.toPath(), "status 1 aaa\n".getBytes());
+        StringWriter exits = new StringWriter();
+        IosLogMirror fourth = new IosLogMirror(home, exits);
+        fourth.pass(true);
+        Files.write(exit.toPath(), "status 2 aaa\n".getBytes());  // as long as the one before
+        exit.setLastModified(exit.lastModified() + 5000);
+        fourth.pass(false);
+        has("a snapshot written anew is read whole", exits.toString(), "status 2 aaa", true);
         System.out.println(fails == 0 ? "IosLogMirrorTest: all passed" : "IosLogMirrorTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

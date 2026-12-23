@@ -73,6 +73,16 @@ final class AppLog {
             Thread t = new Thread(() -> record(f, both), "applog");
             t.setDaemon(true);
             t.start();
+            Thread about = new Thread(() -> {
+                try {
+                    both.write(LogShare.about(app));  // as one write: no other line lands inside
+                    both.flush();
+                } catch (IOException | RuntimeException e) {
+                    android.util.Log.w("iDroid", "app log: device details not written", e);
+                }
+            }, "applog-about");
+            about.setDaemon(true);
+            about.start();
             Thread mirror = new Thread(() -> mirrorIos(app, both), "applog-ios");
             mirror.setDaemon(true);
             mirror.start();
@@ -111,12 +121,6 @@ final class AppLog {
 
     /** Writes every iOS-side text log into the run's files as it grows (IosLogMirror). */
     private static void mirrorIos(Context c, java.io.Writer shared) {
-        try {
-            shared.write(LogShare.about(c));  // as one write: no line of the app's lands inside
-            shared.flush();
-        } catch (IOException | RuntimeException e) {
-            android.util.Log.w("iDroid", "app log: device details not written", e);
-        }
         new IosLogMirror(c.getFilesDir(), shared).run(MIN_FREE, m -> android.util.Log.i("iDroid", m));
     }
 
@@ -257,10 +261,17 @@ final class AppLog {
         });
     }
 
-    /** Deletes the oldest session files so that at most `keep` remain (names sort by time). */
+    /** Of the app's own copies; those in Download/aindroid are the user's and all stay. */
+    static final long KEEP_BYTES = 400L << 20;
+
+    /** Deletes the oldest session files so that at most `keep` remain (names sort by time), and of those but the newest no more than KEEP_BYTES. */
     static void prune(File dir, int keep) {
         File[] files = sessions(dir);
-        for (int i = keep; i < files.length; i++) files[i].delete();
+        long bytes = 0;
+        for (int i = 0; i < files.length; i++) {
+            bytes += files[i].length();
+            if (i >= keep || i > 0 && bytes > KEEP_BYTES) files[i].delete();
+        }
     }
 
     /** Session files of a folder, newest first. */
