@@ -42,6 +42,9 @@ final class CameraSteady implements SensorEventListener {
     private final double focal, base;
     private volatile double want = 1;
     private volatile long wanted;
+    /** The ratio last asked of the camera, for one that does not tell what it has. */
+    private volatile double asked;
+    private double drawn;
     /** The camera's zoom ratio of the latest frames: a result can come before its picture, or after. */
     private final long[] zoomTimes = new long[16];
     private final float[] zooms = new float[16];
@@ -73,7 +76,7 @@ final class CameraSteady implements SensorEventListener {
 
     private CameraSteady(SensorManager sensors, long handle, boolean upsideDown, Size source, Size output, double focal, double base) {
         this.focal = focal;
-        this.base = base;
+        this.base = asked = drawn = base;
         this.sensors = sensors;
         this.handle = handle;
         this.upsideDown = upsideDown;
@@ -111,6 +114,8 @@ final class CameraSteady implements SensorEventListener {
         wanted = System.nanoTime();
     }
 
+    void asked(float ratio) { asked = ratio; }
+
     /** How much of the camera's picture is cut away around what iOS gets, for points in it. */
     static double crop(double zoom) { return CROP * CameraControls.spare(zoom); }
 
@@ -134,7 +139,7 @@ final class CameraSteady implements SensorEventListener {
             while (true) {
                 for (int i = 0; i < Math.min(16, zoomCount); i++) if (zoomTimes[i] == timestamp) return zooms[i];
                 long left = (until - System.nanoTime()) / 1_000_000;
-                if (left <= 0) return zoomCount == 0 ? base : zooms[(zoomCount + 15) % 16];
+                if (left <= 0) return zoomCount == 0 ? asked : zooms[(zoomCount + 15) % 16];
                 try { zooms.wait(left); } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     until = 0;
@@ -146,7 +151,7 @@ final class CameraSteady implements SensorEventListener {
     /** Draws the steadied frame at `at`. False once, when the gyroscope turns out not to match the picture. */
     synchronized boolean frame(byte[] into, int at, long timestamp) {
         if (handle == 0 || at < 0 || into.length - at < needed) return true;
-        double ratio = ratio(timestamp);
+        double ratio = drawn = ratio(timestamp);
         zoom(handle, focal * ratio / base, Math.max(1.02, CROP * want * base / ratio));
         long start = System.nanoTime();
         int result = frame(handle, scratch, into, at, timestamp, exposure, upsideDown ? -skew : skew);
@@ -161,8 +166,8 @@ final class CameraSteady implements SensorEventListener {
         double[] v = new double[13];
         stats(handle, v);
         Log.i("iDroidCamera", String.format(Locale.ROOT, "gyro stabilization: %.0f frames (%.0f without gyro, %.0f at the edge), shake %.2f -> %.2f px,"
-                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame, exposure %.1f skew %.1f ms",
-                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), exposure / 1e6, skew / 1e6));
+                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame, exposure %.1f skew %.1f ms, zoom %.2f by camera %.2f (asked %.2f)",
+                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), exposure / 1e6, skew / 1e6, want, drawn, asked));
     }
 
     @Override public synchronized void onSensorChanged(SensorEvent e) {

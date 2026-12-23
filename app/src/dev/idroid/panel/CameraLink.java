@@ -1122,7 +1122,10 @@ final class CameraLink implements Closeable {
             builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, cameraRotation);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Float ratio = lensZoom(template != CameraDevice.TEMPLATE_STILL_CAPTURE);
-            if (ratio != null) builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio);
+            if (ratio != null) {
+                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio);
+                if (steady != null && template == CameraDevice.TEMPLATE_PREVIEW) steady.asked(ratio);
+            }
         }
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
         if (maxQuality(activity)) {  // otherwise the camera's template decides, as upstream
@@ -1182,7 +1185,7 @@ final class CameraLink implements Closeable {
     /** The camera's zoom ratio for iOS's zoom, or null to leave it alone. The steadied stream is drawn enlarged for the rest. */
     private Float lensZoom(boolean stream) throws CameraAccessException {
         double zoom = activeClient == null ? 1 : activeClient.controls.zoom;
-        if (zoom == 1) return zoomRatio;
+        if (zoom == 1 && (zoomRatio != null || steady == null)) return zoomRatio;
         android.util.Range<Float> range = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId())
                 .get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
         if (range == null) return zoomRatio;
