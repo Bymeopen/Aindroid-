@@ -27,6 +27,13 @@ public class CameraRankTest {
         eq("stabilization video only", 1, CameraRank.bestStabilization(new int[] {0, 1}));
         eq("stabilization none", -1, CameraRank.bestStabilization(new int[] {0}));
         eq("stabilization null", -1, CameraRank.bestStabilization(null));
+        eq("passive scan moves the lens", true, CameraRank.scanning(1));
+        eq("active scan moves the lens", true, CameraRank.scanning(3));
+        for (int still : new int[] {0, 2, 4, 5, 6}) eq("lens at rest in state " + still, false, CameraRank.scanning(still));
+        eq("no focus state", false, CameraRank.scanning(null));
+        eq("first tap", 0L, CameraRank.tapWait(5000, 0, 700));
+        eq("tap during a scan", 500L, CameraRank.tapWait(5200, 5000, 700));
+        eq("tap after a scan", 0L, CameraRank.tapWait(6000, 5000, 700));
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

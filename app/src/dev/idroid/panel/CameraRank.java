@@ -48,4 +48,14 @@ final class CameraRank {
         if (modes != null) for (int m : modes) if ((m == 1 || m == 2) && m > best) best = m;
         return best;
     }
+
+    /** The lens is moving to find focus: a photo taken now is blurred. */
+    static boolean scanning(Integer afState) {
+        return afState != null && (afState == 1 || afState == 3);
+    }
+
+    /** How long a tap must wait so that focus scans start at least `gap` ms apart (0: now). */
+    static long tapWait(long now, long last, long gap) {
+        return last <= 0 || now < last ? 0 : Math.max(0, gap - (now - last));
+    }
 }

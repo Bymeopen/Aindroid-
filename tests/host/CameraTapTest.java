@@ -47,6 +47,14 @@ public class CameraTapTest {
 
         eq("area", "[1710, 1198, 676, 676]", Arrays.toString(CameraTap.area(new float[] {.5f, .5f}, 0, 0, 4096, 3072)));
         eq("area held inside", "[3420, 0, 676, 676]", Arrays.toString(CameraTap.area(new float[] {1, 0}, 0, 0, 4096, 3072)));
+        eq("up a quarter screen is a stop brighter", 1f, CameraTap.stops(0, 1000, 1000 - 664, 2656));
+        eq("down is darker, from where it was", -0.5f, CameraTap.stops(0.5f, 1000, 1664, 2656));
+        eq("two stops at most", 2f, CameraTap.stops(1.5f, 2000, 0, 2656));
+        eq("vertical", true, CameraTap.vertical(20, -200, 1220));
+        eq("sideways", false, CameraTap.vertical(200, -200, 1220));
+        eq("too short", false, CameraTap.vertical(0, 60, 1220));
+        eq("sixths of a stop", 6, CameraTap.compensation(1, 1 / 6f, -24, 24));
+        eq("camera's own limit", -3, CameraTap.compensation(-2, 1 / 6f, -3, 3));
         System.out.println(fails == 0 ? "CameraTapTest: all passed" : "CameraTapTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

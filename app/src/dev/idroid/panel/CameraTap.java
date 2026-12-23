@@ -60,4 +60,19 @@ final class CameraTap {
         int x = Math.round(point[0] * w) - side / 2, y = Math.round(point[1] * h) - side / 2;
         return new int[] {left + Math.max(0, Math.min(w - side, x)), top + Math.max(0, Math.min(h - side, y)), side, side};
     }
+
+    /** Brightness for a finger moved from downY to y after a tap: a quarter of the screen is one stop, two at most. */
+    static float stops(float base, float downY, float y, float h) {
+        return h <= 0 ? base : Math.max(-2, Math.min(2, base + (downY - y) / (h / 4)));
+    }
+
+    /** Upwards or downwards rather than along the mode switcher, and further than a tap wanders. */
+    static boolean vertical(float dx, float dy, float w) {
+        return Math.abs(dy) > 2 * MAX_MOVE * w && Math.abs(dy) > 2 * Math.abs(dx);
+    }
+
+    /** Stops as the camera counts them, `step` stops each, within its range. */
+    static int compensation(float stops, float step, int min, int max) {
+        return step <= 0 ? 0 : Math.max(min, Math.min(max, Math.round(stops / step)));
+    }
 }

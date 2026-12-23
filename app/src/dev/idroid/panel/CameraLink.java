@@ -435,7 +435,7 @@ final class CameraLink implements Closeable {
     }
 
     /** Logs which physical lens the logical camera uses, when it changes (a lens switch shows up here). */
-    private static final class ActiveLensLog extends CameraCaptureSession.CaptureCallback {
+    private final class ActiveLensLog extends CameraCaptureSession.CaptureCallback {
         private String last;
         private Integer lastAf;
         private boolean steadyLogged;
@@ -444,7 +444,8 @@ final class CameraLink implements Closeable {
         @Override
         public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
-            if ((af == null ? lastAf != null : !af.equals(lastAf)) && afLogs++ < 60) {
+            if (s == session) afState = af;
+            if ((af == null ? lastAf != null : !af.equals(lastAf)) && afLogs++ < 400) {
                 lastAf = af;
                 android.util.Log.i("iDroid", "camera focus " + CameraRank.afStateName(af) + " mode="
                         + result.get(CaptureResult.CONTROL_AF_MODE) + " focusDistance="
@@ -694,8 +695,69 @@ final class CameraLink implements Closeable {
         int kind = action == android.view.MotionEvent.ACTION_DOWN ? 0 : action == android.view.MotionEvent.ACTION_UP ? 1
                 : action == android.view.MotionEvent.ACTION_MOVE ? 2 : 3;
         float w = screen.getWidth(), h = screen.getHeight(), x = e.getX(), y = e.getY();
-        if (tap.follow(kind, x, y, w, e.getEventTime())) handler.post(() -> meter(client, x, y, w, h));
+        if (kind == 0) {
+            dragX = x;
+            dragY = y;
+            dragBase = stops;
+            dragging = adjustable;
+        } else if (kind == 3) dragging = false;
+        if (kind == 2 && dragging && CameraTap.vertical(x - dragX, y - dragY, w)) {
+            stops = CameraTap.stops(dragBase, dragY, y, h);
+            handler.removeCallbacks(brightness);
+            handler.postDelayed(brightness, 40);  // the last of a run of moves
+        }
+        if (tap.follow(kind, x, y, w, e.getEventTime())) handler.post(() -> {
+            // Taps in quick succession would each start the scan again and none would end: the last one counts.
+            handler.removeCallbacks(nextTap);
+            nextTap = () -> meter(client, x, y, w, h);
+            handler.postDelayed(nextTap, CameraRank.tapWait(android.os.SystemClock.uptimeMillis(), lastMeter, TAP_GAP_MS));
+        });
     }
+
+    // UI thread only: a finger moved up or down after a tap changes the brightness, as beside an iPhone's focus frame.
+    private float dragX, dragY, dragBase;
+    private boolean dragging;
+    /** Stops brighter or darker than the camera's own choice, until the next tap. */
+    private volatile float stops;
+    /** A tap was taken as a focus point and its area still holds. */
+    private volatile boolean adjustable;
+
+    private void applyBrightness() {
+        if (session == null) return;
+        try {
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+            Log.i("iDroidCamera", "brightness " + stops + " stops");
+            if (metered == null) return;
+            handler.removeCallbacks(unmeter);
+            handler.postDelayed(unmeter, METER_MS);
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w("iDroidCamera", "brightness not set", e);
+        }
+    }
+
+    private int compensation() {
+        if (stops == 0) return 0;
+        try {
+            CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+            android.util.Range<Integer> range = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+            android.util.Rational step = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
+            return range == null || step == null ? 0
+                    : CameraTap.compensation(stops, step.floatValue(), range.getLower(), range.getUpper());
+        } catch (CameraAccessException | RuntimeException e) {
+            return 0;
+        }
+    }
+
+    // Camera handler only, all of these.
+    private static final long TAP_GAP_MS = 700, FOCUS_WAIT_MS = 700;
+    private Runnable nextTap = () -> { };
+    private ActiveLensLog lensLog;
+    private final Runnable brightness = this::applyBrightness;
+    private long lastMeter;
+    private Integer afState;
+    /** Photos asked for and not yet taken, and whether focus is held for them. */
+    private int shots;
+    private boolean focusLocked;
 
     private void meter(Client client, float x, float y, float w, float h) {
         if (current != client || activeClient != client || session == null || !maxQuality(activity)) return;
@@ -708,11 +770,14 @@ final class CameraLink implements Closeable {
             float[] point = CameraTap.point(x, y, w, h, mount == null ? -1 : mount, video);
             if (point == null || sensor == null) return;
             int[] a = CameraTap.area(point, sensor.left, sensor.top, sensor.width(), sensor.height());
+            stops = 0;
+            adjustable = true;
             metered = new MeteringRectangle[] {
                     new MeteringRectangle(a[0], a[1], a[2], a[3], MeteringRectangle.METERING_WEIGHT_MAX - 1)};
-            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), new ActiveLensLog(), handler);
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
             session.capture(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface(), CaptureRequest.CONTROL_AF_TRIGGER_START),
                     null, handler);
+            lastMeter = android.os.SystemClock.uptimeMillis();
             Log.i("iDroidCamera", "tap to focus: area " + java.util.Arrays.toString(a) + (video ? ", recording" : ""));
             handler.removeCallbacks(unmeter);
             handler.postDelayed(unmeter, METER_MS);
@@ -725,11 +790,12 @@ final class CameraLink implements Closeable {
 
     /** Back to continuous focus and the camera's own exposure. */
     private void endMetering() {
+        adjustable = false;
         if (metered == null) return;
         metered = null;
         if (session == null) return;
         try {
-            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), new ActiveLensLog(), handler);
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
         } catch (CameraAccessException | RuntimeException e) {
             Log.w("iDroidCamera", "continuous focus not restored", e);
         }
@@ -763,12 +829,15 @@ final class CameraLink implements Closeable {
             if (regions(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) > 0) {
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);
                 builder.set(CaptureRequest.CONTROL_AF_REGIONS, metered);
-                builder.set(CaptureRequest.CONTROL_AF_TRIGGER, trigger);
             }
             if (regions(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) > 0)
                 builder.set(CaptureRequest.CONTROL_AE_REGIONS, metered);
         }
-        if (template == CameraDevice.TEMPLATE_PREVIEW && maxQuality(activity)) {
+        int brighter = compensation();
+        if (brighter != 0) builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, brighter);
+        if (trigger != CaptureRequest.CONTROL_AF_TRIGGER_IDLE) builder.set(CaptureRequest.CONTROL_AF_TRIGGER, trigger);
+        // For a photo too: no exposure longer than a 30th of a second, or a moving hand blurs it in the dark.
+        if (maxQuality(activity)) {
             android.util.Range<Integer> fps = steadyFps();
             if (fps != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps);
         }
@@ -817,6 +886,7 @@ final class CameraLink implements Closeable {
                     return;
                 }
                 session = configured;
+                lensLog = new ActiveLensLog();
                 try {
                     ImageReader still = stillReader != null ? stillReader : reader;
                     boolean swap = copyRotation == 90 || copyRotation == 270;
@@ -832,7 +902,7 @@ final class CameraLink implements Closeable {
                     Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + reader.getWidth() + "x" +
                           reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation
                           + (zoomRatio == null ? "" : " zoom " + zoomRatio));
-                    configured.setRepeatingRequest(preview, new ActiveLensLog(), handler);
+                    configured.setRepeatingRequest(preview, lensLog, handler);
                     TorchLink.cameraStreaming(camera.getId(), torch);
                 } catch (CameraAccessException | IllegalStateException e) { lose(); }
                 catch (IOException e) { disconnect(client.socket); }
@@ -1054,7 +1124,43 @@ final class CameraLink implements Closeable {
     }
 
     private void captureStill(Client client) {
+        if (current != client || activeClient != client || session == null) return;
+        if (stillReader == null || !maxQuality(activity)) { captureStill(client, 2); return; }
+        shots++;
+        long now = android.os.SystemClock.uptimeMillis();
+        // Continuous focus is on its way: have it finish and stay there for the photo.
+        if (CameraRank.scanning(afState) && metered == null && !focusLocked && trigger(CaptureRequest.CONTROL_AF_TRIGGER_START))
+            focusLocked = true;
+        whenFocused(client, generation, now, now + FOCUS_WAIT_MS);
+    }
+
+    private void whenFocused(Client client, int opened, long asked, long until) {
+        if (opened != generation || current != client) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (CameraRank.scanning(afState) && now < until) {
+            handler.postDelayed(() -> whenFocused(client, opened, asked, until), 15);
+            return;
+        }
+        Log.i("iDroidCamera", "photo: focus " + CameraRank.afStateName(afState) + " after " + (now - asked) + " ms");
         captureStill(client, 2);
+    }
+
+    /** Lets continuous focus go on once the last photo asked for is taken. */
+    private void shotDone() {
+        if (shots > 0) shots--;
+        if (shots > 0 || !focusLocked) return;
+        focusLocked = false;
+        trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
+    }
+
+    private boolean trigger(int what) {
+        try {
+            session.capture(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface(), what), null, handler);
+            return true;
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w("iDroidCamera", "focus trigger " + what + " failed", e);
+            return false;
+        }
     }
 
     /** A photo that fails is taken again: cutting the connection freezes the iOS camera until it is reopened. */
@@ -1064,12 +1170,22 @@ final class CameraLink implements Closeable {
         try {
             CaptureRequest shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface());
             session.capture(shot, new CameraCaptureSession.CaptureCallback() {
+                @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult r) {
+                    if (s != session) return;
+                    Long exposure = r.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                    Log.i("iDroidCamera", "photo taken: exposure " + (exposure == null ? "?" : exposure / 100000 / 10.0) + " ms, ISO "
+                            + r.get(CaptureResult.SENSOR_SENSITIVITY) + " boost " + r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+                            + ", focus " + CameraRank.afStateName(r.get(CaptureResult.CONTROL_AF_STATE)) + " at "
+                            + r.get(CaptureResult.LENS_FOCUS_DISTANCE));
+                    shotDone();
+                }
                 @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest req,
                                                       CaptureFailure failure) {
                     if (paused || lost || s != session) return;
                     Log.w("iDroidCamera", "photo failed, reason " + failure.getReason() + ", tries left " + more);
-                    if (more > 0) captureStill(client, more - 1);
-                    else disconnect(client.socket);
+                    if (more > 0) { captureStill(client, more - 1); return; }
+                    shotDone();
+                    disconnect(client.socket);
                 }
             }, handler);
         } catch (CameraAccessException | IllegalStateException e) { lose(); }
@@ -1081,7 +1197,7 @@ final class CameraLink implements Closeable {
             if (torchOn != on) {
                 torchOn = on;
                 try {
-                    session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), new ActiveLensLog(), handler);
+                    session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
                 } catch (CameraAccessException | IllegalStateException e) {
                     releaseCamera();  // or the reopening would undo a later request
                     lose();
@@ -1113,7 +1229,15 @@ final class CameraLink implements Closeable {
         generation++;
         activeClient = null;
         metered = null;
+        afState = null;
+        stops = 0;
+        adjustable = false;
+        handler.removeCallbacks(brightness);
+        shots = 0;
+        focusLocked = false;
+        lastMeter = 0;
         handler.removeCallbacks(unmeter);
+        handler.removeCallbacks(nextTap);
         torchOn = false;
         TorchLink.cameraClosed(torch);
         if (session != null) { session.close(); session = null; }
