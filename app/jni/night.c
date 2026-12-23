@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MAX = 16, BANDS = 6, STRIPS = 48, TILE = 64, BLOCK = 8, BINS = 8, FULL = 32 };
+enum { MAX = 16, BANDS = 6, STRIPS = 48, TILE = 64, BLOCK = 8, BINS = 8, FULL = 32, LEVELS = 1020 };
 
 typedef struct { float x, y; } Vec;
 
@@ -32,6 +32,10 @@ struct Night {
   double base_ms[BINS], base_mean[BINS];
   uint8_t *out, *done;
   float colour;  // noise of the colours against that of the brightness
+  double target;  // average brightness wanted, or 0
+  int sw, sh;     // the picture at 1/16, for its light: brightness there is light_a * brightness + light_b
+  float *light_a, *light_b;
+  float curve[LEVELS + 1], gain[LEVELS + 1];
   float most;    // no more noise than this is believed: frames of different things differ by more than noise
 };
 
@@ -66,7 +70,7 @@ void night_free(Night* n) {
     free(n->frame[i]); free(n->quarter[i]); free(n->small[i]); free(n->field[i]);
     free(n->move[i]); free(n->weight[i]); free(n->ms[i]); free(n->mean[i]);
   }
-  free(n->out); free(n->done);
+  free(n->out); free(n->done); free(n->light_a); free(n->light_b);
   free(n);
 }
 int night_add(Night* n, const uint8_t* nv12, int64_t ts) {
@@ -488,6 +492,118 @@ static void finish(Night* n, int band) {
   }
 }
 
+void night_target(Night* n, double mean) { n->target = mean; }
+
+// The mean of the (2r+1)^2 around each point, as far as they lie inside. `tmp` is as large.
+static void around(const float* from, float* to, float* tmp, int w, int h, int r) {
+  for (int turn = 0; turn < 2; turn++) {
+    const float* p = turn ? tmp : from;
+    float* o = turn ? to : tmp;
+    int length = turn ? h : w, lines = turn ? w : h, step = turn ? w : 1, line = turn ? 1 : w;
+    for (int l = 0; l < lines; l++) {
+      double sum = 0;
+      int n = 0;
+      for (int i = 0; i < r && i < length; i++, n++) sum += p[l * line + i * step];
+      for (int i = 0; i < length; i++) {
+        if (i + r < length) { sum += p[l * line + (i + r) * step]; n++; }
+        if (i - r - 1 >= 0) { sum -= p[l * line + (i - r - 1) * step]; n--; }
+        o[l * line + i * step] = (float)(sum / n);
+      }
+    }
+  }
+}
+
+// Photos taken darker, to keep what lamps and sky would lose, are made as bright as the scene was seen: the light in the
+// picture goes along a curve that lifts the dark most and leaves white where it is, and the detail on it is kept. The light is
+// what remains of the picture without its detail but with its large edges, or there would be halos around them (He et al.,
+// "Guided Image Filtering", 2010, with the picture as its own guide). False when there is nothing to do.
+static int lighting(Night* n) {
+  const uint8_t* y = n->done;
+  int w = n->w, sw = n->sw = w / 16, sh = n->sh = n->h / 16, all = sw * sh, r = (sw < sh ? sw : sh) / 16;
+  float* v = malloc(sizeof(float) * all * 5);
+  n->light_a = malloc(sizeof(float) * all);
+  n->light_b = malloc(sizeof(float) * all);
+  if (!v || !n->light_a || !n->light_b) { free(v); return 0; }
+  float *square = v + all, *mean = v + 2 * all, *squares = v + 3 * all, *tmp = v + 4 * all;
+  int counts[256] = {0};
+  for (int k = 0; k < all; k++) {
+    int sum = 0;
+    for (int j = 0; j < 16; j++) {
+      const uint8_t* p = y + (size_t)(k / sw * 16 + j) * w + k % sw * 16;
+      for (int i = 0; i < 16; i++) sum += p[i];
+      counts[p[j]]++;
+    }
+    v[k] = sum / (256 * 255.0f);
+    square[k] = v[k] * v[k];
+  }
+  // 1 - (1 - v)^p: found by halving, as a larger p is always brighter.
+  double low = 1, high = 2.1, p = 1;
+  for (int turn = 0; turn < 12; turn++) {
+    double sum = 0;
+    p = (low + high) / 2;
+    for (int i = 0; i < 256; i++) sum += counts[i] * (1 - pow(1 - i / 255.0, p));
+    if (sum * 255 / (all * 16.0) < n->target) low = p; else high = p;
+  }
+  if (p < 1.03) { free(v); return 0; }
+  for (int i = 0; i <= LEVELS; i++) {
+    double b = (i ? i : 0.5) / LEVELS, f = 1 - pow(1 - b, p);
+    n->curve[i] = i ? (float)(255 * f) : 0;
+    n->gain[i] = (float)(f / b);
+  }
+  around(v, mean, tmp, sw, sh, r);
+  around(square, squares, tmp, sw, sh, r);
+  for (int k = 0; k < all; k++) {
+    float spread = squares[k] - mean[k] * mean[k];
+    if (spread < 0) spread = 0;
+    square[k] = spread / (spread + 0.005f);
+    v[k] = (1 - square[k]) * mean[k];
+  }
+  around(square, n->light_a, tmp, sw, sh, r);
+  around(v, n->light_b, tmp, sw, sh, r);
+  free(v);
+  return 1;
+}
+
+static void lit(Night* n, int band) {
+  int w = n->w, sw = n->sw, sh = n->sh;
+  float *a = malloc(sizeof(float) * (sw + 2) * 2), *b = a + sw + 2;
+  if (!a) return;
+  for (int y = n->bh * band / STRIPS * BLOCK; y < n->bh * (band + 1) / STRIPS * BLOCK; y++) {
+    float at = (y - 7.5f) / 16;
+    at = at < 0 ? 0 : at > sh - 1 ? sh - 1 : at;
+    int k = (int)at < sh - 2 ? (int)at : sh - 2;
+    float f = at - k;
+    for (int i = 0; i < sw; i++) {
+      int e = k * sw + i;
+      a[i + 1] = n->light_a[e] + f * (n->light_a[e + sw] - n->light_a[e]);
+      b[i + 1] = LEVELS * (n->light_b[e] + f * (n->light_b[e + sw] - n->light_b[e]));
+    }
+    a[0] = a[1]; b[0] = b[1]; a[sw + 1] = a[sw]; b[sw + 1] = b[sw];
+    uint8_t *row = n->done + (size_t)y * w, *c = y % 2 ? NULL : n->done + (size_t)w * n->h + (size_t)y / 2 * w;
+    for (int x = 0; x < w; x++) {
+      int i = (x + 8) / 16;
+      float g = ((x + 8) % 16 + 0.5f) / 16, v = row[x];
+      float light = (a[i] + g * (a[i + 1] - a[i])) * v * (LEVELS / 255.0f) + b[i] + g * (b[i + 1] - b[i]);
+      int l = light < 0 ? 0 : light > LEVELS ? LEVELS : (int)(light + 0.5f);
+      float gain = n->gain[l], o = n->curve[l] + (v - l * (255.0f / LEVELS)) * gain + 0.5f;
+      row[x] = (uint8_t)(o < 0 ? 0 : o > 255 ? 255 : o);
+      if (c && x % 2 == 0) for (int e = 0; e < 2; e++) {
+        float q = 128.5f + (c[x + e] - 128) * gain;
+        c[x + e] = (uint8_t)(q < 0 ? 0 : q > 255 ? 255 : q);
+      }
+    }
+  }
+  free(a);
+}
+static const uint8_t* brighten(Night* n, NightStats* st) {
+  st->lift = 1;
+  if (n->target > 0 && lighting(n)) {
+    spread(n, lit, STRIPS);
+    st->lift = n->gain[0];
+  }
+  return n->done;
+}
+
 const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* st) {
   memset(st, 0, sizeof *st);
   if (!n->count) return NULL;
@@ -508,7 +624,12 @@ const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* st) {
     n->mean[i] = calloc(all, sizeof(float));
     ok = n->quarter[i] && n->small[i] && n->field[i] && n->move[i] && n->weight[i] && n->ms[i] && n->mean[i];
   }
-  if (n->count == 1 || !ok) return n->frame[0];
+  st->lift = 1;
+  if (n->count == 1 || !ok) {
+    if (!n->done) return n->frame[0];
+    memcpy(n->done, n->frame[0], (size_t)n->w * n->h * 3 / 2);
+    return brighten(n, st);
+  }
   spread(n, prepare, n->count);
   n->ref = 0;
   // Sooner is better, unless a later one is clearly sharper: the moment pressed is the one wanted.
@@ -557,5 +678,5 @@ const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* st) {
   st->kept = kept / (n->count - 1);
   st->reference = n->ref;
   *ts = n->ts[n->ref];
-  return n->done;
+  return brighten(n, st);
 }

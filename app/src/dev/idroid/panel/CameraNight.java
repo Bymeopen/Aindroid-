@@ -31,16 +31,16 @@ final class CameraNight {
         return true;
     }
 
-    /** Puts the merged photo at `at`; the time of the photo it is based on, or 0 if there is none. */
-    synchronized long merge(byte[] into, int at) {
+    /** Puts the merged photo at `at`, made as bright on average as `target` if that is not 0; the time of the photo it is based on, or 0 if there is none. */
+    synchronized long merge(byte[] into, int at, double target) {
         if (handle == 0 || count == 0 || at < 0 || into.length - at < size) return 0;
         long start = System.nanoTime();
         double[] v = new double[22];
-        long ts = merge(handle, into, at, size, v);
+        long ts = merge(handle, into, at, size, target, v);
         StringBuilder sharp = new StringBuilder();
         for (int i = 0; i < count && i < 16; i++) sharp.append(String.format(Locale.ROOT, " %.2f", v[6 + i]));
         android.util.Log.i("iDroidCamera", String.format(Locale.ROOT, "night photo: %d of %d taken, based on %.0f, %.0f used (%.0f%% of them), noise %.1f, moved %.0f px,"
-                + " sharpness%s, merged in %d ms", count, limit, v[0], v[1], v[2] * 100, v[3], v[4], sharp, (System.nanoTime() - start) / 1_000_000));
+                + " sharpness%s, dark parts lifted %.2f (to a mean of %.0f), merged in %d ms", count, limit, v[0], v[1], v[2] * 100, v[3], v[4], sharp, v[5], target, (System.nanoTime() - start) / 1_000_000));
         return ts;
     }
 
@@ -52,5 +52,5 @@ final class CameraNight {
     private static native long create(int w, int h, int frames);
     private static native void destroy(long handle);
     private static native boolean add(long handle, byte[] src, int at, long timestamp);
-    private static native long merge(long handle, byte[] dst, int at, int size, double[] stats);
+    private static native long merge(long handle, byte[] dst, int at, int size, double target, double[] stats);
 }

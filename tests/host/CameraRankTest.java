@@ -54,6 +54,14 @@ public class CameraRankTest {
         e = CameraRank.nightExposure(791, 100, 30_000_000L, 0, 64, 4079, 25950, 1_000_000_000L);
         eq("darkened on purpose", true, e[0] == 30_000_000L && e[1] == 791);
         eq("held still", 50_000_000L, CameraRank.still(60));
+        eq("no white: all the light", 1.0, CameraRank.dimmed(0.001, 50, 100));
+        eq("a lamp", 0.5, CameraRank.dimmed(0.01, 800, 100));
+        eq("a bright sky", 0.35, CameraRank.dimmed(0.1, 50, 100));
+        eq("boost goes first", "[10000000, 800, 100]", java.util.Arrays.toString(CameraRank.dim(new long[] {10_000_000, 800, 200}, 0.5, 64, 25950)));
+        eq("then ISO", "[10000000, 400, 100]", java.util.Arrays.toString(CameraRank.dim(new long[] {10_000_000, 800, 100}, 0.5, 64, 25950)));
+        eq("then time", "[500000, 64, 100]", java.util.Arrays.toString(CameraRank.dim(new long[] {1_000_000, 64, 100}, 0.5, 64, 25950)));
+        eq("as bright as seen", 90L, Math.round(CameraRank.brightness(90, 1)));
+        eq("a bright scene stays so", 180L, Math.round(CameraRank.brightness(180, 2)));
         eq("a moving hand", 10_000_000L, CameraRank.still(500));
         e = CameraRank.nightExposure(2400, 100, 20_000_000L, 90, 64, 4079, 25950, 1_000_000_000L, 20_000_000L);
         eq("shorter when the hand moves", true, e[0] == 20_000_000L && e[1] == 2400);

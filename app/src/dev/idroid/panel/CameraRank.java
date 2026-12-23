@@ -75,6 +75,25 @@ final class CameraRank {
         return nightExposure(iso, boost, exposure, mean, minIso, maxIso, minTime, maxTime, 50_000_000);
     }
 
+    /**
+     * How much of the light to take the photos with, 1 for all: with less, lamps and sky keep what would be plain white, and
+     * merging makes up for the noise. `white`: the share of the preview that is as bright as it gets.
+     */
+    static double dimmed(double white, Integer iso, Integer boost) {
+        return white < 0.004 ? 1 : white > 0.03 && photos(iso, boost) < 2 ? 0.35 : 0.5;
+    }
+
+    /** {time, ISO, boost} for that share of the light: less boost first, then ISO, and only then less time (lamps flicker). */
+    static long[] dim(long[] all, double share, int minIso, long minTime) {
+        double light = (double) all[0] * all[1] * all[2] * share;
+        long boost = Math.max(100, Math.min(all[2], Math.round(light / all[0] / all[1])));
+        long iso = Math.max(minIso, Math.min(all[1], Math.round(light / all[0] / boost)));
+        return new long[] {Math.max(minTime, Math.min(all[0], Math.round(light / iso / boost))), iso, boost};
+    }
+
+    /** What the photo's mean brightness has to be, for one that was to get `more` times the light of the preview. */
+    static double brightness(double mean, double more) { return Math.min(Math.max(mean, 125), mean * Math.pow(more, 1 / 2.2)); }
+
     /** The longest exposure that a moving hand does not smear, of `smear` pixels a second; the lens steadies some of it. */
     static long still(double smear) { return smear <= 0 ? 50_000_000 : (long) Math.min(50_000_000, 5 / smear * 1e9); }
 

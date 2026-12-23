@@ -834,6 +834,7 @@ final class CameraLink implements Closeable {
         final Client client;
         final long asked = android.os.SystemClock.uptimeMillis();
         float zoom = 1;
+        double target;
         int expected, got, waiting;  // waiting: photos asked for meanwhile
         boolean merging;
         Runnable late;
@@ -851,7 +852,9 @@ final class CameraLink implements Closeable {
             night.waiting++;
             return true;
         }
-        int n = CameraRank.photos(iso, boost);
+        // Exposure that was set by hand, or made darker on purpose, stays.
+        double share = stops < 0 || torchOn ? 1 : CameraRank.dimmed(white, iso, boost);
+        int n = Math.max(CameraRank.photos(iso, boost), share < 1 ? 5 : 1);
         if (n < 2 || client.controls.manual() || plainOut > 0 || nightReady == null || current != client || activeClient != client || session == null || stillReader == null
                 || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraNight.ENABLED, true)) return false;
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
@@ -875,6 +878,7 @@ final class CameraLink implements Closeable {
             CaptureRequest shot;
             inBurst = true;
             manual = nightExposure();
+            made.target = darker(share);
             try { shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface()); }
             catch (CameraAccessException | RuntimeException e) { merge.close(); throw e; }
             finally { inBurst = false; }
@@ -914,9 +918,25 @@ final class CameraLink implements Closeable {
         if (torchOn || isos == null || times == null
                 || !offers(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
                 || !offers(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, CaptureRequest.CONTROL_AE_MODE_OFF)) return null;
+        // In good light the camera's own exposure is right, and its short times are too.
+        if (CameraRank.photos(iso, boost) < 2)
+            return iso == null || exposure == null ? null : new long[] {exposure, iso, boost == null || boost <= 0 ? 100 : boost};
         return CameraRank.nightExposure(iso, boost, exposure, stops < 0 ? 0 : mean, isos.getLower(), isos.getUpper(), times.getLower(), times.getUpper(),
                 CameraRank.still(steady == null || stillReader == null ? 0 : steady.smear(stillReader.getWidth())),
                 boosts == null || boost == null ? 100 : Math.min(300, boosts.getUpper()));
+    }
+
+    /** Takes the burst with that share of the light; the brightness it has to be given back, or 0 for none. */
+    private double darker(double share) throws CameraAccessException {
+        if (share >= 1 || manual == null || iso == null || exposure == null || exposure <= 0 || mean <= 0) return 0;
+        CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+        android.util.Range<Integer> isos = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+        android.util.Range<Long> times = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+        double seen = (double) exposure * iso * (boost == null || boost <= 0 ? 100 : boost);
+        double target = CameraRank.brightness(mean, (double) manual[0] * manual[1] * manual[2] / seen);
+        manual = CameraRank.dim(manual, share, isos.getLower(), times.getLower());
+        Log.i("iDroidCamera", String.format(java.util.Locale.ROOT, "photo with range: %.1f%% white, %.2f of the light, to be %.0f bright", white * 100, share, target));
+        return target;
     }
 
     /** All frames of the burst are in, or no more will come. */
@@ -1535,14 +1555,22 @@ final class CameraLink implements Closeable {
         configureSession(client);
     }
 
-    /** Average brightness, from some thousand points. */
-    private static double mean(Image.Plane y, int width, int height) {
+    /** The share of the stream that is as good as white. */
+    private double white;
+
+    /** Average brightness and that share, from some thousand points. */
+    private void measure(Image.Plane y, int width, int height) {
         ByteBuffer b = y.getBuffer();
-        int base = b.position(), row = y.getRowStride(), pixel = y.getPixelStride(), n = 0;
+        int base = b.position(), row = y.getRowStride(), pixel = y.getPixelStride(), n = 0, full = 0;
         long sum = 0;
-        for (int j = height / 80; j < height; j += height / 40)
-            for (int i = width / 80; i < width; i += width / 40, n++) sum += b.get(base + j * row + i * pixel) & 255;
-        return n == 0 ? 0 : (double) sum / n;
+        for (int j = height / 160; j < height; j += height / 80)
+            for (int i = width / 160; i < width; i += width / 80, n++) {
+                int v = b.get(base + j * row + i * pixel) & 255;
+                sum += v;
+                if (v >= 245) full++;
+            }
+        mean = n == 0 ? 0 : (double) sum / n;
+        white = n == 0 ? 0 : (double) full / n;
     }
 
     private ImageReader makeReader(Client client, OutputStream out, Size size, int tag) {
@@ -1622,7 +1650,7 @@ final class CameraLink implements Closeable {
                 new Thread(() -> {
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND);  // the merge's own threads inherit it
                     long ts = 0;
-                    try { ts = n.merge.merge(frame, payload); }
+                    try { ts = n.merge.merge(frame, payload, n.target); }
                     finally {
                         n.merge.close();
                         long at = ts;
@@ -1649,7 +1677,7 @@ final class CameraLink implements Closeable {
                 try (Image image = next) {
                     retries = errors = 0;
                     header.putLong(start + 1, image.getTimestamp());
-                    if (tag == 0 && ++counted % 8 == 0) mean = mean(image.getPlanes()[0], width, height);
+                    if (tag == 0 && ++counted % 8 == 0) measure(image.getPlanes()[0], width, height);
                     Boolean drawn = steadier == null ? null : steadier.frame(image.getPlanes(), into, payload, image.getTimestamp());
                     if (drawn == null) {
                         copy(image, steadier == null ? into : steadier.scratch(), steadier == null ? payload : 0);

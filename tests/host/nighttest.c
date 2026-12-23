@@ -79,7 +79,7 @@ static NightStats run(const char* name, const Shot* shots, int count, double noi
   return st;
 }
 
-// An argument picks one of the seven cases.
+// An argument picks one of the eight cases.
 int main(int argc, char** argv) {
   int only = argc > 1 ? atoi(argv[1]) : -1;
   NightStats st;
@@ -156,6 +156,40 @@ int main(int argc, char** argv) {
   printf("colour edge: %.1f inside, %.1f outside\n", in, outside);
   check(in > 170 && outside < 136, "a colour stays within its edge", in - outside);
   night_free(n);
+  free(f);
+  }
+  if (only < 0 || only == 7) {
+  // Taken darker: a dark room with fine stripes, and a bright window with stripes of its own, that has to keep them.
+  W = 2048; H = 1536;
+  size_t size = (size_t)W * H * 3 / 2;
+  uint8_t* f = malloc(size);
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+    int window = x > 1200 && x < 1800 && y > 300 && y < 1000;
+    f[y * W + x] = (uint8_t)((window ? 215 : 45) + ((x / 6) % 2 ? 6 : -6));
+  }
+  for (size_t i = (size_t)W * H; i < size; i++) f[i] = i % 2 ? 118 : 138;
+  for (int count = 1; count <= 4; count += 3) {
+    Night* n = night_new(W, H, count);
+    for (int i = 0; i < count; i++) night_add(n, f, i);
+    night_target(n, 100);
+    int64_t ts;
+    const uint8_t* out = night_merge(n, &ts, &st);
+    double all = 0, room[2] = {0}, window[2] = {0}, near = 0;
+    for (size_t i = 0; i < (size_t)W * H; i++) all += out[i];
+    for (int x = 0; x < 240; x++) { room[(x + 300) / 6 % 2] += out[700 * W + 300 + x] / 120.0; window[(x + 1380) / 6 % 2] += out[640 * W + 1380 + x] / 120.0; }
+    for (int x = 1158; x < 1194; x++) near += out[640 * W + x] / 36.0;
+    all /= (double)W * H;
+    double dark = (room[0] + room[1]) / 2, bright = (window[0] + window[1]) / 2;
+    printf("range, %d: mean %.1f, room %.1f +-%.1f, window %.1f +-%.1f, beside it %.1f, lift %.2f, colour %d\n", count, all, dark, (room[1] - room[0]) / 2,
+           bright, (window[1] - window[0]) / 2, near, st.lift, out[(size_t)W * H + (size_t)300 * W + 300]);
+    check(fabs(all - 100) < 5, "as bright as asked", all);
+    check(dark > 60 && bright > dark + 60 && bright < 250, "lifted, in order", dark);
+    check((room[1] - room[0]) / 2 > 7, "detail in the dark lifted with it", room[1] - room[0]);
+    check((window[1] - window[0]) / 2 > 4, "detail in the light kept", window[1] - window[0]);
+    check(fabs(near - dark) < 12, "no halo", near - dark);
+    check(out[(size_t)W * H + (size_t)300 * W + 300] > 141, "colours lifted too", out[(size_t)W * H + (size_t)300 * W + 300]);
+    night_free(n);
+  }
   free(f);
   }
   puts(fails ? "nighttest: FAILED" : "nighttest: all passed");

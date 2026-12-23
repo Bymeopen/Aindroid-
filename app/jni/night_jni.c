@@ -26,14 +26,15 @@ JNIEXPORT jboolean FN(add)(JNIEnv* e, jclass type, jlong n, jbyteArray src, jint
 }
 
 // Works on memory of its own: holding Java's for so long would stop the app's other threads.
-JNIEXPORT jlong FN(merge)(JNIEnv* e, jclass type, jlong n, jbyteArray dst, jint at, jint size, jdoubleArray into) {
+JNIEXPORT jlong FN(merge)(JNIEnv* e, jclass type, jlong n, jbyteArray dst, jint at, jint size, jdouble target, jdoubleArray into) {
   (void)type;
   NightStats s;
   int64_t ts = 0;
+  night_target((Night*)(intptr_t)n, target);
   const uint8_t* out = night_merge((Night*)(intptr_t)n, &ts, &s);
   if (!out) return 0;
   (*e)->SetByteArrayRegion(e, dst, at, size, (const jbyte*)out);
-  double v[6 + 16] = {s.reference, s.used, s.kept, s.noise, s.shift, 0};
+  double v[6 + 16] = {s.reference, s.used, s.kept, s.noise, s.shift, s.lift};
   for (int i = 0; i < 16; i++) v[6 + i] = s.sharp[i];
   if ((*e)->GetArrayLength(e, into) == 6 + 16) (*e)->SetDoubleArrayRegion(e, into, 0, 6 + 16, v);
   return ts;
