@@ -15,8 +15,14 @@ permissions:
 
 jobs:
   camera:
-    runs-on: macos-15
-    timeout-minutes: 15
+    # Hosted macOS runners are scarce: try several images, any one's build will do. The timeout also counts the
+    # time a job waits for a runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
@@ -33,5 +39,5 @@ jobs:
           shasum -a 256 build/camera/ISP.mediacapture
       - uses: actions/upload-artifact@v4
         with:
-          name: ISP.mediacapture
+          name: ISP.mediacapture-${{ matrix.os }}
           path: build/camera/ISP.mediacapture
