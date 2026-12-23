@@ -76,6 +76,9 @@ struct StreamState {
   bool hasPumpThread;
 };
 
+static void report_asked(struct StreamState *state, const char *kind,
+                         CFStringRef k);
+
 static uint64_t torch_now_ns(void) {
   struct timespec ts;
   if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
@@ -380,23 +383,20 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
       CFRelease(fmt);
     }
   }
+  if (!*out) report_asked(state, "stream", k);
   return *out ? 0 : -12784;
 }
-/* Debug channel to the app (message code 9): the name and value of every property iOS sets on a stream that this
-   provider does not handle itself, so that tap to focus and exposure can be mapped to Camera2. A message is
-   9, a 16-bit length, then UTF-8 text (at most 500 bytes). At most 600 per process; never blocks. */
+/* Debug channel to the app (message code 9): a line of text for the app's log. It reports what iOS sets on a
+   stream or the device and which properties it asks for that this provider does not have, so that tap to focus and
+   exposure can be mapped to Camera2. A message is 9, a 16-bit length, then UTF-8 text (at most 500 bytes). At most
+   800 per process; never blocks. */
 static volatile uint32_t g_reportedProperties;
-static void report_property(struct StreamState *state, CFStringRef k,
-                            CFTypeRef v) {
-  if (g_reportedProperties >= 600 || !state->lockInit) return;
+static void report_text(struct StreamState *state, NSString *text) {
+  if (g_reportedProperties >= 800 || !state->lockInit) return;
   pthread_mutex_lock(&state->lock);
   int fd = state->control ? state->control - 1 : -1;
   pthread_mutex_unlock(&state->lock);
   if (fd < 0) return;
-  CFStringRef d = v ? CFCopyDescription(v) : NULL;
-  NSString *text = [NSString stringWithFormat:@"%@ = %@", (NSString *)k,
-                                              d ? (NSString *)d : @"(null)"];
-  if (d) CFRelease(d);
   text = [text stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
   NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
   size_t n = bytes.length > 500 ? 500 : bytes.length;
@@ -410,7 +410,29 @@ static void report_property(struct StreamState *state, CFStringRef k,
   do {
     w = send(fd, msg, 3 + n, MSG_DONTWAIT);
   } while (w < 0 && errno == EINTR);
-  if (w != (ssize_t)(3 + n)) g_reportedProperties = 600; /* stop at the first short write */
+  if (w != (ssize_t)(3 + n)) g_reportedProperties = 800; /* stop at the first short write */
+}
+static NSString *describe_value(CFTypeRef v) {
+  CFStringRef d = v ? CFCopyDescription(v) : NULL;
+  NSString *text = d ? [NSString stringWithString:(NSString *)d] : @"(null)";
+  if (d) CFRelease(d);
+  return text;
+}
+static void report_property(struct StreamState *state, const char *kind,
+                            CFStringRef k, CFTypeRef v) {
+  report_text(state, [NSString stringWithFormat:@"%s %@ = %@", kind,
+                                                (NSString *)k, describe_value(v)]);
+}
+/* Each key iOS asks for that is not available is reported once. */
+static void report_asked(struct StreamState *state, const char *kind,
+                         CFStringRef k) {
+  static NSMutableSet *seen;
+  @synchronized([NSProcessInfo class]) {
+    if (!seen) seen = [[NSMutableSet alloc] init];
+    if ([seen containsObject:(NSString *)k] || seen.count >= 200) return;
+    [seen addObject:(NSString *)k];
+  }
+  report_text(state, [NSString stringWithFormat:@"%s asked %@", kind, (NSString *)k]);
 }
 
 static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
@@ -436,7 +458,7 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   if (!CFEqual(k, CFSTR("VideoOutputsEnabled")) &&
       !CFEqual(k, CFSTR("VideoOutputHandlers")) &&
       !CFEqual(k, CFSTR("VideoOutputConfigurations")))
-    report_property(state, k, v);
+    report_property(state, "set", k, v);
   id old = nil;
   pthread_mutex_lock(&state->lock);
   if (!state->properties)
@@ -756,6 +778,14 @@ static int start_stream(CFTypeRef stream) {
   state->hasPumpThread = false;
   CFRetain(stream);
   pthread_mutex_unlock(&state->lock);
+  {
+    // What iOS set before the control socket existed.
+    NSDictionary *before = [state->properties copy];
+    for (NSString *key in before)
+      if (![key hasPrefix:@"VideoOutput"])
+        report_property(state, "preset", (CFStringRef)key, (CFTypeRef)before[key]);
+    [before release];
+  }
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
                  ^{
                    pump(stream, fd, session, port);
@@ -797,6 +827,17 @@ static const struct Base stream_base = {.version = 1,
                                         .set = set,
                                         .invalidate = stop_stream};
 static const struct Table stream_table = {NULL, &stream_base, &stream_methods};
+static struct StreamState *first_stream_state(CFTypeRef dev) {
+  CFArrayRef arr = *(CFArrayRef *)CMBaseObjectGetDerivedStorage(dev);
+  if (!arr || CFArrayGetCount(arr) < 1) return NULL;
+  return CMBaseObjectGetDerivedStorage(CFArrayGetValueAtIndex(arr, 0));
+}
+/* The device takes no property writes, as before; they are reported for the app's log. */
+static int device_set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
+  struct StreamState *state = first_stream_state(o);
+  if (state) report_property(state, "device set", k, v);
+  return -12784;
+}
 static int device_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
                        CFTypeRef *out) {
   (void)a;
@@ -810,6 +851,10 @@ static int device_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     *out = CFRetain(CMClockGetHostTimeClock());
   else if (CFEqual(k, CFSTR("StreamArray")))
     *out = CFRetain(*(CFArrayRef *)CMBaseObjectGetDerivedStorage(o));
+  if (!*out) {
+    struct StreamState *state = first_stream_state(o);
+    if (state) report_asked(state, "device", k);
+  }
   return *out ? 0 : -12784;
 }
 static void dispose(CFTypeRef dev) {
@@ -820,6 +865,7 @@ static void dispose(CFTypeRef dev) {
 static const struct Base dev_base = {.version = 1,
                                      .storage = sizeof(CFArrayRef),
                                      .copy = device_copy,
+                                     .set = device_set,
                                      .invalidate = stop,
                                      .finalize = dispose};
 static const struct Table dev_table = {NULL, &dev_base, device_methods};
