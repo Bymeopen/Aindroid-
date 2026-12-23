@@ -126,14 +126,6 @@ final class OrientationLockSyncState {
         return hasPendingPush && !restoringLock ? MODE_FOLLOW_ANDROID : MODE_LOCKED_CURRENT;
     }
 
-    boolean androidLocked() {
-        return androidLocked;
-    }
-
-    boolean effectiveLocked() {
-        return effectiveLocked;
-    }
-
     boolean hasPendingPush() {
         return hasPendingPush;
     }

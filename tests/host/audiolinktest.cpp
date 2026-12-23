@@ -18,7 +18,6 @@
 #include "../../kernel/hostlink.h"
 
 namespace idroid {
-namespace identity { bool mac() { return false; } }
 void logf(const char*, ...) {}
 
 // Join the link thread in the test instead of detaching it.

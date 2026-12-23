@@ -180,10 +180,7 @@ def extract(archive, members, root, out):
         except OSError as error:
             fail("cannot read the output directory: " + (error.strerror or str(error)))
         fail("output path is not a directory: " + out)
-    staged = os.path.join(out, "Payload")
-    if os.path.lexists(staged):
-        fail("output directory already holds Payload: " + out)
-    os.mkdir(staged)
+    os.mkdir(os.path.join(out, "Payload"))
     links = []
     for name, info in members.items():
         dest = os.path.join(out, name)

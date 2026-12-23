@@ -5,12 +5,12 @@ package dev.idroid.panel;
 final class PhoneDisplay {
     static final String PREFS = "phone-display", WIDTH = "points", SCALE = "scale";
     static final String PIXEL_PERFECT = "pixel-perfect";
-    static final int AUTO = -1, IPHONE_14 = -2;
+    static final int AUTO = -1;
     // 360 pt at 3x is 1080 pixels wide: on the many 1080 x 2340 (19.5:9) phones, such as the
     // Galaxy A56, the tall-screen height below makes it exactly the panel's resolution, so iOS
     // draws no more pixels than the screen has. kernel/identity.cpp accepts the same widths.
     static final int[] WIDTHS = {320, 346, 360, 390, 406, 460, 520};
-    private final int shortSide, longSide, usableHeight;
+    private final int shortSide, longSide;
     final int requestedWidth, points, quality, scale, width, height;
 
     PhoneDisplay(int requested, int quality) {
@@ -22,24 +22,11 @@ final class PhoneDisplay {
     }
 
     PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide) {
-        this(requested, quality, saving, shortSide, longSide, 0);
-    }
-
-    PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide, int navigation) {
         this.shortSide = shortSide;
         this.longSide = longSide;
-        // Keep Auto's width tied to the physical panel. Only the tall-screen extension
-        // uses the room left by MainActivity.aboveNavigationBar, down to the stock aspect.
-        usableHeight = phoneAspect(shortSide, longSide) && navigation > 0 && navigation < longSide
-                ? longSide - navigation : longSide;
         this.quality = quality == AUTO || quality == 2 ? quality : 3;
         scale = this.quality == AUTO ? (saving ? 2 : 3) : this.quality;
-        if (requested == IPHONE_14) {
-            // Some apps estimate keyboard height from a table of known screen sizes.
-            // A 390 pt width alone can still be taller than the iPhone 14 (#3834).
-            requestedWidth = IPHONE_14;
-            points = 390;
-        } else if (requested == AUTO) {
+        if (requested == AUTO) {
             requestedWidth = AUTO;
             points = autoPoints(shortSide, longSide, scale);
         } else {
@@ -52,9 +39,9 @@ final class PhoneDisplay {
         // Round in points first so both backing scales have the same layout and even pixels.
         // Extend the iPhone layout on tall phones, up to 21:9. Keep the stock
         // layout on tablets, foldable inner displays and unusually long screens.
-        float ratio = shortSide > 0 ? (float) usableHeight / shortSide : 0;
+        float ratio = shortSide > 0 ? (float) longSide / shortSide : 0;
         if (ratio < 844f / 390 || ratio > 21f / 9) ratio = 844f / 390;
-        height = (requested == IPHONE_14 ? 844 : 2 * Math.round(points * ratio / 2)) * scale;
+        height = 2 * Math.round(points * ratio / 2) * scale;
     }
 
     /** How an Auto width choice relates to the host panel's physical dimensions. */
@@ -85,18 +72,6 @@ final class PhoneDisplay {
 
     String spec() { return mode() + "@" + scale; }
 
-    /** Below the stock aspect the kernel cannot reduce the guest height any further.
-     * Fill a remaining seam of at most one stock point per side above the navigation bar. */
-    static boolean navigationSeam(int width, int height, float fittedWidth) {
-        return width > 0 && height > width && height < width * (844f / 390)
-                && fittedWidth < width && (width - fittedWidth) * 0.5f <= width / 390f;
-    }
-
-    /** View pixels to drawing pixels on one axis, including a surface still at its old size. */
-    static float surfaceScale(int view, int surface) {
-        return view > 0 && surface > 0 && view != surface ? (float) surface / view : 1f;
-    }
-
     /** Snap an initial contact at the host rim to the corresponding edge of a 1:1 frame. */
     static float snapToHostRim(float y, int hostHeight, float top, float bottom, float band) {
         if (y >= hostHeight - band) return bottom;
@@ -104,13 +79,10 @@ final class PhoneDisplay {
         return y;
     }
 
-    private static final class Args {
-        boolean panel, display;
-        String spec;
-    }
-
-    private static Args scan(java.util.List<String> args) {
-        Args found = new Args();
+    PhoneDisplay effective(java.util.List<String> args) {
+        boolean panel = false;
+        boolean seen = false;
+        String spec = null;
         // Read options as kernel/main.cpp does: up to the guest executable, each with its
         // values. A value that looks like an option (--only --panel) is not one.
         for (int i = 0; i < args.size(); ) {
@@ -127,32 +99,18 @@ final class PhoneDisplay {
                 continue;
             }
             String value = args.get(i++);
-            if ("--panel".equals(option)) found.panel = true;
+            if ("--panel".equals(option)) panel = true;
             else if ("--phone-display".equals(option)) {
-                found.display = true;
-                found.spec = value;
+                seen = true;
+                spec = value;
             }
         }
-        return found;
-    }
-
-    /** Whether args carries a real --phone-display option before the guest executable. */
-    static boolean overrides(java.util.List<String> args) {
-        return scan(args).display;
-    }
-
-    PhoneDisplay effective(java.util.List<String> args) {
-        Args found = scan(args);
-        if (!found.display) return found.panel ? null : standard() ? null : this;
+        if (!seen) return panel ? null : standard() ? null : this;
         for (int w : WIDTHS) for (int s = 2; s <= 3; s++) {
             PhoneDisplay candidate = new PhoneDisplay(w, s);
-            if (candidate.spec().equals(found.spec)) return candidate;
+            if (candidate.spec().equals(spec)) return candidate;
             candidate = new PhoneDisplay(w, s, false, shortSide, longSide);
-            if (candidate.spec().equals(found.spec)) return candidate;
-            if (usableHeight != longSide) {
-                candidate = new PhoneDisplay(w, s, false, shortSide, longSide, longSide - usableHeight);
-                if (candidate.spec().equals(found.spec)) return candidate;
-            }
+            if (candidate.spec().equals(spec)) return candidate;
         }
         throw new IllegalArgumentException("Invalid --phone-display");
     }
@@ -168,19 +126,18 @@ final class PhoneDisplay {
 
     boolean standard() { return width == 1170 && height == 2532; }
 
-    /** Whether the iPhone's resolution matches the available portrait area. */
-    boolean nativeFit() { return shortSide > 0 && width == shortSide && height == usableHeight; }
+    /** Whether the iPhone's resolution is the host panel's, in portrait (the view may still scale it). */
+    boolean nativeFit() { return shortSide > 0 && width == shortSide && height == longSide; }
 
     /**
      * Classifies how an Auto width relates to the host panel: exact 1:1 native fit, fitting inside
-     * the available portrait area, falling back to the smallest supported width (320 pt) because no
+     * both physical dimensions, falling back to the smallest supported width (320 pt) because no
      * supported width fits a phone panel at the chosen scale, or falling back to stock 390 pt for
-     * unknown or non-phone aspect panels. The generic fallback also covers a stock aspect
-     * taller than the available area above the navigation bar.
+     * unknown or non-phone aspect panels.
      */
     AutoFit autoFit() {
         if (nativeFit()) return AutoFit.NATIVE;
-        if (shortSide > 0 && usableHeight > 0 && width <= shortSide && height <= usableHeight) {
+        if (shortSide > 0 && longSide > 0 && width <= shortSide && height <= longSide) {
             return AutoFit.FITS;
         }
         if (phoneAspect(shortSide, longSide) && points == WIDTHS[0]) {

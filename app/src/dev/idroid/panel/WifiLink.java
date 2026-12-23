@@ -34,7 +34,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,8 +52,6 @@ final class WifiLink {
     private static final int CMD_MAGIC = 0x43574449;   // 'IDWC'
 
     private static final int CMD_SCAN = 1;
-    private static final int CMD_LEAVE_CARPLAY = 2;
-    private static final int CMD_APPROVE_CARPLAY = 3;
 
     private static final int MAX_SCAN_RESULTS = 64;
     private static final int MAX_SCAN_IE_BYTES = 512;
@@ -76,22 +73,19 @@ final class WifiLink {
         LinkProperties props;
     }
 
-    private static volatile WifiLink instance;
+    private static WifiLink instance;
 
     private final Context app;
     private final Object lock = new Object();
     private final LinkedHashMap<Network, NetEntry> wifiNetworks = new LinkedHashMap<>();
-    // Callbacks can arrive before the initial active-network query returns.
-    // Only a committed update or a loss supersedes the seed. A callback
-    // still waiting for Android has no replacement snapshot to publish.
-    private HashSet<Network> observedDuringSeed = new HashSet<>();
     private byte[] last;
     private byte[] lastScans;
     private boolean fresh;
     private boolean freshScans;
-    private int reportSeq, scanSeq;
+    private int scanSeq;
     private LocalSocket socket;
-    private boolean started = true;
+    private boolean started;
+    private int sessionGen;
     private int pokeGen;
     private Thread worker;
     private ConnectivityManager.NetworkCallback networkCallback;
@@ -105,24 +99,21 @@ final class WifiLink {
         return new File(Kernel.home(c), "wifi.sock");
     }
 
-    static void start(Context c) {
+    static synchronized void start(Context c) {
         // The privileged Wi-Fi backend is an iOS feature; Mac keeps the standard Android
         // APIs and the location-permission path so switching guests does not silently
         // activate a backend the Mac settings cannot inspect.
-        boolean ios = Device.current(c).ios();
-        Context app = c.getApplicationContext();
-        WifiLink link;
-        synchronized (WifiLink.class) {
-            if (ios) HostPrivilege.onWifiLinkStarted(c);
-            if (instance != null) return;
-            instance = link = new WifiLink(app);
-        }
-        link.begin();
+        if (Device.current(c).ios()) HostPrivilege.onWifiLinkStarted(c);
+        if (instance == null) instance = new WifiLink(c.getApplicationContext());
+        instance.begin();
     }
 
     /** Wakes any reconnect backoff immediately when a new ikernel process starts. */
     static void poke() {
-        WifiLink cur = instance;
+        WifiLink cur;
+        synchronized (WifiLink.class) {
+            cur = instance;
+        }
         if (cur == null) return;
         synchronized (cur.lock) {
             cur.pokeGen++;
@@ -130,33 +121,29 @@ final class WifiLink {
         }
     }
 
-    static void stop() {
-        CarPlay.stop();
-        WifiLink link;
-        synchronized (WifiLink.class) {
-            // Unregistering cannot recall callbacks already in flight. Their
-            // receiver, cached packets and socket belong to this session only.
-            link = instance;
-            instance = null;
-            if (link != null) {
-                synchronized (link.lock) {
-                    link.started = false;
-                    link.lock.notifyAll();
-                }
-            }
-            HostPrivilege.onWifiLinkStopped();
-        }
-        if (link != null) link.shutdown();
+    static synchronized void stop() {
+        if (instance != null) instance.shutdown();
+        HostPrivilege.onWifiLinkStopped();
     }
 
     /** Nudges the link to re-send when Android's default IPv4 route changes (e.g. VPN or cellular). */
     static void refresh() {
-        WifiLink cur = instance;
-        if (cur != null) cur.publish();
+        WifiLink cur;
+        synchronized (WifiLink.class) {
+            cur = instance;
+        }
+        if (cur != null) cur.publishIfStarted();
     }
 
     private void begin() {
-        boolean cancelled;
+        final int gen;
+        synchronized (lock) {
+            if (started) return;
+            started = true;
+            gen = ++sessionGen;
+            wifiNetworks.clear();
+        }
+
         ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
         if (cm != null) {
             NetworkRequest req = new NetworkRequest.Builder()
@@ -167,12 +154,8 @@ final class WifiLink {
             try {
                 cm.registerNetworkCallback(req, cb);
                 synchronized (lock) {
-                    cancelled = !started;
-                    if (!cancelled) networkCallback = cb;
-                }
-                if (cancelled) {
-                    cm.unregisterNetworkCallback(cb);
-                    return;
+                    if (sessionGen == gen) networkCallback = cb;
+                    else cm.unregisterNetworkCallback(cb);
                 }
             } catch (SecurityException ignored) {
             }
@@ -186,7 +169,7 @@ final class WifiLink {
                             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
                         LinkProperties props = cm.getLinkProperties(cur);
                         synchronized (lock) {
-                            if (started && !observedDuringSeed.contains(cur)) {
+                            if (sessionGen == gen) {
                                 NetEntry e = new NetEntry();
                                 e.caps = caps;
                                 e.props = props;
@@ -199,18 +182,13 @@ final class WifiLink {
             }
         }
 
-        synchronized (lock) {
-            observedDuringSeed = null;
-            if (!started) return;
-        }
-
         BroadcastReceiver r = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (intent != null && WifiManager.SCAN_RESULTS_AVAILABLE_ACTION.equals(intent.getAction())) {
-                    publishScans();
+                    publishScansIfStarted();
                 } else {
-                    publish();
+                    publishIfStarted();
                 }
             }
         };
@@ -224,24 +202,25 @@ final class WifiLink {
         else
             app.registerReceiver(r, filter);
 
-        Thread t = new Thread(this::run, "wifi-link");
+        Thread t;
         synchronized (lock) {
-            cancelled = !started;
-            if (!cancelled) {
-                receiver = r;
-                worker = t;
+            if (sessionGen != gen) {
+                try {
+                    app.unregisterReceiver(r);
+                } catch (IllegalArgumentException ignored) {
+                }
+                return;
             }
-        }
-        if (cancelled) {
-            app.unregisterReceiver(r);
-            return;
+            receiver = r;
+            t = new Thread(() -> run(gen), "wifi-link");
+            worker = t;
         }
 
         // Publish the primary Wi-Fi state and start the worker before querying scan results
         // so ikernel's initial wifi::wait_for_report() receives the link state right away.
         publish();
         t.start();
-        publishScans();
+        publishScansIfStarted();
     }
 
     private void shutdown() {
@@ -250,6 +229,9 @@ final class WifiLink {
         LocalSocket s;
         Thread t;
         synchronized (lock) {
+            if (!started) return;
+            started = false;
+            sessionGen++;
             fresh = false;
             freshScans = false;
             wifiNetworks.clear();
@@ -334,9 +316,6 @@ final class WifiLink {
     }
 
     private void onWifiAvailable(ConnectivityManager cm, Network network) {
-        synchronized (lock) {
-            if (!started) return;
-        }
         NetworkCapabilities caps = null;
         LinkProperties props = null;
         try {
@@ -346,7 +325,6 @@ final class WifiLink {
         }
         synchronized (lock) {
             if (!started) return;
-            if (observedDuringSeed != null) observedDuringSeed.add(network);
             NetEntry e = wifiNetworks.remove(network);
             if (e == null) e = new NetEntry();
             if (caps != null) e.caps = caps;
@@ -372,7 +350,6 @@ final class WifiLink {
         }
         synchronized (lock) {
             if (!started) return;
-            if (observedDuringSeed != null) observedDuringSeed.add(network);
             NetEntry e = wifiNetworks.remove(network);
             if (e == null) e = new NetEntry();
             e.caps = caps;
@@ -398,7 +375,6 @@ final class WifiLink {
         }
         synchronized (lock) {
             if (!started) return;
-            if (observedDuringSeed != null) observedDuringSeed.add(network);
             NetEntry e = wifiNetworks.remove(network);
             if (e == null) e = new NetEntry();
             e.props = props;
@@ -411,7 +387,6 @@ final class WifiLink {
     private void onWifiLost(Network network) {
         synchronized (lock) {
             if (!started) return;
-            if (observedDuringSeed != null) observedDuringSeed.add(network);
             if (wifiNetworks.remove(network) == null) return;
         }
         publish();
@@ -435,6 +410,13 @@ final class WifiLink {
             if (fallback == null) fallback = e;
         }
         return fallback;
+    }
+
+    private void publishIfStarted() {
+        synchronized (lock) {
+            if (!started) return;
+        }
+        publish();
     }
 
     @SuppressWarnings("deprecation")
@@ -491,13 +473,6 @@ final class WifiLink {
     }
 
     private void publish() {
-        // A refresh and a network callback can finish in reverse order.
-        // Never hold the state lock while querying the Android services.
-        final int seq;
-        synchronized (lock) {
-            if (!started) return;
-            seq = ++reportSeq;
-        }
         ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
         WifiManager wm = app.getSystemService(WifiManager.class);
         boolean powered = false;
@@ -524,11 +499,6 @@ final class WifiLink {
                 props = chosen.props;
             }
         }
-        CarPlay.Link display = CarPlay.route();
-        if (display != null) {
-            caps = display.caps;
-            props = display.props;
-        }
         boolean associated = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
         if (associated) powered = true;
 
@@ -539,9 +509,7 @@ final class WifiLink {
         byte[] ssidBytes = FALLBACK_SSID;
         byte[] bssidBytes = FALLBACK_BSSID;
 
-        // A system-wide query could return an unrelated default network.
-        WifiInfo info = display == null ? currentWifiInfo(caps)
-                : caps.getTransportInfo() instanceof WifiInfo ? (WifiInfo) caps.getTransportInfo() : null;
+        WifiInfo info = currentWifiInfo(caps);
         if (info != null) {
             int r = info.getRssi();
             if (r > -120 && r < 0) rssi = r;
@@ -565,11 +533,6 @@ final class WifiLink {
             if (parsedBssid != null) bssidBytes = parsedBssid;
         }
 
-        // Only the specific Wi-Fi network Android granted for this request
-        // can use the identifier supplied by the selected accessory. Never
-        // substitute the default STA or retain it after the permission ends.
-        if (display != null && ssidBytes == FALLBACK_SSID && allowDisplayIdentity())
-            ssidBytes = display.ssid.getBytes(StandardCharsets.UTF_8);
         byte[] ip4 = new byte[4];
         byte[] mask4 = new byte[4];
         byte[] gw4 = new byte[4];
@@ -615,22 +578,22 @@ final class WifiLink {
         b.put(bssidBytes, 0, 6);
         b.put(associated ? security : SEC_UNKNOWN);
         b.put((byte) 0);  // reserved0
-        if (display != null) {
-            b.put(display.peer);
-            b.putInt(display.session);
-        } else {
-            // Announce a pending request without exposing a peer or
-            // changing the current Android association.
-            b.putInt(0);
-            b.putInt(CarPlay.requestSession());
-        }
+        b.putInt(0);      // reserved[0]
+        b.putInt(0);      // reserved[1]
 
         synchronized (lock) {
-            if (!started || reportSeq != seq) return;
+            if (!started) return;
             last = b.array();
             fresh = true;
             lock.notifyAll();
         }
+    }
+
+    private void publishScansIfStarted() {
+        synchronized (lock) {
+            if (!started) return;
+        }
+        publishScans();
     }
 
     private static byte mapScanCapabilities(String caps) {
@@ -680,11 +643,6 @@ final class WifiLink {
 
     @SuppressWarnings("deprecation")
     private void publishScans() {
-        final int seq;
-        synchronized (lock) {
-            if (!started) return;
-            seq = ++scanSeq;
-        }
         List<ScanResult> raw = useHostPrivilege()
                 ? HostPrivilege.getPrivilegedWifiScanResults() : null;
         if (raw == null) {
@@ -715,6 +673,11 @@ final class WifiLink {
         });
         int count = Math.min(filtered.size(), MAX_SCAN_RESULTS);
 
+        int seq;
+        synchronized (lock) {
+            if (!started) return;
+            seq = ++scanSeq;
+        }
         ByteBuffer b = ByteBuffer.allocate(12 + count * SCAN_ENTRY_BYTES).order(ByteOrder.LITTLE_ENDIAN);
         b.putInt(SCAN_MAGIC);
         b.putInt(seq);
@@ -742,7 +705,7 @@ final class WifiLink {
         }
 
         synchronized (lock) {
-            if (!started || scanSeq != seq) return;
+            if (!started) return;
             lastScans = b.array();
             freshScans = true;
             lock.notifyAll();
@@ -756,10 +719,8 @@ final class WifiLink {
         if (magic != CMD_MAGIC) return;
         b.getInt(); // seq
         int op = b.getInt();
-        int arg = b.getInt();
+        b.getInt(); // arg
 
-        if (op == CMD_LEAVE_CARPLAY) CarPlay.leave(arg);
-        if (op == CMD_APPROVE_CARPLAY) CarPlay.approve(arg);
         if (op == CMD_SCAN) {
             boolean startedScan = useHostPrivilege() && HostPrivilege.startWifiScan();
             if (!startedScan) {
@@ -771,7 +732,7 @@ final class WifiLink {
                     }
                 }
             }
-            publishScans();
+            publishScansIfStarted();
         }
     }
 
@@ -801,46 +762,21 @@ final class WifiLink {
         return out;
     }
 
-    private boolean allowDisplayIdentity() {
-        try {
-            android.location.LocationManager manager = app.getSystemService(android.location.LocationManager.class);
-            return manager != null && manager.isLocationEnabled()
-                    && app.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
-        } catch (RuntimeException unavailable) {
-            return false;
-        }
-    }
-
-    // Permission may have changed since a capabilities callback or between
-    // caching a report and reattaching the socket. Check on every delivery.
-    private byte[] forDelivery(byte[] packet) {
-        if (packet.length != 88) return packet;
-        ByteBuffer b = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN);
-        if (b.getInt(0) != MAGIC || b.getInt(80) == 0 || b.getInt(84) == 0 || allowDisplayIdentity()) return packet;
-        byte[] copy = packet.clone();
-        java.util.Arrays.fill(copy, 40, 72, (byte) 0);
-        ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putInt(36, FALLBACK_SSID.length);
-        System.arraycopy(FALLBACK_SSID, 0, copy, 40, FALLBACK_SSID.length);
-        System.arraycopy(FALLBACK_BSSID, 0, copy, 72, FALLBACK_BSSID.length);
-        return copy;
-    }
-
-    private void run() {
+    private void run(int gen) {
         int attempt = 0;
         while (true) {
             byte[] packet = null;
             LocalSocket s;
             int seenPoke;
             synchronized (lock) {
-                while (started && !fresh && !freshScans) {
+                while (started && sessionGen == gen && !fresh && !freshScans) {
                     try {
                         lock.wait();
                     } catch (InterruptedException e) {
                         return;
                     }
                 }
-                if (!started) return;
+                if (!started || sessionGen != gen) return;
                 seenPoke = pokeGen;
                 if (fresh && last != null) {
                     packet = last;
@@ -853,18 +789,18 @@ final class WifiLink {
             }
             if (packet == null) continue;
             try {
-                if (s == null) s = connect();
+                if (s == null) s = connect(gen);
                 if (s == null) return;
                 OutputStream out = s.getOutputStream();
-                out.write(forDelivery(packet));
+                out.write(packet);
                 out.flush();
                 attempt = 0;
             } catch (IOException e) {
-                lost(s);
+                lost(s, gen);
                 long delayMs = BootWait.retryDelayMs(attempt++, 1000);
                 long deadline = System.nanoTime() + delayMs * 1_000_000L;
                 synchronized (lock) {
-                    while (started && pokeGen == seenPoke) {
+                    while (started && sessionGen == gen && pokeGen == seenPoke) {
                         long leftNs = deadline - System.nanoTime();
                         if (leftNs <= 0) break;
                         try {
@@ -873,14 +809,14 @@ final class WifiLink {
                             return;
                         }
                     }
-                    if (!started) return;
+                    if (!started || sessionGen != gen) return;
                     if (pokeGen != seenPoke) attempt = 0;
                 }
             }
         }
     }
 
-    private LocalSocket connect() throws IOException {
+    private LocalSocket connect(int gen) throws IOException {
         LocalSocket s = new LocalSocket();
         try {
             s.connect(new LocalSocketAddress(socketPath(app).getPath(), LocalSocketAddress.Namespace.FILESYSTEM));
@@ -890,14 +826,15 @@ final class WifiLink {
             s.close();
             throw e;
         }
-        boolean cancelled;
         synchronized (lock) {
-            cancelled = !started;
-            if (!cancelled) socket = s;
-        }
-        if (cancelled) {
-            s.close();
-            return null;
+            if (!started || sessionGen != gen) {
+                try {
+                    s.close();
+                } catch (IOException ignored) {
+                }
+                return null;
+            }
+            socket = s;
         }
         new Thread(() -> {
             try {
@@ -905,23 +842,20 @@ final class WifiLink {
                 byte[] cmd = new byte[COMMAND_BYTES];
                 while (true) {
                     readFully(in, cmd);
-                    synchronized (lock) {
-                        if (!started || socket != s) return;
-                    }
                     handleCommand(cmd);
                 }
             } catch (IOException ignored) {
             }
-            lost(s);
+            lost(s, gen);
         }, "wifi-link-watch").start();
         return s;
     }
 
-    private void lost(LocalSocket s) {
+    private void lost(LocalSocket s, int gen) {
         synchronized (lock) {
             if (socket != s) return;
             socket = null;
-            if (started) {
+            if (started && sessionGen == gen) {
                 if (last != null) fresh = true;
                 if (lastScans != null) freshScans = true;
                 lock.notifyAll();

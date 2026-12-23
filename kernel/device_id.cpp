@@ -495,8 +495,7 @@ bool sync_mobilegestalt_cache(const char* root) {
   const std::string marker = (d == "/" ? "" : d) + "/device-identity.applied";
 
   char want[96];
-  int wlen = snprintf(want, sizeof want, "%s %s\n", g_data.serial, g_data.uuid_str);
-  if (wlen <= 0 || static_cast<size_t>(wlen) >= sizeof want) return false;
+  snprintf(want, sizeof want, "%s %s\n", g_data.serial, g_data.uuid_str);
 
   char last[96] = {};
   if (FILE* f = fopen(marker.c_str(), "r")) {

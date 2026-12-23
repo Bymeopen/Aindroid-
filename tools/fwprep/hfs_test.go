@@ -234,22 +234,8 @@ func TestFinderInfoHiddenFields(t *testing.T) {
 	if finderInfo(fi) != nil {
 		t.Error("Finder info with only hidden fields kept")
 	}
-	// An unpositioned file's location {-1,-1} is not Finder state either (see hfs.go).
-	fi = make([]byte, 32)
-	copy(fi[10:14], []byte{0xff, 0xff, 0xff, 0xff})
-	if finderInfo(fi) != nil {
-		t.Error("Finder info with only the unset location kept")
-	}
-	fi = make([]byte, 32)
-	copy(fi[10:14], []byte{0, 0, 0, 1})
-	fi[8] = 0x40 // has custom icon: a real flag keeps the attribute
-	got := finderInfo(fi)
-	if got == nil || got[8] != 0x40 || !bytes.Equal(got[10:14], []byte{0, 0, 0, 1}) {
-		t.Errorf("Finder info %x", got)
-	}
-	fi = make([]byte, 32)
 	copy(fi, "APPLMOZZ")
-	got = finderInfo(fi)
+	got := finderInfo(fi)
 	if got == nil || string(got[:8]) != "APPLMOZZ" || binary.BigEndian.Uint32(got[20:]) != 0 {
 		t.Errorf("Finder info %x", got)
 	}

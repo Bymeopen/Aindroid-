@@ -39,22 +39,9 @@ public final class DownloadService extends Service {
     private static volatile boolean localRun;
     private static volatile boolean cancelled;
     private static boolean cleaning;  // main thread
-    // A request sent from the guide, before onStartCommand has been dispatched.
-    private static long cleanupRequestedUntil;
-    static boolean cleaning() {
-        return cleaning || android.os.SystemClock.uptimeMillis() < cleanupRequestedUntil;
-    }
+    static boolean cleaning() { return cleaning; }
     static void clean(Context c, Device device) {
-        if (running != null || cleaning()) return;
-        cleanupRequestedUntil = android.os.SystemClock.uptimeMillis() + 2000;
-        try {
-            if (c.startService(new Intent(c, DownloadService.class).setAction(CLEAN)
-                    .putExtra("model", device.model)) != null) return;
-        } catch (RuntimeException e) {
-            Log.w("iDroid", "Could not request unfinished install cleanup", e);
-        }
-        cleanupRequestedUntil = 0;
-        Toast.makeText(c, R.string.staging_failed, Toast.LENGTH_LONG).show();
+        c.startService(new Intent(c, DownloadService.class).setAction(CLEAN).putExtra("model", device.model));
     }
     static boolean localRunning() { return localRun; }
     // Started from the guide on screen, so a plain start is allowed; the service then puts itself
@@ -100,7 +87,6 @@ public final class DownloadService extends Service {
         }
         final Uri local = intent == null ? null : intent.getData();
         final boolean cleanup = CLEAN.equals(action);
-        if (cleanup) cleanupRequestedUntil = 0;
         // The first foreground notification is built before the worker starts.
         if (running == null) {
             cleaning = cleanup;
@@ -218,7 +204,7 @@ public final class DownloadService extends Service {
             text = SetupActivity.installStep(this) + " · " + permille / 10 + " % · " + FirmwareInstall.progressDetail(this);
         } else if (localRun) {
             permille = 0;
-            text = Device.current(this).words(getString(R.string.local_install)).toString();
+            text = getString(R.string.local_install);
         } else {
             permille = (int) (s.done * 1000 / FirmwareDownload.total(this));
             text = getString(R.string.firmware_progress, Setup.bytes(s.done), Setup.bytes(FirmwareDownload.total(this)));

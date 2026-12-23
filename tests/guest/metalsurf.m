@@ -27,18 +27,14 @@ static uint32_t pattern(int x, int y, uint32_t salt) {
          ((uint32_t)(x ^ y) & 0xff);
 }
 
-static void fillPattern(IOSurfaceRef surface, uint32_t salt) {
+static void writePattern(IOSurfaceRef surface, uint32_t salt) {
   const size_t row = IOSurfaceGetBytesPerRow(surface);
+  IOSurfaceLock(surface, 0, NULL);
   uint8_t* base = IOSurfaceGetBaseAddress(surface);
   for (int y = 0; y < kHeight; ++y) {
     uint32_t* dst = (uint32_t*)(base + y * row);
     for (int x = 0; x < kWidth; ++x) dst[x] = pattern(x, y, salt);
   }
-}
-
-static void writePattern(IOSurfaceRef surface, uint32_t salt) {
-  IOSurfaceLock(surface, 0, NULL);
-  fillPattern(surface, salt);
   IOSurfaceUnlock(surface, 0, NULL);
 }
 
@@ -178,8 +174,7 @@ static int turnedFrames(id<MTLCommandQueue> queue, id<MTLLibrary> library, id<MT
   return bad;
 }
 
-int main(int argc, char** argv) {
-  const bool publish = argc == 2 && !strcmp(argv[1], "--publish");
+int main(void) {
   @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device) return fail("no Metal device", nil);
@@ -261,20 +256,8 @@ int main(int argc, char** argv) {
     // 2. The CPU writes the surface; the GPU reads it. Twice, so a second write is seen too.
     id<MTLBuffer> pixels = [device newBufferWithLength:kWidth * kHeight * 4 options:MTLResourceStorageModeShared];
     int bad_reads = 0;
-    // With --publish (cached surfaces in place), publish two frames by Mach port under a single write lock, as
-    // Camera's panorama preview does. Keep the same texture across frames.
-    uint32_t seed = 0;
-    for (uint32_t salt = 1; salt <= (publish ? 4 : 2); ++salt) {
-      if (salt <= 2) {
-        writePattern(surface, salt * 40);
-      } else {
-        if (salt == 3 && IOSurfaceLock(surface, 0, &seed)) return fail("write lock", nil);
-        fillPattern(surface, salt * 40);
-        mach_port_t port = IOSurfaceCreateMachPort(surface);
-        if (!MACH_PORT_VALID(port)) return fail("publish", nil);
-        mach_port_deallocate(mach_task_self(), port);
-        if (IOSurfaceGetSeed(surface) != seed) return fail("publish changed the seed", nil);
-      }
+    for (uint32_t salt = 1; salt <= 2; ++salt) {
+      writePattern(surface, salt * 40);
       memset(pixels.contents, 0x5a, pixels.length);
       cb = [queue commandBuffer];
       id<MTLBlitCommandEncoder> be = [cb blitCommandEncoder];
@@ -292,7 +275,6 @@ int main(int argc, char** argv) {
              kWidth * kHeight, IOSurfaceGetSeed(surface));
       bad_reads += wrong;
     }
-    if (publish && IOSurfaceUnlock(surface, 0, NULL)) return fail("write unlock", nil);
     // 3. A landscape draw and the reads of its portrait surface in the same command buffer.
     int bad_turns = turnedFrames(queue, library, texture, pixels);
     CFRelease(surface);

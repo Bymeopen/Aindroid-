@@ -41,4 +41,11 @@ final class CameraRank {
             default: return "state" + s;
         }
     }
+
+    /** Preview stabilization (2) covers a YUV stream; plain video stabilization (1) otherwise; -1 for neither. */
+    static int bestStabilization(int[] modes) {
+        int best = -1;
+        if (modes != null) for (int m : modes) if ((m == 1 || m == 2) && m > best) best = m;
+        return best;
+    }
 }

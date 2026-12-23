@@ -248,19 +248,6 @@ final class BluetoothLink {
                 }
             }
             if (length != 1) return false;
-            if (msg[0] == 'J') {
-                // Only an accepted, foreground Inquiry can start an iAP
-                // listener. This second socket survives Inquiry Complete.
-                synchronized (this) {
-                    if (closed || classic == null || !Kernel.carPlayBluetooth() || Os.poll(fds, 0) != 0)
-                        return false;
-                }
-                activity.runOnUiThread(() -> {
-                    if (!closed) pairing.startCarInquiry(peer);
-                    else try { peer.close(); } catch (IOException ignored) { }
-                });
-                return true;
-            }
             if (msg[0] == 'V') {
                 synchronized (this) {
                     if (closed || visibility != null || !offer.hasInput()) return false;
@@ -271,12 +258,7 @@ final class BluetoothLink {
             }
             if (msg[0] == 'P') {
                 synchronized (this) { peers.clear(); }
-                activity.runOnUiThread(() -> {
-                    if (!closed) {
-                        pairing.stopCarInquiry();
-                        pairing.audio.clear();
-                    }
-                });
+                activity.runOnUiThread(() -> { if (!closed) pairing.audio.clear(); });
                 if (scanner(activity) != null) return false;
                 if (request.hasInput()) {
                     requestAccess();
@@ -300,7 +282,7 @@ final class BluetoothLink {
                 le = peer;
             }
         }
-        new Thread(() -> scan(peer, fds, explicit, now), explicit ? "bt-inquiry" : "ble-scan").start();
+        new Thread(() -> scan(peer, fds, explicit), explicit ? "bt-inquiry" : "ble-scan").start();
         return true;
     }
 
@@ -337,10 +319,10 @@ final class BluetoothLink {
         else try { peer.close(); } catch (IOException ignored) { }
     }
 
-    private void scan(LocalSocket peer, StructPollfd[] fds, boolean classicRequest, long requested) {
+    private void scan(LocalSocket peer, StructPollfd[] fds, boolean classicRequest) {
         try (LocalSocket owned = peer) {
             if (closed || Os.poll(fds, 0) != 0) return;
-            if (classicRequest) BluetoothInquiry.scan(activity.getApplicationContext(), fds, inquiry, pairing, requested);
+            if (classicRequest) BluetoothInquiry.scan(activity.getApplicationContext(), fds, inquiry, pairing.audio);
             else scanLe(owned.getFileDescriptor(), fds);
         } catch (ErrnoException | IOException | RuntimeException e) {
             if (!closed) Log.w(TAG, "Bluetooth scan unavailable");

@@ -147,12 +147,12 @@ final class CameraLink implements Closeable {
             socket.setSoTimeout(5000);
             InputStream in = new LocalSocketInput(socket.getInputStream());
             int mode = in.read();
-            if (mode == 8 || mode == 9) {
+            if (mode == 8) {
                 synchronized (this) {
                     if (closed) return;
                     encoders.add(socket);
                 }
-                try { VideoEncoderLink.serve(socket, mode == 9); }
+                try { VideoEncoderLink.serve(socket); }
                 finally {
                     synchronized (this) { encoders.remove(socket); }
                 }
@@ -437,6 +437,7 @@ final class CameraLink implements Closeable {
     private static final class ActiveLensLog extends CameraCaptureSession.CaptureCallback {
         private String last;
         private Integer lastAf;
+        private boolean steadyLogged;
         private int afLogs;
 
         @Override
@@ -447,6 +448,13 @@ final class CameraLink implements Closeable {
                 android.util.Log.i("iDroid", "camera focus " + CameraRank.afStateName(af) + " mode="
                         + result.get(CaptureResult.CONTROL_AF_MODE) + " focusDistance="
                         + result.get(CaptureResult.LENS_FOCUS_DISTANCE));
+            }
+            if (!steadyLogged) {
+                steadyLogged = true;
+                android.util.Log.i("iDroid", "camera stabilization: electronic="
+                        + result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE) + " (2 = whole stream) optical="
+                        + result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) + " crop="
+                        + result.get(CaptureResult.SCALER_CROP_REGION));
             }
             String id = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
             if (id != null && !id.equals(last)) {
@@ -686,6 +694,11 @@ final class CameraLink implements Closeable {
             android.util.Range<Integer> fps = steadyFps();
             if (fps != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fps);
         }
+        // Electronic stabilization of the stream iOS shows and records. Photos (TEMPLATE_STILL_CAPTURE) stay uncropped.
+        if (template == CameraDevice.TEMPLATE_PREVIEW) {
+            int steady = videoStabilization();
+            if (steady >= 0) builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, steady);
+        }
         // Steadier video where the lens has it; unlike electronic stabilization it crops nothing.
         if (opticalStabilization())
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
@@ -763,8 +776,10 @@ final class CameraLink implements Closeable {
                 p.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW);
                 OutputConfiguration st = new OutputConfiguration(stillReader.getSurface());
                 st.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_STILL_CAPTURE);
-                camera.createCaptureSession(new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
-                        java.util.Arrays.asList(p, st), handler::post, stateCallback));
+                SessionConfiguration config = new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
+                        java.util.Arrays.asList(p, st), handler::post, stateCallback);
+                config.setSessionParameters(preview);  // stabilization and frame rate from the first frame on
+                camera.createCaptureSession(config);
                 usedUseCases = true;
                 Log.i("iDroidCamera", "stream use cases: preview + still capture");
                 return;
@@ -809,6 +824,20 @@ final class CameraLink implements Closeable {
         try {
             CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
             return CameraRank.bestAfMode(c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES));
+        } catch (CameraAccessException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /** Settings switch: electronic video stabilization, at the cost of the picture's edges. On by default. */
+    static final String STABILIZE = "camera_stabilize";
+
+    /** The stabilization mode to ask for, or -1 to leave the camera's own. */
+    private int videoStabilization() {
+        if (!activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(STABILIZE, true)) return -1;
+        try {
+            CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+            return CameraRank.bestStabilization(c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES));
         } catch (CameraAccessException | RuntimeException e) {
             return -1;
         }

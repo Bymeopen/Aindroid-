@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
@@ -193,7 +192,7 @@ final class IosFileTree {
 
     private static String canonicalPrefix(File dir) {
         try {
-            String p = RealPath.canonical(dir);
+            String p = dir.getCanonicalPath();
             return p.endsWith(File.separator) ? p : p + File.separator;
         } catch (IOException e) {
             return null;
@@ -204,7 +203,7 @@ final class IosFileTree {
         String mobilePrefix = canonicalPrefix(mobileDir);
         if (mobilePrefix == null) return null;
         try {
-            String groupsCanon = RealPath.canonical(appGroups);
+            String groupsCanon = appGroups.getCanonicalPath();
             if (!groupsCanon.startsWith(mobilePrefix)) return null;
             return groupsCanon.endsWith(File.separator) ? groupsCanon : groupsCanon + File.separator;
         } catch (IOException e) {
@@ -214,7 +213,7 @@ final class IosFileTree {
 
     private static boolean staysInside(String basePrefix, File target) {
         try {
-            return RealPath.canonical(target).startsWith(basePrefix);
+            return target.getCanonicalPath().startsWith(basePrefix);
         } catch (IOException e) {
             return false;
         }
@@ -271,16 +270,6 @@ final class IosFileTree {
 
     /** base/rel, if it stays inside base through links; throws otherwise. */
     static File inside(File base, String rel, String id) throws FileNotFoundException {
-        return inside(base, rel, id, false);
-    }
-
-    /** A stale document ID can still unlink a dangling leaf under a resolved in-root parent. */
-    static File forDeletion(File base, String rel, String id) throws FileNotFoundException {
-        return inside(base, rel, id, true);
-    }
-
-    private static File inside(File base, String rel, String id, boolean forDeletion)
-            throws FileNotFoundException {
         // A document id must name the root only by its empty path. In particular,
         // an alias like "folder/.." must not permit deletion of the root.
         if (!rel.isEmpty()) {
@@ -290,17 +279,8 @@ final class IosFileTree {
         }
         File f = rel.isEmpty() ? base : new File(base, rel);
         try {
-            String b = RealPath.canonical(base);
-            String p;
-            try {
-                p = RealPath.canonical(f);
-            } catch (NoSuchFileException e) {
-                if (!forDeletion || rel.isEmpty() || !Files.isSymbolicLink(f.toPath())) throw e;
-                // Resolve the parent, not the missing target. delete() never follows the leaf.
-                String parent = f.getParentFile().toPath().toRealPath().toString();
-                f = new File(parent, f.getName());
-                p = f.getPath();
-            }
+            String b = base.getCanonicalPath();
+            String p = f.getCanonicalPath();
             String prefix = b.endsWith(File.separator) ? b : b + File.separator;
             if (!p.equals(b) && !p.startsWith(prefix))
                 throw new FileNotFoundException(id + " leaves its root");
@@ -319,8 +299,8 @@ final class IosFileTree {
         String baseCanon;
         String dirCanon;
         try {
-            baseCanon = RealPath.canonical(base);
-            dirCanon = RealPath.canonical(dir);
+            baseCanon = base.getCanonicalPath();
+            dirCanon = dir.getCanonicalPath();
         } catch (IOException e) {
             throw new FileNotFoundException(parentId + ": " + e.getMessage());
         }
@@ -333,7 +313,7 @@ final class IosFileTree {
         for (File f : children) {
             if (isHiddenBookkeeping(f.getName(), atRoot)) continue;
             try {
-                String p = RealPath.canonical(f);
+                String p = f.getCanonicalPath();
                 if (!p.equals(baseCanon) && !p.startsWith(basePrefix)) continue;
             } catch (IOException e) {
                 continue;
@@ -345,10 +325,20 @@ final class IosFileTree {
 
     /** f and, for a folder, everything in it; a link is removed, never followed. */
     static boolean delete(File f) {
-        if (Files.isDirectory(f.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+        if (f.isDirectory() && !isLink(f)) {
             File[] all = f.listFiles();
             if (all != null) for (File c : all) delete(c);
         }
         return f.delete();
+    }
+
+    static boolean isLink(File f) {
+        try {
+            File p = f.getParentFile();
+            File here = p == null ? f : new File(p.getCanonicalFile(), f.getName());
+            return !here.getCanonicalPath().equals(here.getAbsolutePath());
+        } catch (IOException e) {
+            return true;
+        }
     }
 }

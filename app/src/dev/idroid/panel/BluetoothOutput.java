@@ -25,7 +25,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/** One foreground guest link, either verified A2DP or a selected secure iAP2 socket. */
+/** Foreground guest media on one connected Android A2DP output (API 37+). */
 final class BluetoothOutput implements BluetoothSink.Output, Runnable {
     private static final AudioAttributes MEDIA = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -36,17 +36,15 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
     private final LocalSocket socket;
     private final FileDescriptor fd;
     private final int generation;
-    private final BluetoothCarPlay.Session car;
     private volatile boolean stopped;
     private AudioTrack track;
 
-    BluetoothOutput(Context context, BluetoothDevice device, LocalSocket socket, BluetoothCarPlay.Session car) {
+    BluetoothOutput(Context context, BluetoothDevice device, LocalSocket socket) {
         this.context = context.getApplicationContext();
         this.device = device;
         this.socket = socket;
         fd = socket.getFileDescriptor();
         generation = Kernel.generation();
-        this.car = car;
     }
 
     private static boolean matches(AudioDeviceInfo port, BluetoothDevice device) {
@@ -91,30 +89,21 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
     }
 
     @Override public void run() {
-        BluetoothSink sink = car == null ? new BluetoothSink(this) : new BluetoothSink(this, car, false);
         try (LocalSocket owned = socket) {
             StructPollfd p = new StructPollfd();
             p.fd = fd;
             p.events = (short) OsConstants.POLLIN;
             StructPollfd[] fds = {p};
+            BluetoothSink sink = new BluetoothSink(this);
             byte[] data = new byte[BluetoothSink.MTU + 5];
             long checkAt = 0;
-            long discoverAt = car == null || !CarPlay.enabled(context) ? Long.MAX_VALUE
-                    : SystemClock.elapsedRealtime() + 1500;
             while (!stopped && generation == Kernel.generation()) {
                 long now = SystemClock.elapsedRealtime();
                 if (now >= checkAt) {
-                    if (car != null) {
-                        if (!Kernel.carPlayBluetooth() || !BluetoothLink.permitted(context) || car.keySize() < 0) break;
-                    } else if (keySize(context, device) == 0) break;
+                    if (keySize(context, device) == 0) break;
                     checkAt = now + 250;
                 }
-                if (now >= discoverAt) {
-                    discoverAt = Long.MAX_VALUE;
-                    sink.startCarPlayClient();
-                }
-                if (car != null) car.pump();
-                if (Os.poll(fds, car != null ? 10 : 250) == 0) continue;
+                if (Os.poll(fds, 250) == 0) continue;
                 if (p.revents != OsConstants.POLLIN) break;
                 int n = Os.read(fd, data, 0, data.length);
                 if (n <= 0 || n == data.length || stopped) break;
@@ -123,7 +112,6 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
         } catch (ErrnoException | IOException | RuntimeException ignored) {
             // Peer closed, invalid packet or lost permission. Drop the guest link.
         } finally {
-            sink.close();
             stop();
         }
     }
@@ -137,7 +125,6 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
     }
 
     @Override public void play(int rate, short[] samples, int count) throws IOException {
-        if (car != null) throw new IOException("No A2DP route");
         AudioTrack player;
         synchronized (this) {
             if (stopped) throw new IOException();
@@ -178,7 +165,6 @@ final class BluetoothOutput implements BluetoothSink.Output, Runnable {
 
     synchronized void stop() {
         stopped = true;
-        if (car != null) car.close();
         pause();
     }
 }

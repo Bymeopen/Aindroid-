@@ -332,11 +332,7 @@ void after_fork(bool child) {
     if (child) {
       close(server);
       server = -1;
-      for (auto& h : held) {
-        if (!h.key) continue;
-        close(h.fd);
-        h = {};  // The child can reuse this number for a guest descriptor.
-      }
+      for (const auto& h : held) if (h.key) close(h.fd);
     }
     server_lock.unlock();
   }

@@ -23,6 +23,10 @@ public class CameraRankTest {
         eq("af none", -1, CameraRank.bestAfMode(new int[] {0}));
         eq("af null", -1, CameraRank.bestAfMode(null));
         eq("af state name", "focused-locked", CameraRank.afStateName(4));
+        eq("stabilization whole stream first", 2, CameraRank.bestStabilization(new int[] {0, 1, 2}));
+        eq("stabilization video only", 1, CameraRank.bestStabilization(new int[] {0, 1}));
+        eq("stabilization none", -1, CameraRank.bestStabilization(new int[] {0}));
+        eq("stabilization null", -1, CameraRank.bestStabilization(null));
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

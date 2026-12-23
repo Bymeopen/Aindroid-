@@ -20,10 +20,6 @@ A change that only developers reach, a translation, or a refactor that keeps
 behaviour needs no device run.
 -->
 
-## AI assistance
-
-<!-- Harness and model, e.g. "Claude Code, Claude Opus 5.6"; "unknown" for what you cannot tell; "None" if no AI was used. -->
-
 ## Screenshots
 
 <!--
