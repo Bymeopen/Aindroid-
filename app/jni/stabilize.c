@@ -233,6 +233,21 @@ static inline uint8_t blend(int p00, int p01, int p10, int p11, int fx, int fy) 
   return (uint8_t)(((a << 8) + fy * (b - a) + 32768) >> 16);
 }
 
+// A pixel drawn between four others is softer than they are, the more so the less the picture is made smaller: some of what
+// sets it off from its neighbours is given back, in 256ths, but not what is as small as noise.
+static void crisp(const uint8_t* restrict up, const uint8_t* restrict p, const uint8_t* restrict down, uint8_t* restrict out, int w, int amount) {
+  out[0] = p[0];
+  out[w - 1] = p[w - 1];
+  for (int x = 1; x < w - 1; x++) {
+    int16_t d = (int16_t)(4 * p[x] - up[x] - down[x] - p[x - 1] - p[x + 1]);
+    int16_t size = (int16_t)((d < 0 ? -d : d) - 8);
+    size = size < 0 ? 0 : size > 96 ? 96 : size;
+    size = (int16_t)(size * amount >> 8);
+    int16_t v = (int16_t)(p[x] + (d < 0 ? -size : size));
+    out[x] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+  }
+}
+
 static void* warp_band(void* arg) {
   Job* j = arg;
   const Stab* s = j->s;
@@ -242,14 +257,19 @@ static void* warp_band(void* arg) {
   double (*nodes)[9] = j->nodes;
   int w = s->w, h = s->h;
   int ow = s->ow, oh = s->oh;
+  // Source pixels to one drawn: from 1.4 on nothing is lost.
+  double coarse = (double)w / ow / s->crop;
+  int amount = coarse >= 1.4 ? 0 : coarse <= 1 ? 64 : (int)(160 * (1.4 - coarse));
+  uint8_t* soft = amount ? malloc((size_t)(BAND + 2) * ow) : NULL;  // a band with the rows around it
   int bands = (oh + BAND - 1) / BAND;  // of the brightness, then as many of the colours
   for (int band; (band = atomic_fetch_add(&j->next, 1)) < 2 * bands;) {
     int uv = band >= bands, top = (uv ? band - bands : band) * BAND;
     int step = uv ? 2 : 1, pw = w / step, ph = h / step;
     int qw = ow / step, qh = oh / step, segs = (qw + SEG - 1) / SEG;
     double kx = (double)w / ow, ky = (double)h / oh;
-    for (int y = top; y < top + BAND && y < qh; y++) {
-      uint8_t* out = dst + (uv ? (size_t)ow * oh : 0) + (size_t)y * ow;
+    int bottom = top + BAND < qh ? top + BAND : qh, firm = soft && !uv;
+    for (int y = top - (firm && top > 0); y < bottom + (firm && bottom < qh); y++) {
+      uint8_t* out = firm ? soft + (size_t)(y - top + 1) * ow : dst + (uv ? (size_t)ow * oh : 0) + (size_t)y * ow;
       double oy = ((y + 0.5) * step - oh / 2.0) * ky, sx, sy, m[9];
       // The row's own time: that of the source row it comes from.
       place(s, nodes[NODES / 2], 0, oy, &sx, &sy);
@@ -282,7 +302,12 @@ static void* warp_band(void* arg) {
         x0 = x1; y0 = y1;
       }
     }
+    for (int y = top; firm && y < bottom; y++) {
+      const uint8_t* p = soft + (size_t)(y - top + 1) * ow;
+      crisp(y ? p - ow : p, p, y < qh - 1 ? p + ow : p, dst + (size_t)y * ow, ow, amount);
+    }
   }
+  free(soft);
   return NULL;
 }
 

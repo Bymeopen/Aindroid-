@@ -1550,16 +1550,25 @@ final class CameraLink implements Closeable {
         // Before each frame, once iOS zooms by the lens: 2 and the zoom it shows.
         int start = 1 + Float.BYTES, payload = start + 1 + Long.BYTES;
         CameraSteady steadier = tag == 0 ? steady : null;
+        // The stream has two: the next frame is drawn while the last one is still on its way.
         byte[] frame = new byte[payload + (steadier == null ? width * height : shown.getWidth() * shown.getHeight()) * 3 / 2];
         CameraYuv yuv = new CameraYuv(width, height, rotation);
         frame[0] = 2;
         frame[start] = (byte) tag;
-        ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] other = tag == 0 ? frame.clone() : null;
         // acquireLatestImage needs two free slots in addition to the waiting preview.
-        int maxImages = 3;
+        int maxImages = tag == 0 ? 5 : 3;
         ImageReader images = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, maxImages);
         ImageReader.OnImageAvailableListener listener = new ImageReader.OnImageAvailableListener() {
             private boolean sending;
+            /** Where the next frame goes; the stream's two take turns. */
+            private byte[] into = frame;
+            private ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
+            private ByteBuffer spare = other == null ? null : ByteBuffer.wrap(other).order(ByteOrder.LITTLE_ENDIAN);
+            /** `into` is drawn and waits for the other one to be sent. */
+            private boolean ready;
+            private int sent, stale;
+            private long sendTime;
             private Image pending;
             private boolean shotAtAcquisition;
             private int counted;
@@ -1576,10 +1585,10 @@ final class CameraLink implements Closeable {
                 }
                 // A preview waiting on the socket cannot satisfy a later shutter request.
                 shotAtAcquisition = client.pendingPreviewShots > 0;
-                if (sending) {
+                if (tag == 1 ? sending : ready) {
                     // A short socket stall shouldn't cost the recorder a frame. On
                     // longer stalls keep draining Camera2 and replace stale previews.
-                    if (pending != null) pending.close();
+                    if (pending != null) { pending.close(); stale++; }
                     pending = next;
                     return;
                 }
@@ -1641,37 +1650,56 @@ final class CameraLink implements Closeable {
                     retries = errors = 0;
                     header.putLong(start + 1, image.getTimestamp());
                     if (tag == 0 && ++counted % 8 == 0) mean = mean(image.getPlanes()[0], width, height);
-                    Boolean drawn = steadier == null ? null : steadier.frame(image.getPlanes(), frame, payload, image.getTimestamp());
+                    Boolean drawn = steadier == null ? null : steadier.frame(image.getPlanes(), into, payload, image.getTimestamp());
                     if (drawn == null) {
-                        copy(image, steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0);
-                        drawn = steadier == null || steadier.frame(frame, payload, image.getTimestamp());
+                        copy(image, steadier == null ? into : steadier.scratch(), steadier == null ? payload : 0);
+                        drawn = steadier == null || steadier.frame(into, payload, image.getTimestamp());
                     }
                     if (!drawn) handler.post(CameraLink.this::gyroRefused);
                     header.putFloat(1, tag == 1 ? zoomOf(image) : steadier != null ? steadier.shown() : resultZoom > 0 ? resultZoom : streamZoom);
                     if (tag == 0) {
-                        frame[start] = 0;
+                        into[start] = 0;
                         if (shotAtAcquisition) {
-                            frame[start] = 1;
+                            into[start] = 1;
                             client.pendingPreviewShots--;
                         }
                     }
                 }
-                transmit(source);
+                if (sending) ready = true;
+                else transmit(source);
             }
 
             private void transmit(ImageReader source) {
                 sending = true;
                 int from = client.controls.zooms ? 0 : start;
+                byte[] full = into;
+                if (spare != null) {
+                    ByteBuffer next = spare;
+                    spare = header;
+                    header = next;
+                    into = next.array();
+                }
                 sender.post(() -> {
-                    try { out.write(frame, from, frame.length - from); }
+                    long began = System.nanoTime();
+                    try { out.write(full, from, full.length - from); }
                     catch (IOException e) { disconnect(client.socket); }
+                    long took = System.nanoTime() - began;
                     handler.post(() -> {
                         sending = false;
+                        sendTime += took;
+                        if (tag == 0 && ++sent % 300 == 0) {
+                            Log.i("iDroidCamera", String.format(java.util.Locale.ROOT, "stream: %d frames sent, %.1f ms each lately, %d left out as iOS was behind", sent, sendTime / 300e6, stale));
+                            sendTime = 0;
+                        }
                         if (tag == 1) {
                             if (source == stillReader && plainOut > 0) plainOut--;
                             onImageAvailable(source);
                         }
-                        else if (pending != null) {
+                        else if (ready) {
+                            ready = false;
+                            if (current == client && source == reader) transmit(source);
+                        }
+                        if (tag == 0 && pending != null) {
                             Image latest = pending;
                             pending = null;
                             if (current == client && source == reader) send(source, latest);

@@ -76,7 +76,7 @@ final class CameraRank {
     }
 
     /** The longest exposure that a moving hand does not smear, of `smear` pixels a second; the lens steadies some of it. */
-    static long still(double smear) { return smear <= 0 ? 50_000_000 : (long) Math.min(50_000_000, 10 / smear * 1e9); }
+    static long still(double smear) { return smear <= 0 ? 50_000_000 : (long) Math.min(50_000_000, 5 / smear * 1e9); }
 
     /** `most`: no longer than this, as far as the sensor's sensitivity makes up for it. */
     static long[] nightExposure(Integer iso, Integer boost, Long exposure, double mean, int minIso, int maxIso, long minTime, long maxTime, long most) {
