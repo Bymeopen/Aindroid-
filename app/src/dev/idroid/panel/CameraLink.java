@@ -1004,7 +1004,9 @@ final class CameraLink implements Closeable {
     }
     private int controlLogs;
 
-    private final Runnable applySettings = () -> {
+    private final Runnable applySettings = this::applyNow;
+
+    private void applyNow() {
         applying = false;
         if (session == null) return;
         try {
@@ -1012,7 +1014,7 @@ final class CameraLink implements Closeable {
         } catch (CameraAccessException | RuntimeException e) {
             Log.w("iDroidCamera", "iOS's setting not made", e);
         }
-    };
+    }
 
     /** Where on the sensor a point of the picture iOS gets is, or null when unknown. */
     private float[] sensorPoint(float[] point) {
