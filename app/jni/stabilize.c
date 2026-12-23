@@ -1,0 +1,403 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Video stabilization from the phone's gyroscope. The gyroscope gives the camera's orientation at
+// every moment; a second, imaginary camera follows it smoothly, and each frame is redrawn as that
+// one would have seen it. Rows are exposed one after another, so each row has its own orientation.
+// Only turning is corrected: a gyroscope does not feel the phone being moved sideways.
+//
+// The gyroscope's motion is compared with the picture's all along. That finds a constant offset
+// between the two clocks, and notices axes that do not belong together, which would double the shake.
+#include "stabilize.h"
+#include <math.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { RING = 1024, NODES = 17, SEG = 32, REACH = 96, SHIFTS = 9, BANDS = 4 };
+#define SHIFT_STEP 4000000LL  // ns between the clock offsets tried, -16 to 16 ms
+
+typedef struct { double w, x, y, z; } Quat;
+typedef struct { int64_t t; double v[3]; Quat q; } Sample;
+typedef struct { double n, pp, mm, pm; } Fit;
+
+struct Stab {
+  int w, h, ow, oh, count, head;  // source and output size
+  double f, crop, axes[9];
+  Sample ring[RING];
+  Quat view;
+  double rate[3];  // of the imaginary camera
+  int64_t last;    // middle of the previous frame, 0 before the first
+  int64_t shift;
+  Fit fit[SHIFTS][2];
+  float *cols, *rows, *old_cols, *old_rows;
+  double was_in[2], was_out[2], sum_in, sum_out;
+  int runs, off;
+  StabStats st;
+};
+
+static Quat mul(Quat a, Quat b) {
+  Quat r = {a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z, a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x, a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w};
+  return r;
+}
+static Quat inv(Quat a) { a.x = -a.x; a.y = -a.y; a.z = -a.z; return a; }
+static Quat unit(Quat a) {
+  double n = 1 / sqrt(a.w * a.w + a.x * a.x + a.y * a.y + a.z * a.z);
+  a.w *= n; a.x *= n; a.y *= n; a.z *= n;
+  return a;
+}
+static Quat turn(const double v[3], double k) {
+  double a = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) * k;
+  double c = fabs(a) < 1e-9 ? k / 2 : sin(a / 2) / (a / k);
+  Quat r = {cos(a / 2), v[0] * c, v[1] * c, v[2] * c};
+  return r;
+}
+static void angles(Quat q, double v[3]) {
+  if (q.w < 0) { q.w = -q.w; q.x = -q.x; q.y = -q.y; q.z = -q.z; }
+  double n = sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
+  double k = n < 1e-9 ? 2 : 2 * atan2(n, q.w) / n;
+  v[0] = q.x * k; v[1] = q.y * k; v[2] = q.z * k;
+}
+static void matrix(Quat q, double m[9]) {
+  m[0] = 1 - 2 * (q.y * q.y + q.z * q.z); m[1] = 2 * (q.x * q.y - q.w * q.z); m[2] = 2 * (q.x * q.z + q.w * q.y);
+  m[3] = 2 * (q.x * q.y + q.w * q.z); m[4] = 1 - 2 * (q.x * q.x + q.z * q.z); m[5] = 2 * (q.y * q.z - q.w * q.x);
+  m[6] = 2 * (q.x * q.z - q.w * q.y); m[7] = 2 * (q.y * q.z + q.w * q.x); m[8] = 1 - 2 * (q.x * q.x + q.y * q.y);
+}
+
+Stab* stab_new(int w, int h, int ow, int oh, double focal, const double axes[9], double crop) {
+  if (w < 4 * REACH || h < 4 * REACH || ow < 2 * SEG || oh < 2 * SEG || ((w | h | ow | oh) & 1) || w > 16384 || h > 16384 ||
+      !(focal > 0) || !(crop > 1)) return NULL;
+  Stab* s = calloc(1, sizeof *s);
+  if (!s) return NULL;
+  s->w = w; s->h = h; s->ow = ow; s->oh = oh; s->f = focal; s->crop = crop;
+  memcpy(s->axes, axes, sizeof s->axes);
+  s->cols = calloc(2 * (size_t)(w + h), sizeof(float));
+  if (!s->cols) { free(s); return NULL; }
+  s->rows = s->cols + w; s->old_cols = s->rows + h; s->old_rows = s->old_cols + w;
+  return s;
+}
+void stab_free(Stab* s) {
+  if (!s) return;
+  free(s->cols < s->old_cols ? s->cols : s->old_cols);
+  free(s);
+}
+
+static const Sample* at(const Stab* s, int back) { return &s->ring[(s->head - 1 - back + RING) % RING]; }
+
+void stab_gyro(Stab* s, int64_t t, double x, double y, double z) {
+  Sample n = {t, {0}, {1, 0, 0, 0}};
+  for (int i = 0; i < 3; i++) n.v[i] = s->axes[3 * i] * x + s->axes[3 * i + 1] * y + s->axes[3 * i + 2] * z;
+  if (s->count) {
+    const Sample* p = at(s, 0);
+    if (t <= p->t) return;
+    if (t - p->t > 200000000) { s->count = 0; s->last = 0; }  // a gap: what came between is unknown
+    else {
+      double mid[3];
+      for (int i = 0; i < 3; i++) mid[i] = (p->v[i] + n.v[i]) / 2;
+      n.q = unit(mul(p->q, turn(mid, (t - p->t) * 1e-9)));
+    }
+  }
+  s->ring[s->head] = n;
+  s->head = (s->head + 1) % RING;
+  if (s->count < RING) s->count++;
+}
+
+// The camera's orientation at t; past the newest sample the turn goes on, for 60 ms at most.
+static int orientation(const Stab* s, int64_t t, Quat* q) {
+  if (!s->count || t < at(s, s->count - 1)->t || t > at(s, 0)->t + 60000000) return 0;
+  int lo = 0, hi = s->count - 1;  // the newest sample not after t
+  while (lo < hi) {
+    int mid = (lo + hi) / 2;
+    if (at(s, mid)->t <= t) hi = mid; else lo = mid + 1;
+  }
+  const Sample* a = at(s, lo);
+  double v[3] = {a->v[0], a->v[1], a->v[2]}, dt = (t - a->t) * 1e-9;
+  if (lo > 0) {
+    const Sample* b = at(s, lo - 1);
+    double k = (double)(t - a->t) / (double)(b->t - a->t) / 2;
+    for (int i = 0; i < 3; i++) v[i] += (b->v[i] - a->v[i]) * k;
+  }
+  *q = mul(a->q, turn(v, dt));
+  return 1;
+}
+
+// Where the middle of a picture taken at orientation a lies in one taken at b.
+static void moved(const Stab* s, Quat a, Quat b, double out[2]) {
+  double m[9];
+  matrix(mul(inv(b), a), m);
+  out[0] = s->f * m[2] / m[8];
+  out[1] = s->f * m[5] / m[8];
+}
+
+// Source position, from the middle, of a point of the output (in source pixels, from the middle) for the orientation change m.
+static void place(const Stab* s, const double m[9], double x, double y, double* sx, double* sy) {
+  double k = 1 / s->crop, X = x * k, Y = y * k, f = s->f;
+  double z = (m[6] * X + m[7] * Y) / f + m[8];
+  *sx = (m[0] * X + m[1] * Y + m[2] * f) / z;
+  *sy = (m[3] * X + m[4] * Y + m[5] * f) / z;
+}
+
+static int fits(const Stab* s, Quat view, const Quat edge[3]) {
+  double hw = s->w / 2.0, hh = s->h / 2.0;
+  for (int r = 0; r < 3; r++) {
+    double m[9], sx, sy;
+    matrix(mul(inv(edge[r]), view), m);
+    for (int c = -1; c <= 1; c++) {
+      place(s, m, c * hw, (r - 1) * hh, &sx, &sy);
+      if (fabs(sx) > hw - 2 || fabs(sy) > hh - 2) return 0;
+    }
+  }
+  return 1;
+}
+
+// Moves the imaginary camera to the middle of this frame, never so far that an edge would show.
+static void follow(Stab* s, Quat now, const Quat edge[3], double dt) {
+  double d[3], limit = atan(s->w / 2.0 * (1 - 1 / s->crop) / s->f), size = 0;
+  Quat before = s->view;
+  s->view = unit(mul(s->view, turn(s->rate, dt)));
+  angles(mul(inv(s->view), now), d);
+  for (int i = 0; i < 3; i++) size += d[i] * d[i];
+  size = fmin(1, sqrt(size) / limit);
+  // A critically damped spring, slow while there is room and stiffer towards the edge.
+  double k = 2 * M_PI * (0.22 + 1.0 * size * size * size) * dt;
+  if (k > 0.7) k = 0.7;
+  double step[3];
+  for (int i = 0; i < 3; i++) {
+    step[i] = fmin(1, 2 * k) * d[i];
+    s->rate[i] += k * k * d[i] / dt;
+  }
+  s->view = unit(mul(s->view, turn(step, 1)));
+  if (fits(s, s->view, edge)) return;
+  s->st.clamped++;
+  angles(mul(inv(now), s->view), d);
+  double lo = 0, hi = 1;
+  for (int i = 0; i < 12; i++) {
+    double mid = (lo + hi) / 2;
+    if (fits(s, mul(now, turn(d, mid)), edge)) lo = mid; else hi = mid;
+  }
+  s->view = unit(mul(now, turn(d, lo)));
+  angles(mul(inv(before), s->view), d);
+  for (int i = 0; i < 3; i++) s->rate[i] += 0.2 * (d[i] / dt - s->rate[i]);
+}
+
+typedef struct {
+  const Stab* s;
+  const uint8_t* src;
+  uint8_t* dst;
+  double (*nodes)[9];
+  int band;
+} Job;
+
+static void* warp_band(void* arg) {
+  const Job* j = arg;
+  const Stab* s = j->s;
+  const uint8_t* src = j->src;
+  uint8_t* dst = j->dst;
+  double (*nodes)[9] = j->nodes;
+  int w = s->w, h = s->h;
+  int ow = s->ow, oh = s->oh;
+  const uint8_t* suv = src + (size_t)w * h;
+  for (int uv = 0; uv < 2; uv++) {
+    int step = uv ? 2 : 1, pw = w / step, ph = h / step;
+    int qw = ow / step, qh = oh / step, segs = (qw + SEG - 1) / SEG;
+    double kx = (double)w / ow, ky = (double)h / oh;
+    for (int y = qh * j->band / BANDS; y < qh * (j->band + 1) / BANDS; y++) {
+      uint8_t* out = dst + (uv ? (size_t)ow * oh : 0) + (size_t)y * ow;
+      double oy = ((y + 0.5) * step - oh / 2.0) * ky, sx, sy, m[9];
+      // The row's own time: that of the source row it comes from.
+      place(s, nodes[NODES / 2], 0, oy, &sx, &sy);
+      double n = (sy / h + 0.5) * (NODES - 1);
+      n = n < 0 ? 0 : n > NODES - 1.001 ? NODES - 1.001 : n;
+      int i = (int)n;
+      for (int e = 0; e < 9; e++) m[e] = nodes[i][e] + (nodes[i + 1][e] - nodes[i][e]) * (n - i);
+      int32_t x0 = 0, y0 = 0;
+      for (int g = 0; g <= segs; g++) {
+        place(s, m, ((g * SEG + 0.5) * step - ow / 2.0) * kx, oy, &sx, &sy);
+        double px = (sx + w / 2.0) / step - 0.5, py = (sy + h / 2.0) / step - 0.5;
+        px = px < 0 ? 0 : px > pw - 1.01 ? pw - 1.01 : px;
+        py = py < 0 ? 0 : py > ph - 1.01 ? ph - 1.01 : py;
+        int32_t x1 = (int32_t)(px * 65536), y1 = (int32_t)(py * 65536);
+        if (g) {
+          int32_t dx = (x1 - x0) / SEG, dy = (y1 - y0) / SEG, X = x0, Y = y0;
+          int from = (g - 1) * SEG, to = g * SEG < qw ? g * SEG : qw;
+          for (int x = from; x < to; x++, X += dx, Y += dy) {
+            int fx = X >> 8 & 255, fy = Y >> 8 & 255;
+            if (!uv) {
+              const uint8_t* p = src + (size_t)(Y >> 16) * w + (X >> 16);
+              int a = p[0] * (256 - fx) + p[1] * fx, b = p[w] * (256 - fx) + p[w + 1] * fx;
+              out[x] = (uint8_t)((a * (256 - fy) + b * fy + 32768) >> 16);
+            } else {
+              const uint8_t* p = suv + (size_t)(Y >> 16) * w + 2 * (X >> 16);
+              for (int c = 0; c < 2; c++) {
+                int a = p[c] * (256 - fx) + p[c + 2] * fx, b = p[w + c] * (256 - fx) + p[w + c + 2] * fx;
+                out[2 * x + c] = (uint8_t)((a * (256 - fy) + b * fy + 32768) >> 16);
+              }
+            }
+          }
+        }
+        x0 = x1; y0 = y1;
+      }
+    }
+  }
+  return NULL;
+}
+
+static void warp(const Stab* s, const uint8_t* src, uint8_t* dst, double nodes[NODES][9]) {
+  Job jobs[BANDS];
+  pthread_t threads[BANDS];
+  int running[BANDS] = {0};
+  for (int i = 0; i < BANDS; i++) {
+    jobs[i] = (Job){s, src, dst, nodes, i};
+    if (i) running[i] = !pthread_create(&threads[i], NULL, warp_band, &jobs[i]);
+  }
+  for (int i = 0; i < BANDS; i++) if (!running[i]) warp_band(&jobs[i]);
+  for (int i = 0; i < BANDS; i++) if (running[i]) pthread_join(threads[i], NULL);
+}
+
+// Brightness across and down the picture's middle half, as slopes: enough to see it shift.
+static void profiles(Stab* s, const uint8_t* src) {
+  int w = s->w, h = s->h;
+  float* t = s->cols; s->cols = s->old_cols; s->old_cols = t;
+  t = s->rows; s->rows = s->old_rows; s->old_rows = t;
+  memset(s->cols, 0, sizeof(float) * w);
+  for (int y = h / 4; y < h * 3 / 4; y += 8) {
+    const uint8_t* p = src + (size_t)y * w;
+    for (int x = 0; x < w; x++) s->cols[x] += p[x];
+  }
+  for (int y = 0; y < h; y++) {
+    const uint8_t* p = src + (size_t)y * w;
+    int sum = 0;
+    for (int x = w / 4; x < w * 3 / 4; x += 8) sum += p[x];
+    s->rows[y] = (float)sum;
+  }
+  for (int x = 0; x + 4 < w; x++) s->cols[x] = s->cols[x + 4] - s->cols[x];
+  for (int y = 0; y + 4 < h; y++) s->rows[y] = s->rows[y + 4] - s->rows[y];
+}
+
+// By how much `now` is shifted from `old`, or no answer when nothing stands out.
+static int shifted(const float* old, const float* now, int n, double* out) {
+  double cost[2 * REACH + 1], sum = 0;
+  int best = 0;
+  for (int d = -REACH; d <= REACH; d++) {
+    float c = 0;
+    for (int i = REACH; i < n - REACH - 4; i++) {
+      float e = now[i + d] - old[i];
+      c += e * e;
+    }
+    cost[d + REACH] = c;
+    sum += c;
+    if (c < cost[best]) best = d + REACH;
+  }
+  if (best == 0 || best == 2 * REACH || cost[best] > 0.35 * sum / (2 * REACH + 1)) return 0;
+  double a = cost[best - 1], b = cost[best], c = cost[best + 1], q = a - 2 * b + c;
+  *out = best - REACH + (q > 0 ? 0.5 * (a - c) / q : 0);
+  return 1;
+}
+
+static double corr(const Fit* f) { return f->pp > 0 && f->mm > 0 ? f->pm / sqrt(f->pp * f->mm) : 0; }
+
+// Compares the picture's motion since the previous frame with the gyroscope's; 0 when they contradict.
+static int compare(Stab* s, int64_t before, int64_t now) {
+  double seen[2];
+  int ok[2] = {shifted(s->old_cols, s->cols, s->w, &seen[0]), shifted(s->old_rows, s->rows, s->h, &seen[1])};
+  if (!ok[0] && !ok[1]) return 1;
+  double told[SHIFTS][2];
+  for (int i = 0; i < SHIFTS; i++) {
+    int64_t by = (i - SHIFTS / 2) * SHIFT_STEP;
+    Quat a, b;
+    if (!orientation(s, before + by, &a) || !orientation(s, now + by, &b)) return 1;
+    moved(s, a, b, told[i]);
+  }
+  int zero = SHIFTS / 2;
+  for (int axis = 0; axis < 2; axis++) {
+    double told0 = fabs(told[zero][axis]);
+    // A phone held still tells nothing, whatever moves before it, and a fast turn is beyond the search.
+    if (!ok[axis] || told0 > REACH * 0.75 || told0 < 1.5) continue;
+    for (int i = 0; i < SHIFTS; i++) {
+      Fit* f = &s->fit[i][axis];
+      f->n++;
+      f->pp += told[i][axis] * told[i][axis];
+      f->mm += seen[axis] * seen[axis];
+      f->pm += told[i][axis] * seen[axis];
+    }
+  }
+  const Fit* x = &s->fit[zero][0], *y = &s->fit[zero][1];
+  s->st.samples = (int)(x->n + y->n);
+  double best = -2, all[SHIFTS];
+  int pick = zero;
+  for (int i = 0; i < SHIFTS; i++) {
+    all[i] = (corr(&s->fit[i][0]) * x->n + corr(&s->fit[i][1]) * y->n) / (x->n + y->n + 1e-9);
+    if (all[i] > best) { best = all[i]; pick = i; }
+  }
+  if (s->st.samples >= 90 && best > 0.8 && best > all[zero] + 0.005) s->shift = (pick - zero) * SHIFT_STEP;
+  int strangers = 0;
+  for (int axis = 0; axis < 2; axis++) {
+    const Fit* f = &s->fit[pick][axis];
+    s->st.corr[axis] = corr(f);
+    s->st.slope[axis] = f->pp > 0 ? f->pm / f->pp : 0;
+    if (f->n >= 60 && corr(f) < -0.4) return 0;
+    strangers += f->n >= 90 && corr(f) < 0.25;
+  }
+  return strangers < 2;  // one axis alone may be fooled, by a scene of stripes for one
+}
+
+int stab_frame(Stab* s, const uint8_t* src, uint8_t* dst, int64_t ts, int64_t exposure, int64_t skew) {
+  int64_t span = llabs(skew), first = ts + exposure / 2 + (skew < 0 ? span : 0) + s->shift;
+  int64_t middle = first + skew / 2;
+  Quat now, edge[3];
+  double nodes[NODES][9];
+  s->st.frames++;
+  if (!s->off) profiles(s, src);
+  int seen = !s->off && orientation(s, middle, &now);
+  for (int r = 0; r < 3 && seen; r++) seen = orientation(s, first + skew * r / 2, &edge[r]);
+  if (!seen) {
+    if (!s->off) s->st.blind++;
+    s->last = 0;
+    for (int i = 0; i < NODES; i++) matrix((Quat){1, 0, 0, 0}, nodes[i]);
+    warp(s, src, dst, nodes);
+    return 1;
+  }
+  int64_t mine = middle - s->shift;
+  double dt = (mine - s->last) * 1e-9;
+  Quat old;
+  int fine = 1;
+  if (!s->last || dt <= 0 || dt > 0.5 || !orientation(s, s->last + s->shift, &old)) {
+    s->view = now;
+    memset(s->rate, 0, sizeof s->rate);
+    s->runs = 0;
+  } else {
+    Quat was = s->view;
+    double in[2], out[2];
+    follow(s, now, edge, dt);
+    moved(s, old, now, in);
+    moved(s, was, s->view, out);
+    if (s->runs++) {
+      for (int i = 0; i < 2; i++) {
+        s->sum_in += (in[i] - s->was_in[i]) * (in[i] - s->was_in[i]);
+        s->sum_out += (out[i] - s->was_out[i]) * (out[i] - s->was_out[i]);
+      }
+    }
+    memcpy(s->was_in, in, sizeof in);
+    memcpy(s->was_out, out, sizeof out);
+    fine = compare(s, s->last, mine);
+  }
+  s->last = mine;
+  for (int i = 0; i < NODES; i++) {
+    Quat q = now;
+    orientation(s, first + skew * i / (NODES - 1), &q);
+    matrix(mul(inv(q), s->view), nodes[i]);
+  }
+  warp(s, src, dst, nodes);
+  if (fine) return 0;
+  s->off = 1;  // only enlarged from here on
+  return 2;
+}
+
+void stab_stats(const Stab* s, StabStats* out) {
+  *out = s->st;
+  int n = s->st.frames > 0 ? s->st.frames : 1;
+  out->shift_ms = s->shift / 1e6;
+  out->shake_in = sqrt(s->sum_in / n);
+  out->shake_out = sqrt(s->sum_out / n);
+}
+void stab_view(const Stab* s, double q[4]) { q[0] = s->view.w; q[1] = s->view.x; q[2] = s->view.y; q[3] = s->view.z; }

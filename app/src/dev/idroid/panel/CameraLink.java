@@ -109,6 +109,11 @@ final class CameraLink implements Closeable {
     /** The name the guest's ultrawide lens has in the capabilities and the D27 profile. */
     static final String ULTRA_WIDE = "Back Ultra Wide Camera";
     private int copyRotation;
+    /** Degrees the picture is turned, by the camera or by us. */
+    private int turned;
+    /** Steadies the preview stream, or null. Then `reader` is larger than `shown`, what the guest gets. */
+    private CameraSteady steady;
+    private Size shown;
 
     CameraLink(Activity activity) throws IOException {
         this.activity = activity;
@@ -256,6 +261,7 @@ final class CameraLink implements Closeable {
                         cameraRotation = rotation;
                         zoomRatio = source.zoom;
                         copyRotation = softwareRotation;
+                        turned = degrees;
                         startPreview(client, source);
                     }
                     @Override public void onDisconnected(CameraDevice device) {
@@ -444,7 +450,10 @@ final class CameraLink implements Closeable {
         @Override
         public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
-            if (s == session) afState = af;
+            if (s == session) {
+                afState = af;
+                if (steady != null) steady.timing(result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW));
+            }
             if ((af == null ? lastAf != null : !af.equals(lastAf)) && afLogs++ < 400) {
                 lastAf = af;
                 android.util.Log.i("iDroid", "camera focus " + CameraRank.afStateName(af) + " mode="
@@ -456,7 +465,9 @@ final class CameraLink implements Closeable {
                 android.util.Log.i("iDroid", "camera stabilization: electronic="
                         + result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE) + " (2 = whole stream) optical="
                         + result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE) + " crop="
-                        + result.get(CaptureResult.SCALER_CROP_REGION));
+                        + result.get(CaptureResult.SCALER_CROP_REGION) + " noise reduction="
+                        + result.get(CaptureResult.NOISE_REDUCTION_MODE) + " edges=" + result.get(CaptureResult.EDGE_MODE)
+                        + " gyro=" + (steady != null && !CameraSteady.refused));
             }
             String id = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
             if (id != null && !id.equals(last)) {
@@ -769,6 +780,8 @@ final class CameraLink implements Closeable {
             android.graphics.Rect sensor = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
             float[] point = CameraTap.point(x, y, w, h, mount == null ? -1 : mount, video);
             if (point == null || sensor == null) return;
+            // What is shown is the middle of what the camera sees.
+            if (steady != null) for (int i = 0; i < 2; i++) point[i] = (float) (0.5 + (point[i] - 0.5) / CameraSteady.CROP);
             int[] a = CameraTap.area(point, sensor.left, sensor.top, sensor.width(), sensor.height());
             stops = 0;
             adjustable = true;
@@ -847,8 +860,17 @@ final class CameraLink implements Closeable {
             if (steady >= 0) builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, steady);
         }
         // Steadier video where the lens has it; unlike electronic stabilization it crops nothing.
-        if (opticalStabilization())
+        // Not under the gyroscope's, which cannot see the lens move. A photo has it either way.
+        if (template == CameraDevice.TEMPLATE_PREVIEW && gyroSteady()) {
+            if (opticalStabilization()) builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF);
+        } else if (opticalStabilization())
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
+        if (template == CameraDevice.TEMPLATE_STILL_CAPTURE && maxQuality(activity)) {
+            if (offers(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY))
+                builder.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY);
+            if (offers(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, CaptureRequest.EDGE_MODE_HIGH_QUALITY))
+                builder.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY);
+        }
         builder.addTarget(target);
         return builder.build();
     }
@@ -860,7 +882,7 @@ final class CameraLink implements Closeable {
             Size still = client.sentStill != null ? client.sentStill : source.still;
             Size preview = client.sentPreview != null ? client.sentPreview : previewSize(activity, source.sizes);
             if (preview == null) preview = still;
-            reader = makeReader(client, out, preview, 0);
+            openPreview(client, out, preview);
             if (!still.equals(preview))
                 stillReader = makeReader(client, out, still, 1);
             try { configureSession(client); }
@@ -870,6 +892,58 @@ final class CameraLink implements Closeable {
             // The camera went while it was being set up, or the guest's end failed.
             if (e instanceof CameraAccessException || e instanceof IllegalStateException) lose();
             else disconnect(client.socket);
+        }
+    }
+
+    /** The preview stream's reader, larger than what the guest gets where it is steadied and the camera can. */
+    private void openPreview(Client client, OutputStream out, Size preview) throws CameraAccessException {
+        shown = preview;
+        if (steady != null) { steady.close(); steady = null; }
+        android.content.SharedPreferences prefs = activity.getSharedPreferences("panel", Context.MODE_PRIVATE);
+        Size source = preview;
+        if (maxQuality(activity) && prefs.getBoolean(STABILIZE, true) && prefs.getBoolean(CameraSteady.ENABLED, true)) {
+            CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
+            if (!sourceRefused) source = steadySource(c, preview);
+            steady = CameraSteady.open(activity, c, client.front, turned, zoomRatio, source, preview);
+            if (steady == null) source = preview;
+        }
+        reader = makeReader(client, out, source, 0);
+    }
+
+    /** The smallest stream of the same shape that makes up for the edges given up, at 30 frames a second. */
+    private static Size steadySource(CameraCharacteristics c, Size preview) {
+        StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        Size[] sizes = map == null ? null : map.getOutputSizes(ImageFormat.YUV_420_888);
+        Size best = preview;
+        if (sizes != null) for (Size s : sizes) {
+            if ((long) s.getWidth() * preview.getHeight() != (long) s.getHeight() * preview.getWidth()
+                    || s.getWidth() < preview.getWidth() * CameraSteady.CROP || s.getWidth() > preview.getWidth() * 1.7
+                    || map.getOutputMinFrameDuration(ImageFormat.YUV_420_888, s) > 33_400_000) continue;
+            if (best == preview || s.getWidth() < best.getWidth()) best = s;
+        }
+        return best;
+    }
+
+    private boolean gyroSteady() { return steady != null && !CameraSteady.refused; }
+
+    private boolean offers(CameraCharacteristics.Key<int[]> key, int mode) {
+        try {
+            int[] all = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId()).get(key);
+            if (all != null) for (int m : all) if (m == mode) return true;
+        } catch (CameraAccessException | RuntimeException e) {
+            // leave the template's
+        }
+        return false;
+    }
+
+    /** The gyroscope does not match the picture: the camera's own stabilization instead, from the next frame on. */
+    private void gyroRefused() {
+        Log.w("iDroidCamera", "gyro stabilization does not match the picture; using the camera's own");
+        if (session == null) return;
+        try {
+            session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, handler);
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w("iDroidCamera", "camera's own stabilization not set", e);
         }
     }
 
@@ -888,18 +962,18 @@ final class CameraLink implements Closeable {
                 session = configured;
                 lensLog = new ActiveLensLog();
                 try {
-                    ImageReader still = stillReader != null ? stillReader : reader;
+                    Size still = stillReader != null ? new Size(stillReader.getWidth(), stillReader.getHeight()) : shown;
                     boolean swap = copyRotation == 90 || copyRotation == 270;
                     ByteBuffer dimensions = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
-                    for (ImageReader src : new ImageReader[]{reader, still})
+                    for (Size src : new Size[]{shown, still})
                         dimensions.putInt(swap ? src.getHeight() : src.getWidth()).putInt(swap ? src.getWidth() : src.getHeight());
                     if (client.sentPreview == null) {
                         client.socket.getOutputStream().write(dimensions.array());
                         client.sentCameraId = camera.getId();
-                        client.sentPreview = new Size(reader.getWidth(), reader.getHeight());
-                        client.sentStill = new Size(still.getWidth(), still.getHeight());
+                        client.sentPreview = shown;
+                        client.sentStill = still;
                     }
-                    Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + reader.getWidth() + "x" +
+                    Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + shown + " from " + reader.getWidth() + "x" +
                           reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation
                           + (zoomRatio == null ? "" : " zoom " + zoomRatio));
                     configured.setRepeatingRequest(preview, lensLog, handler);
@@ -982,6 +1056,7 @@ final class CameraLink implements Closeable {
 
     /** The stabilization mode to ask for, or -1 to leave the camera's own. */
     private int videoStabilization() {
+        if (gyroSteady()) return CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF;
         if (steadyRefused || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(STABILIZE, true)) return -1;
         try {
             CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
@@ -1004,12 +1079,22 @@ final class CameraLink implements Closeable {
     }
 
     /** This camera refused the session with stabilization, stream use cases or the larger preview: not asked for again. */
-    private static volatile boolean steadyRefused, useCasesRefused, largeRefused;
+    private static volatile boolean steadyRefused, useCasesRefused, largeRefused, sourceRefused;
     private boolean usedUseCases;
 
     /** One step back from maximum quality towards the plain session, tried before stills are given up. */
     private boolean stepDown(Client client) throws CameraAccessException {
-        if (videoStabilization() >= 0) {
+        if (shown != null && reader.getWidth() > shown.getWidth()) {
+            Log.w("iDroidCamera", "stream of " + reader.getWidth() + "x" + reader.getHeight() + " for stabilization refused; trying " + shown);
+            sourceRefused = true;
+            ImageReader old = reader;
+            try { openPreview(client, client.socket.getOutputStream(), shown); }
+            catch (IOException e) { return false; }
+            old.close();
+            configureSession(client);
+            return true;
+        }
+        if (videoStabilization() > 0) {
             Log.w("iDroidCamera", "session with electronic stabilization refused; trying without");
             steadyRefused = true;
             configureSession(client);
@@ -1032,7 +1117,7 @@ final class CameraLink implements Closeable {
         Log.w("iDroidCamera", "preview " + reader.getWidth() + "x" + reader.getHeight() + " refused; trying " + smaller);
         ImageReader old = reader;
         try {
-            reader = makeReader(client, client.socket.getOutputStream(), smaller, 0);
+            openPreview(client, client.socket.getOutputStream(), smaller);
         } catch (IOException e) {
             return false;
         }
@@ -1056,7 +1141,8 @@ final class CameraLink implements Closeable {
     private ImageReader makeReader(Client client, OutputStream out, Size size, int tag) {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
         int payload = 1 + Long.BYTES;
-        byte[] frame = new byte[payload + width * height * 3 / 2];
+        CameraSteady steadier = tag == 0 ? steady : null;
+        byte[] frame = new byte[payload + (steadier == null ? width * height : shown.getWidth() * shown.getHeight()) * 3 / 2];
         CameraYuv yuv = new CameraYuv(width, height, rotation);
         frame[0] = (byte) tag;
         ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
@@ -1091,10 +1177,11 @@ final class CameraLink implements Closeable {
                     header.putLong(1, image.getTimestamp());
                     Image.Plane[] planes = image.getPlanes();
                     Image.Plane y = planes[0], u = planes[1], v = planes[2];
-                    yuv.copy(frame, payload,
+                    yuv.copy(steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0,
                             y.getBuffer(), y.getRowStride(), y.getPixelStride(),
                             u.getBuffer(), u.getRowStride(), u.getPixelStride(),
                             v.getBuffer(), v.getRowStride(), v.getPixelStride());
+                    if (steadier != null && !steadier.frame(frame, payload, image.getTimestamp())) handler.post(CameraLink.this::gyroRefused);
                     if (tag == 0) {
                         frame[0] = 0;
                         if (shotAtAcquisition) {
@@ -1243,6 +1330,7 @@ final class CameraLink implements Closeable {
         if (session != null) { session.close(); session = null; }
         if (camera != null) { camera.close(); camera = null; }
         if (reader != null) { reader.close(); reader = null; }
+        if (steady != null) { steady.close(); steady = null; }
         if (stillReader != null) { stillReader.close(); stillReader = null; }
     }
 

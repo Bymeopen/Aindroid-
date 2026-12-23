@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A made-up scene filmed by a shaking camera with a gyroscope: app/jni/stabilize.c has to redraw it
+// as its steadied camera would have seen it, find a clock offset, and refuse axes that do not match.
+#include "../../app/jni/stabilize.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+enum { W = 640, H = 480, OW = 480, OH = 360 };  // as 2880x2160 becomes 1920x1440, two thirds and more
+static const double F = 444;  // the phone's main lens, scaled to 640
+static int fails;
+static void check(int ok, const char* what, double got) {
+  if (!ok) { fails++; printf("FAIL: %s (%g)\n", what, got); }
+}
+
+// Back camera of a phone: right is down the phone (-Y), down is -X, forward is -Z.
+static const double BACK[9] = {0, -1, 0, -1, 0, 0, 0, 0, -1};
+
+typedef struct { double m[9]; } Mat;
+static Mat mm(Mat a, Mat b) {
+  Mat r;
+  for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
+    r.m[3 * i + j] = a.m[3 * i] * b.m[j] + a.m[3 * i + 1] * b.m[3 + j] + a.m[3 * i + 2] * b.m[6 + j];
+  return r;
+}
+static Mat rodrigues(double x, double y, double z) {
+  double a = sqrt(x * x + y * y + z * z), c = cos(a), s = a < 1e-12 ? 1 : sin(a) / a, k = a < 1e-12 ? 0.5 : (1 - c) / (a * a);
+  Mat r = {{c + k * x * x, k * x * y - s * z, k * x * z + s * y, k * x * y + s * z, c + k * y * y, k * y * z - s * x,
+            k * x * z - s * y, k * y * z + s * x, c + k * z * z}};
+  return r;
+}
+
+// Device turning rate: hand shake, steps, and a pan (from side to side, held sideways). pan in rad/s.
+static double pan, hand = 1;
+static void rate(double t, double w[3]) {
+  w[0] = 0.10 * sin(2 * M_PI * 1.9 * t) + 0.12 * sin(2 * M_PI * 5.3 * t + 1) + pan;
+  w[1] = 0.12 * sin(2 * M_PI * 1.6 * t + 2) + 0.10 * sin(2 * M_PI * 6.1 * t);
+  w[2] = 0.08 * sin(2 * M_PI * 2.3 * t + 0.5);
+  for (int i = 0; i < 3; i++) w[i] *= hand;
+}
+enum { FINE = 4000 };  // orientation steps per second
+static Mat* path;      // camera to world
+static int steps;
+static void film(double seconds) {
+  steps = (int)(seconds * FINE) + 1;
+  path = realloc(path, steps * sizeof(Mat));
+  Mat r = rodrigues(0, 0, 0);
+  for (int i = 0; i < steps; i++) {
+    path[i] = r;
+    double w[3], c[3];
+    rate((i + 0.5) / FINE, w);
+    for (int j = 0; j < 3; j++) c[j] = (BACK[3 * j] * w[0] + BACK[3 * j + 1] * w[1] + BACK[3 * j + 2] * w[2]) / FINE;
+    r = mm(r, rodrigues(c[0], c[1], c[2]));
+  }
+}
+static double scene(const Mat* r, double x, double y) {
+  const double* m = r->m;
+  double X = x / F, Y = y / F, a = m[0] * X + m[1] * Y + m[2], b = m[3] * X + m[4] * Y + m[5], c = m[6] * X + m[7] * Y + m[8];
+  double u = atan2(a, c), v = b / sqrt(a * a + c * c);
+  double g = sin(23 * u + 3 * sin(5 * v)) + sin(31 * v + 2 * sin(7 * u)) + sin(47 * u - 11) * 0.7 + sin(13 * u + 41 * v) * 0.6;
+  return 128 + 28 * g;
+}
+static void shoot(uint8_t* out, double start, double skew) {
+  for (int y = 0; y < H; y++) {
+    const Mat* r = &path[(int)((start + skew * (y + 0.5) / H) * FINE + 0.5)];
+    for (int x = 0; x < W; x++) out[y * W + x] = (uint8_t)(scene(r, x + 0.5 - W / 2, y + 0.5 - H / 2) + 0.5);
+  }
+  for (int y = 0; y < H / 2; y++) for (int x = 0; x < W / 2; x++) {
+    out[W * H + y * W + 2 * x] = out[2 * y * W + 2 * x];
+    out[W * H + y * W + 2 * x + 1] = 255 - out[2 * y * W + 2 * x];
+  }
+}
+
+typedef struct { int code; double worst; StabStats st; } Run;
+// late: how much later the gyroscope's clock is. sign: -1 for a gyroscope that turns the other way.
+static Run run(double seconds, double skew, double late, double sign, const double axes[9]) {
+  Run r = {0};
+  uint8_t *in = malloc(W * H * 3 / 2), *out = malloc(OW * OH * 3 / 2);
+  Stab* s = stab_new(W, H, OW, OH, F, axes, 1.2);
+  film(seconds + 0.5);
+  double fed = 0;
+  int64_t base = 5000000000000LL;
+  for (int n = 0; n < seconds * 30; n++) {
+    double t = 0.1 + n / 30.0;
+    for (; fed < t + 0.05; fed += 0.005) {
+      double w[3];
+      rate(fed, w);
+      stab_gyro(s, base + (int64_t)((fed + late) * 1e9), sign * w[0], sign * w[1], sign * w[2]);
+    }
+    shoot(in, t, skew);
+    int code = stab_frame(s, in, out, base + (int64_t)(t * 1e9), 0, (int64_t)(skew * 1e9));
+    if (code == 2) { r.code = 2; break; }
+    if (code) r.code = code;
+    if (late || n % 15 != 14) continue;
+    // The world starts where the gyroscope did, so the steadied view can be drawn directly.
+    double q[4], sum = 0;
+    int count = 0;
+    stab_view(s, q);
+    double half = acos(fmax(-1, fmin(1, q[0]))), k = half < 1e-9 ? 2 : 2 * half / sin(half);
+    Mat view = rodrigues(q[1] * k, q[2] * k, q[3] * k);
+    for (int y = 4; y < OH - 4; y += 3) for (int x = 4; x < OW - 4; x += 3) {
+      double k = (double)W / OW / 1.2, e = out[y * OW + x] - scene(&view, (x + 0.5 - OW / 2) * k, (y + 0.5 - OH / 2) * k);
+      sum += e * e;
+      count++;
+    }
+    double rms = sqrt(sum / count);
+    if (rms > r.worst) r.worst = rms;
+    sum = 0;
+    for (int y = 4; y < OH / 2 - 4; y += 3) for (int x = 4; x < OW / 2 - 4; x += 3) {
+      const uint8_t* uv = out + OW * OH + y * OW + 2 * x;
+      double e = uv[0] - out[2 * y * OW + 2 * x], o = uv[0] + uv[1] - 255;
+      sum += e * e + o * o;
+    }
+    check(sqrt(sum / (OH / 6 * OW / 6)) < 9, "colours lie where the picture does", sqrt(sum / (OH / 6 * OW / 6)));
+  }
+  stab_stats(s, &r.st);
+  stab_free(s);
+  free(in); free(out);
+  return r;
+}
+static void show(const char* name, Run r) {
+  printf("%s: code %d, off by %.1f, shake %.2f -> %.2f px, slope %.2f %.2f, corr %.2f %.2f, clock %.0f ms, clamped %d/%d, samples %d\n", name,
+         r.code, r.worst, r.st.shake_in, r.st.shake_out, r.st.slope[0], r.st.slope[1], r.st.corr[0], r.st.corr[1],
+         r.st.shift_ms, r.st.clamped, r.st.frames, r.st.samples);
+}
+
+int main(void) {
+  // The phone reports the pose of its back camera as this quaternion (x, y, z, w): the same axes.
+  double x = -0.707107, y = 0.707107, pose[9] = {1 - 2 * y * y, 2 * x * y, 0, 2 * x * y, 1 - 2 * x * x, 0, 0, 0, 1 - 2 * (x * x + y * y)};
+  for (int i = 0; i < 9; i++) check(fabs(pose[i] - BACK[i]) < 1e-3, "axes match the phone's own", i);
+
+  Run r = run(4, 0, 0, 1, BACK);
+  show("shake", r);
+  check(r.code == 0, "steadied", r.code);
+  check(r.worst < 4, "drawn as the steadied camera sees it", r.worst);
+  check(r.st.shake_out < 0.15 * r.st.shake_in, "far less shake", r.st.shake_out / r.st.shake_in);
+  check(fabs(r.st.slope[0] - 1) < 0.1 && fabs(r.st.slope[1] - 1) < 0.1, "picture moves as told", r.st.slope[0]);
+
+  r = run(4, 0.02, 0, 1, BACK);
+  show("rows one after another", r);
+  check(r.worst < 5, "slanted rows straightened", r.worst);
+
+  pan = 0.5;
+  r = run(4, 0.02, 0, 1, BACK);
+  show("panning", r);
+  check(r.worst < 5, "a pan is drawn right, edges included", r.worst);
+  check(r.code == 0, "a pan is no reason to stop", r.code);
+  check(r.st.shake_out < 0.3 * r.st.shake_in, "a pan is smooth", r.st.shake_out / r.st.shake_in);
+  pan = 0;
+
+  // Hardly any motion: not enough to judge by, even where the gyroscope contradicts the picture.
+  hand = 0.02;
+  r = run(8, 0, 0, -1, BACK);
+  show("held still", r);
+  check(r.code == 0 && r.st.samples == 0, "nothing learnt without motion", r.st.samples);
+  hand = 1;
+
+  r = run(8, 0, 0.008, 1, BACK);
+  show("late clock", r);
+  check(r.st.shift_ms == 8, "clock offset found", r.st.shift_ms);
+
+  r = run(8, 0, 0, -1, BACK);
+  show("wrong direction", r);
+  check(r.code == 2, "wrong direction refused", r.code);
+  const double swapped[9] = {-1, 0, 0, 0, 1, 0, 0, 0, -1};
+  r = run(12, 0, 0, 1, swapped);
+  show("wrong axes", r);
+  check(r.code == 2, "wrong axes refused", r.code);
+
+  // Without a gyroscope: only enlarged, and as large as a real frame, how long it takes.
+  int w = 2880, h = 2160;
+  uint8_t *in = calloc(1, w * h * 3 / 2), *out = malloc(1920 * 1440 * 3 / 2);
+  Stab* s = stab_new(w, h, 1920, 1440, 1996, BACK, 1.2);
+  check(stab_frame(s, in, out, 1000, 0, 0) == 1, "no gyroscope data", 0);
+  struct timespec a, b;
+  clock_gettime(CLOCK_MONOTONIC, &a);
+  for (int i = 0; i < 20; i++) stab_frame(s, in, out, 1000 + i, 0, 0);
+  clock_gettime(CLOCK_MONOTONIC, &b);
+  printf("2880x2160 to 1920x1440: %.1f ms a frame here\n", ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / 20);
+  stab_free(s);
+  free(in); free(out); free(path);
+  puts(fails ? "stabilizetest: FAILED" : "stabilizetest: all passed");
+  return fails != 0;
+}
