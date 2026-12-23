@@ -880,7 +880,7 @@ final class CameraLink implements Closeable {
         if (torchOn || isos == null || times == null
                 || !offers(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
                 || !offers(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, CaptureRequest.CONTROL_AE_MODE_OFF)) return null;
-        return CameraRank.nightExposure(iso, boost, exposure, mean, isos.getLower(), isos.getUpper(), times.getLower(), times.getUpper());
+        return CameraRank.nightExposure(iso, boost, exposure, stops < 0 ? 0 : mean, isos.getLower(), isos.getUpper(), times.getLower(), times.getUpper());
     }
 
     /** All frames of the burst are in, or no more will come. */

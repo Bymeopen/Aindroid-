@@ -69,19 +69,24 @@ final class CameraRank {
     /**
      * Exposure for one of several photos to merge: {time in ns, ISO}, or null to leave it to the camera. The camera
      * keeps to very short times in the dark (10 ms at its highest ISO) and the photo stays black; several photos
-     * bear longer ones, as the shaken are left out. `mean` is the preview's brightness, 0..255.
+     * bear longer ones, as the shaken are left out. `mean` is the preview's brightness, 0..255, or 0 to leave it as it is.
      */
     static long[] nightExposure(Integer iso, Integer boost, Long exposure, double mean, int minIso, int maxIso, long minTime, long maxTime) {
         if (iso == null || iso <= 0 || exposure == null || exposure <= 0 || maxIso <= minIso) return null;
         double total = (double) iso * (boost == null || boost <= 0 ? 100 : boost) / 100 * exposure;
-        // At its limit the camera wanted more light than it took. Otherwise its brightness is as it should be.
-        if (iso >= maxIso * 0.93 && mean > 0 && mean < NIGHT_MEAN) total *= Math.min(4, Math.pow(NIGHT_MEAN / mean, 2.2));
+        // At its limit the camera wanted more light than it took: longer times too. Otherwise only a little is added,
+        // by sensitivity alone, or people who move would blur more.
+        double lift = mean > 0 && mean < NIGHT_MEAN ? Math.pow(NIGHT_MEAN / mean, 2.2) : 1;
+        if (iso >= maxIso * 0.93) {
+            total *= Math.min(4, lift);
+            lift = 1;
+        } else lift = Math.min(1.6, lift);
         // Whole periods of the lamps' flicker, which the camera's own time tells: 1/100 s, or 1/120 s.
         double r100 = exposure / 1e7, r120 = exposure * 120 / 1e9;
         double period = Math.abs(r120 - Math.rint(r120)) + 0.02 < Math.abs(r100 - Math.rint(r100)) && r120 > 0.9 ? 1e9 / 120 : 1e7;
         long steps = Math.max(1, Math.min((long) (50_000_000 / period), (long) Math.ceil(total / 800 / period)));
         long time = Math.max(minTime, Math.min(maxTime, Math.round(steps * period)));
-        return new long[] {time, Math.max(minIso, Math.min(maxIso, Math.round(total / time)))};
+        return new long[] {time, Math.max(minIso, Math.min(maxIso, Math.round(total * lift / time)))};
     }
     private static final double NIGHT_MEAN = 70;
 }

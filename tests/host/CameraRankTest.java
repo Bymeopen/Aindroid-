@@ -49,6 +49,10 @@ public class CameraRankTest {
         eq("bright enough: no more light", true, Math.abs(e[0] / 1e7 * e[1] - 4079) < 5);
         e = CameraRank.nightExposure(2000, 100, 8_333_333L, 80, 64, 4079, 25950, 1_000_000_000L);
         eq("lamps at 60 Hz", 0L, Math.round(e[0] * 120 / 1e9 * 100) % 100);
+        e = CameraRank.nightExposure(791, 100, 30_000_000L, 61, 64, 4079, 25950, 1_000_000_000L);
+        eq("dim, not at the limit: more sensitivity, no more time", true, e[0] == 30_000_000L && e[1] > 1040 && e[1] < 1110);
+        e = CameraRank.nightExposure(791, 100, 30_000_000L, 0, 64, 4079, 25950, 1_000_000_000L);
+        eq("darkened on purpose", true, e[0] == 30_000_000L && e[1] == 791);
         eq("nothing known", true, CameraRank.nightExposure(null, 100, 10_000_000L, 80, 64, 4079, 0, 1) == null);
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
