@@ -43,6 +43,23 @@ JNIEXPORT jint FN(frame)(JNIEnv* e, jclass type, jlong s, jbyteArray src, jbyteA
   return result;
 }
 
+// Straight from the camera's buffers, without a copy: u and v are views of one plane of pairs. -1 when they are not.
+JNIEXPORT jint FN(picture)(JNIEnv* e, jclass type, jlong s, jint w, jint h, jobject y, jint yRow, jobject u, jobject v, jint uvRow,
+                           jbyteArray dst, jint at, jlong ts, jlong exposure, jlong skew) {
+  (void)type;
+  const uint8_t *py = (*e)->GetDirectBufferAddress(e, y), *pu = (*e)->GetDirectBufferAddress(e, u), *pv = (*e)->GetDirectBufferAddress(e, v);
+  if (!py || !pu || !pv || (pu - pv != 1 && pv - pu != 1) || yRow < w || uvRow < w ||
+      (*e)->GetDirectBufferCapacity(e, y) < (jlong)yRow * (h - 1) + w ||
+      (*e)->GetDirectBufferCapacity(e, u) < (jlong)uvRow * (h / 2 - 1) + w - 1 ||
+      (*e)->GetDirectBufferCapacity(e, v) < (jlong)uvRow * (h / 2 - 1) + w - 1) return -1;
+  StabPicture p = {py, pu < pv ? pu : pv, yRow, uvRow, pv < pu};
+  uint8_t* out = (*e)->GetPrimitiveArrayCritical(e, dst, NULL);
+  if (!out) return -1;
+  jint result = stab_picture((Stab*)(intptr_t)s, &p, out + at, ts, exposure, skew);
+  (*e)->ReleasePrimitiveArrayCritical(e, dst, out, 0);
+  return result;
+}
+
 JNIEXPORT void FN(stats)(JNIEnv* e, jclass type, jlong s, jdoubleArray into) {
   (void)type;
   StabStats t;

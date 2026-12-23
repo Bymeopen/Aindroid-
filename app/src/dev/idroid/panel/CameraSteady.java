@@ -34,8 +34,7 @@ final class CameraSteady implements SensorEventListener {
     private final SensorManager sensors;
     private final HandlerThread thread = new HandlerThread("camera-gyro");
     private final boolean upsideDown;
-    private final byte[] scratch;
-    private final int needed;
+    private final int needed, sourceWidth, sourceHeight;
     private long handle;
     private volatile long exposure = 10_000_000, skew = 15_000_000;
     /** The focal length at the camera's zoom ratio `base`, where iOS's own zoom is 1. */
@@ -51,6 +50,12 @@ final class CameraSteady implements SensorEventListener {
     private int zoomCount;
     private long spent;
     private int frames;
+    /** Frames that came more than half a frame late or not at all, by the camera's own times. */
+    private int gaps;
+    private long before;
+    /** How fast the phone turns just now, in rad/s. */
+    private volatile double turning;
+    private byte[] scratch;
 
     /** degrees: how far CameraLink turns the picture. Null when this phone or camera cannot. */
     static CameraSteady open(Context context, CameraCharacteristics c, boolean front, int degrees, Float zoom, Size source, Size output) {
@@ -80,7 +85,8 @@ final class CameraSteady implements SensorEventListener {
         this.sensors = sensors;
         this.handle = handle;
         this.upsideDown = upsideDown;
-        scratch = new byte[source.getWidth() * source.getHeight() * 3 / 2];
+        sourceWidth = source.getWidth();
+        sourceHeight = source.getHeight();
         needed = output.getWidth() * output.getHeight() * 3 / 2;
     }
 
@@ -99,7 +105,13 @@ final class CameraSteady implements SensorEventListener {
     }
 
     /** Where to put the source frame before calling frame(). Camera handler only. */
-    byte[] scratch() { return scratch; }
+    byte[] scratch() {
+        if (scratch == null) scratch = new byte[sourceWidth * sourceHeight * 3 / 2];
+        return scratch;
+    }
+
+    /** How many pixels a second a photo of this width smears now, at iOS's zoom, without the lens's own stabilization. */
+    double smear(int width) { return turning * focal * want * width / sourceWidth; }
 
     /** From the capture results: how long rows are exposed and read out. */
     void timing(Long exposure, Long skew) {
@@ -148,29 +160,60 @@ final class CameraSteady implements SensorEventListener {
         }
     }
 
-    /** Draws the steadied frame at `at`. False once, when the gyroscope turns out not to match the picture. */
-    synchronized boolean frame(byte[] into, int at, long timestamp) {
+    /** The zoom of a frame drawn like this against iOS's whole picture. */
+    static double shows(double crop, double ratio, double base) { return crop * ratio / (CROP * base); }
+
+    /** What the latest frame shows, for iOS to enlarge only the rest. Camera handler only. */
+    float shown() { return (float) shown; }
+    private double shown = 1;
+
+    /** As the other frame(), straight from the camera's planes. Null when they are not laid out for that. */
+    synchronized Boolean frame(android.media.Image.Plane[] p, byte[] into, int at, long timestamp) {
         if (handle == 0 || at < 0 || into.length - at < needed) return true;
-        double ratio = drawn = ratio(timestamp);
-        zoom(handle, focal * ratio / base, Math.max(1.02, CROP * want * base / ratio));
-        long start = System.nanoTime();
-        int result = frame(handle, scratch, into, at, timestamp, exposure, upsideDown ? -skew : skew);
+        if (upsideDown || p[0].getPixelStride() != 1 || p[1].getPixelStride() != 2 || p[2].getPixelStride() != 2
+                || p[1].getRowStride() != p[2].getRowStride()) return null;
+        long start = begin(timestamp);
+        int result = picture(handle, sourceWidth, sourceHeight, p[0].getBuffer(), p[0].getRowStride(), p[1].getBuffer(), p[2].getBuffer(),
+                p[1].getRowStride(), into, at, timestamp, exposure, skew);
+        return result < 0 ? null : (Boolean) done(start, result, timestamp);
+    }
+
+    private long begin(long timestamp) {
+        double ratio = drawn = ratio(timestamp), crop = Math.max(1.02, CROP * want * base / ratio);
+        zoom(handle, focal * ratio / base, crop);
+        shown = shows(crop, ratio, base);
+        return System.nanoTime();
+    }
+
+    private boolean done(long start, int result, long timestamp) {
         spent += System.nanoTime() - start;
+        if (before != 0 && timestamp - before > 50_000_000) gaps++;
+        before = timestamp;
         if (++frames % LOG_FRAMES == 0 || result == 2) log();
         if (result != 2) return true;
         refused = true;
         return false;
     }
 
+    /** Draws the steadied frame at `at`. False once, when the gyroscope turns out not to match the picture. */
+    synchronized boolean frame(byte[] into, int at, long timestamp) {
+        if (handle == 0 || at < 0 || into.length - at < needed) return true;
+        long start = begin(timestamp);
+        int result = frame(handle, scratch, into, at, timestamp, exposure, upsideDown ? -skew : skew);
+        return done(start, result, timestamp);
+    }
+
     private void log() {
         double[] v = new double[13];
         stats(handle, v);
         Log.i("iDroidCamera", String.format(Locale.ROOT, "gyro stabilization: %.0f frames (%.0f without gyro, %.0f at the edge), shake %.2f -> %.2f px,"
-                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame, exposure %.1f skew %.1f ms, zoom %.2f by camera %.2f (asked %.2f)",
-                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), exposure / 1e6, skew / 1e6, want, drawn, asked));
+                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame, exposure %.1f skew %.1f ms, zoom %.2f by camera %.2f (asked %.2f), %d late, %s copy",
+                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), exposure / 1e6, skew / 1e6, want, drawn, asked, gaps, scratch == null ? "no" : "with"));
     }
 
     @Override public synchronized void onSensorChanged(SensorEvent e) {
+        double speed = Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
+        turning += (speed - turning) * 0.05;  // over a tenth of a second
         if (handle != 0) gyro(handle, e.timestamp, e.values[0], e.values[1], e.values[2]);
     }
 
@@ -192,5 +235,7 @@ final class CameraSteady implements SensorEventListener {
     private static native void gyro(long handle, long t, float x, float y, float z);
     private static native void zoom(long handle, double focal, double crop);
     private static native int frame(long handle, byte[] src, byte[] dst, int at, long timestamp, long exposure, long skew);
+    private static native int picture(long handle, int w, int h, java.nio.ByteBuffer y, int yRow, java.nio.ByteBuffer u, java.nio.ByteBuffer v, int uvRow,
+            byte[] dst, int at, long timestamp, long exposure, long skew);
     private static native void stats(long handle, double[] into);
 }

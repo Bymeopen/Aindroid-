@@ -72,6 +72,14 @@ final class CameraRank {
      * bear longer ones, as the shaken are left out. `mean` is the preview's brightness, 0..255, or 0 to leave it as it is.
      */
     static long[] nightExposure(Integer iso, Integer boost, Long exposure, double mean, int minIso, int maxIso, long minTime, long maxTime) {
+        return nightExposure(iso, boost, exposure, mean, minIso, maxIso, minTime, maxTime, 50_000_000);
+    }
+
+    /** The longest exposure that a moving hand does not smear, of `smear` pixels a second; the lens steadies some of it. */
+    static long still(double smear) { return smear <= 0 ? 50_000_000 : (long) Math.min(50_000_000, 10 / smear * 1e9); }
+
+    /** `most`: no longer than this, as far as the sensor's sensitivity makes up for it. */
+    static long[] nightExposure(Integer iso, Integer boost, Long exposure, double mean, int minIso, int maxIso, long minTime, long maxTime, long most) {
         if (iso == null || iso <= 0 || exposure == null || exposure <= 0 || maxIso <= minIso) return null;
         double total = (double) iso * (boost == null || boost <= 0 ? 100 : boost) / 100 * exposure;
         // At its limit the camera wanted more light than it took: longer times too. Otherwise only a little is added,
@@ -85,6 +93,8 @@ final class CameraRank {
         double r100 = exposure / 1e7, r120 = exposure * 120 / 1e9;
         double period = Math.abs(r120 - Math.rint(r120)) + 0.02 < Math.abs(r100 - Math.rint(r100)) && r120 > 0.9 ? 1e9 / 120 : 1e7;
         long steps = Math.max(1, Math.min((long) (50_000_000 / period), (long) Math.ceil(total / 800 / period)));
+        long fewest = Math.max(1, (long) Math.ceil(total * lift / maxIso / period - 0.05));
+        steps = Math.min(steps, Math.max(fewest, (long) (most / period)));
         long time = Math.max(minTime, Math.min(maxTime, Math.round(steps * period)));
         return new long[] {time, Math.max(minIso, Math.min(maxIso, Math.round(total * lift / time)))};
     }

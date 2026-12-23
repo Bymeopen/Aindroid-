@@ -49,7 +49,7 @@ public final class CameraControlsTest {
         old.take(m(6, 0, 400, 0.01f), false);
         check(old.take(m(1, 0, 0.1f, 0.1f, 0.2f, 0.2f), false) == FOCUS && !old.manual(), "a tap ends a manual exposure");
         CameraControls z = new CameraControls();
-        check(z.take(m(7, 0, 2.5f), false) == CameraControls.Todo.ZOOM && z.zoom == 2.5f, "zoom");
+        check(z.take(m(7, 0, 2.5f), false) == CameraControls.Todo.ZOOM && z.zoom == 2.5f && z.zooms, "zoom");
         check(z.take(m(7, 0, 2.5f), false) == NOTHING && !z.stays(), "the same zoom");
         check(z.take(m(7, 0, 0.5f), false) == CameraControls.Todo.ZOOM && z.zoom == 1, "never less than the picture");
         check(CameraControls.spare(1) == 1 && CameraControls.spare(1.1) == 1.1 && CameraControls.spare(5) == 1.25, "what drawing enlarges");

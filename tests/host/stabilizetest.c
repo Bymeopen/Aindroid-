@@ -207,6 +207,21 @@ int main(void) {
   for (int i = 0; i < 20; i++) stab_frame(s, in, out, 1000 + i, 0, 0);
   clock_gettime(CLOCK_MONOTONIC, &b);
   printf("2880x2160 to 1920x1440: %.1f ms a frame here\n", ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / 20);
+  // The camera's own layout, with wider rows and Cr first, gives the very same picture.
+  {
+    int yr = w + 64, cr = w + 128, size = 1920 * 1440 * 3 / 2;
+    uint8_t *y = malloc((size_t)yr * h), *uv = malloc((size_t)cr * h / 2), *other = malloc(size);
+    unsigned seed = 7;
+    for (int i = 0; i < w * h * 3 / 2; i++) in[i] = (uint8_t)((seed = seed * 1103515245 + 12345) >> 16);
+    for (int j = 0; j < h; j++) memcpy(y + (size_t)j * yr, in + (size_t)j * w, w);
+    for (int j = 0; j < h / 2; j++) for (int i = 0; i < w; i++) uv[(size_t)j * cr + i] = in[(size_t)(h + j) * w + (i ^ 1)];
+    StabPicture p = {y, uv, yr, cr, 1};
+    stab_zoom(s, 1996 * 1.6, 1.5);
+    stab_frame(s, in, out, 5000, 0, 0);
+    stab_picture(s, &p, other, 5000, 0, 0);
+    check(!memcmp(out, other, size), "rows apart, Cr first", 0);
+    free(y); free(uv); free(other);
+  }
   stab_free(s);
   free(in); free(out); free(path);
   puts(fails ? "stabilizetest: FAILED" : "stabilizetest: all passed");

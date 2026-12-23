@@ -23,10 +23,9 @@ enum { CONTROL_CONTINUOUS = 1, CONTROL_SMOOTH = 2, CONTROL_DEFAULT_AREA = 4 };
 
 // provider.m
 void cameraSendControl(const struct CameraControl *control);  // to the stream that is running, if any
-void cameraSetZoom(id device, float zoom);                    // kept for the stream if none runs yet
 void cameraNote(NSString *text);                              // a line for the app's log
-// controls.m
 #ifndef CAMERA_LENS_ZOOM
 #define CAMERA_LENS_ZOOM "/usr/libexec/idroid-camera-lens-zoom"  // there when the app zooms (GuestFiles.java)
 #endif
+// controls.m
 void cameraInstallControls(void);

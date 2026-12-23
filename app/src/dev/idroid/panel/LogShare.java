@@ -59,6 +59,25 @@ final class LogShare {
         });
     }
 
+    /** What the archive holds besides the logs that AppLog follows itself, as one text for the start of a run's log. */
+    static String about(Context c) {
+        File home = Kernel.home(c);
+        StringBuilder s = new StringBuilder();
+        part(s, "perangkat", report(() -> SettingsActivity.device(c) + "\n" + listing(home)));
+        part(s, "cek perangkat", report(() -> DeviceReport.build(c)));
+        for (String name : SETTINGS) part(s, name, AppLog.tail(new File(home, name), 64 << 10));
+        part(s, PREVIOUS, AppLog.tail(new File(home, PREVIOUS), PREVIOUS_BYTES));
+        part(s, "camera-capabilities.json", AppLog.tail(new File(c.getFilesDir(), "camera-capabilities.json"), 64 << 10));
+        part(s, "data kamera", report(() -> CameraDump.build(c)));
+        return s.append("\n=== akhir data awal ===\n").toString();
+    }
+
+    private static void part(StringBuilder s, String name, String text) {
+        if (text == null || text.isEmpty()) return;
+        s.append("\n=== ").append(name).append(" ===\n").append(text);
+        if (!text.endsWith("\n")) s.append('\n');
+    }
+
     // A small, editable alternative to an archive. No logcat, crash reports or file listing.
     static String excerpt(Context c) {
         File home = Kernel.home(c);

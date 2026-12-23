@@ -299,6 +299,23 @@ static int torch_set_level(struct StreamState *state, CFTypeRef v) {
   return 0;
 }
 
+/* iOS's own way to zoom with the lens. For each frame it writes the stream property ZoomFactor, up to MaxZoomFactor, if
+   the stream says it has them; then it reads from the frame's metadata how far the lens really was, and enlarges the
+   finished picture only by what is missing. Without the properties it does all of the zoom that way. */
+#define MOST_ZOOM 8.0f
+static bool lens_zoom(void) {
+  static dispatch_once_t once;
+  static bool on;
+  dispatch_once(&once, ^{
+    on = !access(CAMERA_LENS_ZOOM, F_OK);
+    cameraNote(on ? @"zoom: by the lens" : @"zoom: by iOS");
+  });
+  return on;
+}
+static float zoom_value(id v) {
+  float zoom = [v isKindOfClass:[NSNumber class]] ? [v floatValue] : 1;
+  return zoom >= 1 ? fminf(zoom, MOST_ZOOM) : 1; /* also for NaN */
+}
 static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
                        CFTypeRef *out) {
   (void)a;
@@ -352,12 +369,17 @@ static int stream_copy(CFTypeRef o, CFStringRef k, CFAllocatorRef a,
     if (torch_host_has_flash(state))
       props[@"TorchLevel"] = [NSDictionary dictionary];
     props[@"StillImageCaptureNow"] = [NSDictionary dictionary];
+    if (lens_zoom()) props[@"ZoomFactor"] = props[@"MaxZoomFactor"] = [NSDictionary dictionary];
     props[@"SupportedFormatsArray"] = [NSDictionary dictionary];
     *out = CFRetain((CFTypeRef)props);
     return 0;
   }
   pthread_mutex_unlock(&state->lock);
   v = values[(NSString *)k];
+  if (!v && lens_zoom()) {
+    if (CFEqual(k, CFSTR("MaxZoomFactor"))) v = @(MOST_ZOOM);
+    if (CFEqual(k, CFSTR("ZoomFactor"))) v = @1.0f;
+  }
   if (v) {
     *out = CFRetain((CFTypeRef)v);
     return 0;
@@ -472,37 +494,19 @@ void cameraSendControl(const struct CameraControl *control) {
   pthread_mutex_unlock(&state->lock);
   CFRelease(stream);
 }
-/* The latest zoom, for a stream that starts after iOS set it: g_zoomPort is the camera that ran then, if any. */
-static id g_zoomDevice; /* weak */
-static float g_zoom;
-static CFStringRef g_zoomPort;
-static CFAbsoluteTime g_zoomTime;
 static void send_zoom(float zoom) {
   struct CameraControl control = {.op = OP_ZOOM, .value = {zoom}};
   cameraSendControl(&control);
 }
-void cameraSetZoom(id device, float zoom) {
-  pthread_mutex_lock(&g_activeLock);
-  objc_storeWeak(&g_zoomDevice, device);
-  g_zoom = zoom;
-  g_zoomTime = CFAbsoluteTimeGetCurrent();
-  CFStringRef old = g_zoomPort;
-  g_zoomPort = g_activeState && g_activeState->port ? CFRetain(g_activeState->port) : NULL;
-  pthread_mutex_unlock(&g_activeLock);
-  if (old) CFRelease(old);
-  send_zoom(zoom);
-}
-/* The stream of `port` just became the running one. A zoom set shortly before was meant for it even if another
-   camera still ran; an older one only if it was this camera's. */
-static void restore_zoom(CFStringRef port) {
-  @autoreleasepool {
-    pthread_mutex_lock(&g_activeLock);
-    float zoom = g_zoom;
-    bool mine = !g_zoomPort || (port && CFEqual(g_zoomPort, port)) || CFAbsoluteTimeGetCurrent() - g_zoomTime < 2;
-    bool alive = objc_loadWeak(&g_zoomDevice) != nil;
-    pthread_mutex_unlock(&g_activeLock);
-    if (alive && mine && zoom > 1) send_zoom(zoom);
-  }
+/* A frame's metadata, with the zoom the lens took it at. For a photo iOS does not read ZoomFactor, but the zoom of the
+   stream's format, which counts for every output. */
+static NSDictionary *zoomed_metadata(NSDictionary *metadata, float zoom, bool still) {
+  if (!(zoom > 1.0001f)) return metadata;
+  NSMutableDictionary *with = [[metadata mutableCopy] autorelease];
+  for (NSString *key in still ? @[@"NondisruptiveSwitchingFormatZoomFactor"]
+                              : @[@"ZoomFactor", @"SecondaryScalerZoomFactor", @"IntermediateTapZoomFactor"])
+    with[key] = @(zoom);
+  return with;
 }
 static NSString *describe_value(CFTypeRef v) {
   CFStringRef d = v ? CFCopyDescription(v) : NULL;
@@ -548,7 +552,9 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
     pthread_mutex_unlock(&state->lock);
     return err;
   }
-  if (!CFEqual(k, CFSTR("VideoOutputsEnabled")) &&
+  const bool zoom = CFEqual(k, CFSTR("ZoomFactor"));
+  if (zoom && !lens_zoom()) return -12784;
+  if (!zoom && !CFEqual(k, CFSTR("VideoOutputsEnabled")) &&
       !CFEqual(k, CFSTR("VideoOutputHandlers")) &&
       !CFEqual(k, CFSTR("VideoOutputConfigurations")))
     report_property(state, "set", k, v);
@@ -566,6 +572,12 @@ static int set(CFTypeRef o, CFStringRef k, CFTypeRef v) {
   else
     [state->properties removeObjectForKey:(NSString *)k];
   pthread_mutex_unlock(&state->lock);
+  if (zoom && zoom_value((id)v) != zoom_value(old)) {
+    pthread_mutex_lock(&g_activeLock);
+    bool running = g_activeState == state;
+    pthread_mutex_unlock(&g_activeLock);
+    if (running) send_zoom(zoom_value((id)v)); /* else when it starts */
+  }
   [old release];
   return 0;
 }
@@ -578,6 +590,8 @@ static int stop_stream(CFTypeRef stream) {
   state->torchGen++;
   int fd = state->control ? state->control - 1 : -1;
   state->control = 0;
+  // iOS says again where it wants the lens. Kept, it would zoom a camera that iOS takes for one at 1.
+  [state->properties removeObjectForKey:@"ZoomFactor"];
   pthread_mutex_lock(&g_activeLock);
   if (g_activeState == state) {
     g_active = NULL;
@@ -790,9 +804,14 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
     // Allow up to 400 ms more at 30 fps, including the first replies after setup.
     NSDictionary *startupLimits = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @18};
     int drainFrames = 0;
+    float taken = 1;  // the lens's zoom for the next frame
     while (buf && active) {
       uint8_t tag = 0;
-      if (!read_all(fd, &tag, 1) || tag > 1) break;
+      if (!read_all(fd, &tag, 1) || tag > 2) break;
+      if (tag == 2) {
+        if (!read_all(fd, &taken, sizeof(taken))) break;
+        continue;
+      }
       int frameWidth = sizes[tag].width, frameHeight = sizes[tag].height;
       if (!read_all(fd, buf, 8 + (size_t)frameWidth * frameHeight * 3 / 2)) break;
       @autoreleasepool {
@@ -824,6 +843,8 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
             limits = startupLimits;
           }
         }
+        NSDictionary *about = zoomed_metadata(metadata, taken, tag == 1);
+        taken = 1;
         for (NSDictionary *output in outputs) {
           BOOL still = [output[@"StillImage"] boolValue];
           if (still != (tag == 1))
@@ -849,7 +870,7 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
                                   kCVImageBufferYCbCrMatrix_ITU_R_601_4,
                                   kCVAttachmentMode_ShouldPropagate);
           CVBufferSetAttachment(pixel, CFSTR("MetadataDictionary"),
-                                (CFTypeRef)metadata,
+                                (CFTypeRef)about,
                                 kCVAttachmentMode_ShouldPropagate);
           emit(pixel, pts);
           if (output == outputs.firstObject)
@@ -963,7 +984,10 @@ static int start_stream(CFTypeRef stream) {
   // What iOS set or asked for before the control socket existed.
   for (NSString *text in early) report_text(state, text);
   [early release];
-  restore_zoom(port);
+  pthread_mutex_lock(&state->lock);
+  float zoom = zoom_value(state->properties[@"ZoomFactor"]);
+  pthread_mutex_unlock(&state->lock);
+  if (zoom > 1) send_zoom(zoom);
   dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
                  ^{
                    pump(stream, fd, session, port);

@@ -16,6 +16,13 @@ void stab_gyro(Stab* s, int64_t t, double x, double y, double z);
 // ts: start of the first row's exposure. skew: from the first row to the last, negative when the
 // picture is upside down to the readout. Returns 0 for a steadied frame, 1 for one only
 // enlarged (no gyroscope data), 2 once when the gyroscope does not match the picture: later frames are only enlarged.
+// The picture may lie in memory as the camera left it: rows further apart than its width, and Cr before Cb.
+typedef struct {
+  const uint8_t *y, *uv;
+  int y_row, uv_row, cr_first;
+} StabPicture;
+int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int64_t exposure, int64_t skew);
+// The same with the planes one after another.
 int stab_frame(Stab* s, const uint8_t* src, uint8_t* dst, int64_t ts, int64_t exposure, int64_t skew);
 
 typedef struct {

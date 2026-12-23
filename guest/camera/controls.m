@@ -7,12 +7,10 @@
 // (https://github.com/akshaynexus/OneiOS, build_ikernel_guest.rs, MIT licence). A method whose types differ is left alone.
 #include <CoreGraphics/CGGeometry.h>
 #include <CoreMedia/CMTime.h>
-#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "controls.h"
 
@@ -73,17 +71,6 @@ static int onExposureCustom(id self, SEL cmd, id configuration, CGRect rect) {
   return exposureCustom(self, cmd, configuration, rect);
 }
 
-// CMCapture zooms by cutting the middle out of a finished frame and enlarging it. The app does it with the lens, so
-// CMCapture gets the whole picture's factor. Past what a phone's lenses reach it does the rest.
-static int (*zoomFactor)(id, SEL, float, BOOL);
-static bool lensZoom;
-static int onZoom(id self, SEL cmd, float zoom, BOOL ramp) {
-  if (!lensZoom || !isfinite(zoom) || zoom <= 0) return zoomFactor(self, cmd, zoom, ramp);
-  const float most = 8;
-  cameraSetZoom(self, zoom < 1 ? 1 : zoom > most ? most : zoom);
-  return zoomFactor(self, cmd, zoom < 1 ? zoom : zoom > most ? zoom / most : 1, ramp);
-}
-
 // The start of each argument's type after self and _cmd, separated by spaces.
 static bool typesAre(Method method, const char *wanted) {
   unsigned n = method_getNumberOfArguments(method);
@@ -110,14 +97,11 @@ void cameraInstallControls(void) {
          "{CGRect B B B B f {CGPoint f f B", (IMP)onFocusAuto, (IMP *)&focusAuto},
         {@"setFocusModeCustomWithConfiguration:", "@", (IMP)onFocusCustom, (IMP *)&focusCustom},
         {@"setExposureTargetBias:requestID:", "f i", (IMP)onExposureBias, (IMP *)&exposureBias},
-        {@"_setExposureModeAutoWithRect:isDefaultRect:", "{CGRect B", (IMP)onExposureAuto, (IMP *)&exposureAuto},
+        {@"setExposureModeAutoWithRect:isDefaultRect:", "{CGRect B", (IMP)onExposureAuto, (IMP *)&exposureAuto},
         {@"setExposureModeLocked", "", (IMP)onExposureLocked, (IMP *)&exposureLocked},
         {@"setExposureModeCustomWithConfiguration:normalizedRectOfInterest:", "@ {CGRect",
          (IMP)onExposureCustom, (IMP *)&exposureCustom},
-        {@"setZoomFactor:continueExistingRamp:", "f B", (IMP)onZoom, (IMP *)&zoomFactor},
     };
-    lensZoom = !access(CAMERA_LENS_ZOOM, F_OK);
-    cameraNote(lensZoom ? @"zoom: by the lens" : @"zoom: by iOS");
     for (size_t i = 0; i < sizeof methods / sizeof *methods; ++i) {
       Method method = class_getInstanceMethod(device, NSSelectorFromString(methods[i].name));
       const char *types = method ? method_getTypeEncoding(method) : NULL;

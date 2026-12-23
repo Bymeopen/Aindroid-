@@ -23,7 +23,7 @@ import java.util.Map;
  */
 final class IosLogMirror {
     static final String[] FILES = {"ikernel.log", "gpu-host.log", "gpu-probe.log", "fwprep.log", "fwprep-job.log",
-            "fwprep-registry.log", "fwprep-camera.log", "fwprep-locale.log"};
+            "fwprep-registry.log", "fwprep-camera.log", "fwprep-locale.log", "exit-snapshot.txt"};
     static final String[] DIRS = {"root/private/var/log", "root/private/var/mobile/Library/Logs",
             "root/private/var/root/Library/Logs", "root/private/var/mobile/Library/Logs/CrashReporter"};
     /** How far the logs inside the iOS root were copied, for the next run: iOS keeps them for days. */

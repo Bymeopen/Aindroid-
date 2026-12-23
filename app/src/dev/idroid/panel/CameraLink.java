@@ -54,12 +54,12 @@ final class CameraLink implements Closeable {
     static final String PREFER_WIDE = "iphone_prefer_ultra_wide";
     static final int REQUEST = 71;
     private final Activity activity;
-    private final HandlerThread thread = new HandlerThread("camera-frames");
+    private final HandlerThread thread = new HandlerThread("camera-frames", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
     private final Handler handler;
     /** Capture results: apart from the frames, which wait for theirs while zooming. */
-    private final HandlerThread resultThread = new HandlerThread("camera-results");
+    private final HandlerThread resultThread = new HandlerThread("camera-results", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
     private final Handler results;
-    private final HandlerThread socketThread = new HandlerThread("camera-socket");
+    private final HandlerThread socketThread = new HandlerThread("camera-socket", android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
     private final Handler sender;
     private static final class Client {
         final LocalSocket socket;
@@ -798,7 +798,7 @@ final class CameraLink implements Closeable {
     }
 
     // Camera handler only, all of these.
-    private static final long TAP_GAP_MS = 700, FOCUS_WAIT_MS = 700;
+    private static final long TAP_GAP_MS = 700, FOCUS_WAIT_MS = 700, TAP_WAIT_MS = 1500;
     private Runnable nextTap = () -> { };
     private ActiveLensLog lensLog;
     private final Runnable brightness = this::applyBrightness;
@@ -871,7 +871,7 @@ final class CameraLink implements Closeable {
             catch (CameraAccessException | RuntimeException e) { merge.close(); throw e; }
             finally { inBurst = false; }
             Log.i("iDroidCamera", "night photo: preview " + (exposure == null ? "?" : exposure / 1e6) + " ms, ISO " + iso + ", brightness "
-                    + Math.round(mean) + "; asking for " + (manual == null ? "the same" : manual[0] / 1e6 + " ms, ISO " + manual[1]));
+                    + Math.round(mean) + "; hand " + (steady == null ? "?" : Math.round(steady.smear(w))) + " px/s; asking for " + (manual == null ? "the same" : manual[0] / 1e6 + " ms, ISO " + manual[1]));
             for (int i = 0; i < n; i++) burst.add(shot);
             night = made;
             made.late = () -> nightOver(made, "late");
@@ -904,7 +904,8 @@ final class CameraLink implements Closeable {
         if (torchOn || isos == null || times == null
                 || !offers(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
                 || !offers(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, CaptureRequest.CONTROL_AE_MODE_OFF)) return null;
-        return CameraRank.nightExposure(iso, boost, exposure, stops < 0 ? 0 : mean, isos.getLower(), isos.getUpper(), times.getLower(), times.getUpper());
+        return CameraRank.nightExposure(iso, boost, exposure, stops < 0 ? 0 : mean, isos.getLower(), isos.getUpper(), times.getLower(), times.getUpper(),
+                CameraRank.still(steady == null || stillReader == null ? 0 : steady.smear(stillReader.getWidth())));
     }
 
     /** All frames of the burst are in, or no more will come. */
@@ -972,16 +973,29 @@ final class CameraLink implements Closeable {
         return new MeteringRectangle[] {new MeteringRectangle(a[0], a[1], a[2], a[3], MeteringRectangle.METERING_WEIGHT_MAX - 1)};
     }
 
+    /** No scan takes this long: the camera lost it. */
+    private static final long SCAN_MS = 2000;
+    private final Runnable stuck = () -> {
+        if (session == null || metered == null || afState == null || afState != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN) return;
+        Log.w("iDroidCamera", "focus scan without an end: started again");
+        if (trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)) trigger(CaptureRequest.CONTROL_AF_TRIGGER_START);
+    };
+
     private void focusAt(float[] point, String why) {
         try {
             MeteringRectangle[] at = area(point);
             if (at == null) return;
             metered = at;
+            // A scan that still runs has to be ended first, or the camera may go on with it for ever and never focus here.
+            if (afState != null && afState == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN)
+                session.capture(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface(), CaptureRequest.CONTROL_AF_TRIGGER_CANCEL), null, handler);
             session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()), lensLog, results);
             session.capture(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface(), CaptureRequest.CONTROL_AF_TRIGGER_START),
                     null, handler);
             lastMeter = android.os.SystemClock.uptimeMillis();
             Log.i("iDroidCamera", why + ": area " + at[0].getRect());
+            handler.removeCallbacks(stuck);
+            handler.postDelayed(stuck, SCAN_MS);
             handler.removeCallbacks(unmeter);
             if (activeClient == null || !activeClient.controls.stays()) handler.postDelayed(unmeter, METER_MS);
         } catch (CameraAccessException | RuntimeException e) {
@@ -1017,7 +1031,8 @@ final class CameraLink implements Closeable {
                 if (steady != null) steady.want(c.zoom);
                 if (applying) break;
                 applying = true;
-                handler.postDelayed(applySettings, 30);
+                // Meanwhile the picture is drawn enlarged; a new request for every step would cost the camera frames.
+                handler.postDelayed(applySettings, steady != null ? 66 : 30);
                 break;
             case RELEASE:
                 handler.removeCallbacks(unmeter);
@@ -1125,6 +1140,9 @@ final class CameraLink implements Closeable {
             if (ratio != null) {
                 builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, ratio);
                 if (steady != null && template == CameraDevice.TEMPLATE_PREVIEW) steady.asked(ratio);
+                float relative = Math.max(1, ratio / (zoomRatio == null ? 1 : zoomRatio));
+                if (template == CameraDevice.TEMPLATE_STILL_CAPTURE) stillZoom = relative;
+                else streamZoom = relative;
             }
         }
         if (torchOn) builder.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
@@ -1181,6 +1199,9 @@ final class CameraLink implements Closeable {
         builder.addTarget(target);
         return builder.build();
     }
+
+    /** What the latest requests zoom to, against iOS's whole picture. */
+    private float stillZoom = 1, streamZoom = 1;
 
     /** The camera's zoom ratio for iOS's zoom, or null to leave it alone. The steadied stream is drawn enlarged for the rest. */
     private Float lensZoom(boolean stream) throws CameraAccessException {
@@ -1469,11 +1490,13 @@ final class CameraLink implements Closeable {
 
     private ImageReader makeReader(Client client, OutputStream out, Size size, int tag) {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
-        int payload = 1 + Long.BYTES;
+        // Before each frame, once iOS zooms by the lens: 2 and the zoom it shows.
+        int start = 1 + Float.BYTES, payload = start + 1 + Long.BYTES;
         CameraSteady steadier = tag == 0 ? steady : null;
         byte[] frame = new byte[payload + (steadier == null ? width * height : shown.getWidth() * shown.getHeight()) * 3 / 2];
         CameraYuv yuv = new CameraYuv(width, height, rotation);
-        frame[0] = (byte) tag;
+        frame[0] = 2;
+        frame[start] = (byte) tag;
         ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
         // acquireLatestImage needs two free slots in addition to the waiting preview.
         int maxImages = 3;
@@ -1543,7 +1566,8 @@ final class CameraLink implements Closeable {
                             if (at == 0) captureStill(client, 2);
                             else {
                                 Log.i("iDroidCamera", "night photo: " + (android.os.SystemClock.uptimeMillis() - n.asked) + " ms in all");
-                                header.putLong(1, at);
+                                header.putLong(start + 1, at);
+                                header.putFloat(1, stillZoom);
                                 plainOut++;
                                 transmit(source);
                                 shotDone();
@@ -1557,14 +1581,19 @@ final class CameraLink implements Closeable {
             private void send(ImageReader source, Image next) {
                 try (Image image = next) {
                     retries = errors = 0;
-                    header.putLong(1, image.getTimestamp());
+                    header.putLong(start + 1, image.getTimestamp());
                     if (tag == 0 && ++counted % 8 == 0) mean = mean(image.getPlanes()[0], width, height);
-                    copy(image, steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0);
-                    if (steadier != null && !steadier.frame(frame, payload, image.getTimestamp())) handler.post(CameraLink.this::gyroRefused);
+                    Boolean drawn = steadier == null ? null : steadier.frame(image.getPlanes(), frame, payload, image.getTimestamp());
+                    if (drawn == null) {
+                        copy(image, steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0);
+                        drawn = steadier == null || steadier.frame(frame, payload, image.getTimestamp());
+                    }
+                    if (!drawn) handler.post(CameraLink.this::gyroRefused);
+                    header.putFloat(1, tag == 1 ? stillZoom : steadier == null ? streamZoom : steadier.shown());
                     if (tag == 0) {
-                        frame[0] = 0;
+                        frame[start] = 0;
                         if (shotAtAcquisition) {
-                            frame[0] = 1;
+                            frame[start] = 1;
                             client.pendingPreviewShots--;
                         }
                     }
@@ -1574,8 +1603,9 @@ final class CameraLink implements Closeable {
 
             private void transmit(ImageReader source) {
                 sending = true;
+                int from = client.controls.zooms ? 0 : start;
                 sender.post(() -> {
-                    try { out.write(frame); }
+                    try { out.write(frame, from, frame.length - from); }
                     catch (IOException e) { disconnect(client.socket); }
                     handler.post(() -> {
                         sending = false;
@@ -1605,7 +1635,7 @@ final class CameraLink implements Closeable {
         // Continuous focus is on its way: have it finish and stay there for the photo.
         if (CameraRank.scanning(afState) && metered == null && !focusLocked && !client.controls.stays() && trigger(CaptureRequest.CONTROL_AF_TRIGGER_START))
             focusLocked = true;
-        whenFocused(client, generation, now, now + FOCUS_WAIT_MS);
+        whenFocused(client, generation, now, now + (metered != null ? TAP_WAIT_MS : FOCUS_WAIT_MS));
     }
 
     private void whenFocused(Client client, int opened, long asked, long until) {

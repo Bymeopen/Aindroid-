@@ -37,6 +37,24 @@ public class AppLogTest {
         eq("crash has thread", true, got.contains("pool-1-thread-1"));
         eq("crash has stack", true, got.contains("IllegalStateException: boom"));
         eq("crash taken once", "", AppLog.takeCrash(cd));
+        java.io.StringWriter one = new java.io.StringWriter(), two = new java.io.StringWriter();
+        boolean[] full = {false};
+        java.io.Writer breaks = new java.io.FilterWriter(two) {
+            @Override public void write(String t) throws java.io.IOException {
+                if (full[0]) throw new java.io.IOException("full");
+                super.write(t);
+            }
+        };
+        AppLog.Tee tee = new AppLog.Tee(one, null, breaks);
+        tee.write("a\n");
+        full[0] = true;
+        tee.write("b\n");
+        tee.flush();
+        eq("the other file goes on", "a\nb\n", one.toString());
+        eq("both had the first line", "a\n", two.toString());
+        boolean threw = false;
+        try { new AppLog.Tee(breaks).write("c"); } catch (java.io.IOException e) { threw = true; }
+        eq("no file left is an error", true, threw);
         System.out.println(fails == 0 ? "AppLogTest: all passed" : "AppLogTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

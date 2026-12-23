@@ -10,10 +10,11 @@
 #include "stabilize.h"
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
-enum { RING = 1024, NODES = 17, SEG = 32, REACH = 96, SHIFTS = 9, BANDS = 4 };
+enum { RING = 1024, NODES = 17, SEG = 32, REACH = 96, SHIFTS = 9, THREADS = 6, BAND = 48 };
 #define SHIFT_STEP 4000000LL  // ns between the clock offsets tried, -16 to 16 ms
 
 typedef struct { double w, x, y, z; } Quat;
@@ -197,26 +198,34 @@ static void follow(Stab* s, Quat old, Quat now, const Quat edge[3], double dt) {
 
 typedef struct {
   const Stab* s;
-  const uint8_t* src;
+  const StabPicture* src;
   uint8_t* dst;
   double (*nodes)[9];
-  int band;
+  atomic_int next;  // band of rows that no thread has taken yet: the phone's cores are not equally fast
 } Job;
 
+// Between four neighbours, by 256ths.
+static inline uint8_t blend(int p00, int p01, int p10, int p11, int fx, int fy) {
+  int a = (p00 << 8) + fx * (p01 - p00), b = (p10 << 8) + fx * (p11 - p10);
+  return (uint8_t)(((a << 8) + fy * (b - a) + 32768) >> 16);
+}
+
 static void* warp_band(void* arg) {
-  const Job* j = arg;
+  Job* j = arg;
   const Stab* s = j->s;
-  const uint8_t* src = j->src;
+  const uint8_t *src = j->src->y, *suv = j->src->uv;
+  const int row = j->src->y_row, uvrow = j->src->uv_row, u = j->src->cr_first, v = 1 - u;
   uint8_t* dst = j->dst;
   double (*nodes)[9] = j->nodes;
   int w = s->w, h = s->h;
   int ow = s->ow, oh = s->oh;
-  const uint8_t* suv = src + (size_t)w * h;
-  for (int uv = 0; uv < 2; uv++) {
+  int bands = (oh + BAND - 1) / BAND;  // of the brightness, then as many of the colours
+  for (int band; (band = atomic_fetch_add(&j->next, 1)) < 2 * bands;) {
+    int uv = band >= bands, top = (uv ? band - bands : band) * BAND;
     int step = uv ? 2 : 1, pw = w / step, ph = h / step;
     int qw = ow / step, qh = oh / step, segs = (qw + SEG - 1) / SEG;
     double kx = (double)w / ow, ky = (double)h / oh;
-    for (int y = qh * j->band / BANDS; y < qh * (j->band + 1) / BANDS; y++) {
+    for (int y = top; y < top + BAND && y < qh; y++) {
       uint8_t* out = dst + (uv ? (size_t)ow * oh : 0) + (size_t)y * ow;
       double oy = ((y + 0.5) * step - oh / 2.0) * ky, sx, sy, m[9];
       // The row's own time: that of the source row it comes from.
@@ -238,15 +247,12 @@ static void* warp_band(void* arg) {
           for (int x = from; x < to; x++, X += dx, Y += dy) {
             int fx = X >> 8 & 255, fy = Y >> 8 & 255;
             if (!uv) {
-              const uint8_t* p = src + (size_t)(Y >> 16) * w + (X >> 16);
-              int a = p[0] * (256 - fx) + p[1] * fx, b = p[w] * (256 - fx) + p[w + 1] * fx;
-              out[x] = (uint8_t)((a * (256 - fy) + b * fy + 32768) >> 16);
+              const uint8_t* p = src + (size_t)(Y >> 16) * row + (X >> 16);
+              out[x] = blend(p[0], p[1], p[row], p[row + 1], fx, fy);
             } else {
-              const uint8_t* p = suv + (size_t)(Y >> 16) * w + 2 * (X >> 16);
-              for (int c = 0; c < 2; c++) {
-                int a = p[c] * (256 - fx) + p[c + 2] * fx, b = p[w + c] * (256 - fx) + p[w + c + 2] * fx;
-                out[2 * x + c] = (uint8_t)((a * (256 - fy) + b * fy + 32768) >> 16);
-              }
+              const uint8_t *p = suv + (size_t)(Y >> 16) * uvrow + 2 * (X >> 16), *q = p + uvrow;
+              out[2 * x] = blend(p[u], p[u + 2], q[u], q[u + 2], fx, fy);
+              out[2 * x + 1] = blend(p[v], p[v + 2], q[v], q[v + 2], fx, fy);
             }
           }
         }
@@ -257,30 +263,27 @@ static void* warp_band(void* arg) {
   return NULL;
 }
 
-static void warp(const Stab* s, const uint8_t* src, uint8_t* dst, double nodes[NODES][9]) {
-  Job jobs[BANDS];
-  pthread_t threads[BANDS];
-  int running[BANDS] = {0};
-  for (int i = 0; i < BANDS; i++) {
-    jobs[i] = (Job){s, src, dst, nodes, i};
-    if (i) running[i] = !pthread_create(&threads[i], NULL, warp_band, &jobs[i]);
-  }
-  for (int i = 0; i < BANDS; i++) if (!running[i]) warp_band(&jobs[i]);
-  for (int i = 0; i < BANDS; i++) if (running[i]) pthread_join(threads[i], NULL);
+static void warp(const Stab* s, const StabPicture* src, uint8_t* dst, double nodes[NODES][9]) {
+  Job job = {.s = s, .src = src, .dst = dst, .nodes = nodes};
+  pthread_t threads[THREADS];
+  int running = 1;
+  while (running < THREADS && !pthread_create(&threads[running], NULL, warp_band, &job)) running++;
+  warp_band(&job);
+  for (int i = 1; i < running; i++) pthread_join(threads[i], NULL);
 }
 
 // Brightness across and down the picture's middle half, as slopes: enough to see it shift.
-static void profiles(Stab* s, const uint8_t* src) {
+static void profiles(Stab* s, const uint8_t* src, int row) {
   int w = s->w, h = s->h;
   float* t = s->cols; s->cols = s->old_cols; s->old_cols = t;
   t = s->rows; s->rows = s->old_rows; s->old_rows = t;
   memset(s->cols, 0, sizeof(float) * w);
   for (int y = h / 4; y < h * 3 / 4; y += 8) {
-    const uint8_t* p = src + (size_t)y * w;
+    const uint8_t* p = src + (size_t)y * row;
     for (int x = 0; x < w; x++) s->cols[x] += p[x];
   }
   for (int y = 0; y < h; y++) {
-    const uint8_t* p = src + (size_t)y * w;
+    const uint8_t* p = src + (size_t)y * row;
     int sum = 0;
     for (int x = w / 4; x < w * 3 / 4; x += 8) sum += p[x];
     s->rows[y] = (float)sum;
@@ -371,12 +374,17 @@ static int compare(Stab* s, int64_t before, int64_t now) {
 }
 
 int stab_frame(Stab* s, const uint8_t* src, uint8_t* dst, int64_t ts, int64_t exposure, int64_t skew) {
+  StabPicture p = {src, src + (size_t)s->w * s->h, s->w, s->w, 0};
+  return stab_picture(s, &p, dst, ts, exposure, skew);
+}
+
+int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int64_t exposure, int64_t skew) {
   int64_t span = llabs(skew), first = ts + exposure / 2 + (skew < 0 ? span : 0) + s->shift;
   int64_t middle = first + skew / 2;
   Quat now, edge[3];
   double nodes[NODES][9];
   s->st.frames++;
-  if (!s->off) profiles(s, src);
+  if (!s->off) profiles(s, src->y, src->y_row);
   int seen = !s->off && orientation(s, middle, &now);
   for (int r = 0; r < 3 && seen; r++) seen = orientation(s, first + skew * r / 2, &edge[r]);
   if (!seen) {

@@ -65,6 +65,8 @@ final class CameraControls {
     boolean held, locked;
     /** iOS's zoom, which the lens does instead of iOS: 1 is the whole picture. */
     float zoom = 1;
+    /** It said so at least once: then it also takes word of the zoom each frame has. */
+    boolean zooms;
     /** iOS says when exposure is automatic again. On 24B156 it does not: there the next focus setting ends a lock. */
     private boolean tellsAuto;
     /** A manual exposure, 0 for what is not set. */
@@ -142,6 +144,7 @@ final class CameraControls {
                 seconds = Math.max(0, m.value[1]);
                 return Todo.APPLY;
             case ZOOM: {
+                zooms = true;
                 float to = Math.max(1, Math.min(100, m.value[0]));
                 if (to == zoom) return Todo.NOTHING;
                 zoom = to;

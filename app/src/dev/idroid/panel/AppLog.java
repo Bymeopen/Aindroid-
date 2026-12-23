@@ -28,7 +28,8 @@ import java.util.Locale;
 /**
  * The app's own log from the moment its process starts: one file per run under files/applog/, the
  * last KEEP runs kept. It records this process's logcat lines (what the app writes with Log.*)
- * after a header with the version and device. AppLogActivity shows, copies and saves it.
+ * after a header with the version and device, what LogShare's archive says of the device, and everything new in the iOS side's
+ * logs and crash reports. The same goes by itself to Download/aindroid. AppLogActivity shows, copies and saves it.
  */
 final class AppLog {
     static final int KEEP = 10;
@@ -62,38 +63,31 @@ final class AppLog {
                     + " (" + Build.DEVICE + ") | Android " + Build.VERSION.RELEASE + " API " + Build.VERSION.SDK_INT
                     + " | pid " + Process.myPid() + " | started " + new Date() + "\n";
             Context app = c.getApplicationContext();
-            // One file in Download/aindroid per run holds the app's log and the iOS-side logs together.
-            OutputStream m = openDownload(app, f.getName());
-            final java.io.Writer shared = m == null ? null
-                    : new LockedWriter(new BufferedWriter(new OutputStreamWriter(m, StandardCharsets.UTF_8)));
+            // Every copy of a run's log is whole: the app's lines and the iOS side's, whichever file is sent.
+            java.io.Writer shared = writer(openDownload(app, f.getName()));
+            Tee both = new Tee(writer(new FileOutputStream(f)), shared);
+            both.write(header);
+            both.flush();
             android.util.Log.i("iDroid", "app log: " + f.getName() + ", copy in Download/" + DOWNLOAD_DIR + ": "
                     + (shared != null ? "opened" : "UNAVAILABLE"));
-            Thread t = new Thread(() -> record(f, header, shared), "applog");
+            Thread t = new Thread(() -> record(f, both), "applog");
             t.setDaemon(true);
             t.start();
-            if (shared != null) {
-                Thread ios = new Thread(() -> mirrorIos(app, shared), "applog-ios");
-                ios.setDaemon(true);
-                ios.start();
-            }
-        } catch (RuntimeException e) {
+            Thread mirror = new Thread(() -> mirrorIos(app, both), "applog-ios");
+            mirror.setDaemon(true);
+            mirror.start();
+        } catch (IOException | RuntimeException e) {
             // no log this run
         }
     }
 
-    private static void record(File f, String header, java.io.Writer mirror) {
+    private static java.io.Writer writer(OutputStream out) {
+        return out == null ? null : new LockedWriter(new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8)));
+    }
+
+    private static void record(File f, java.io.Writer w) {
         java.lang.Process p = null;
-        try (BufferedWriter w = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8))) {
-            w.write(header);
-            w.flush();
-            if (mirror != null) {
-                try {
-                    mirror.write(header);
-                    mirror.flush();
-                } catch (IOException e) {
-                    mirror = null;
-                }
-            }
+        try {
             p = new ProcessBuilder("logcat", "-v", "threadtime", "--pid=" + Process.myPid())
                     .redirectErrorStream(true).start();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
@@ -104,17 +98,8 @@ final class AppLog {
                         w.flush();
                         break;
                     }
-                    w.write(line);
-                    w.write('\n');
-                    w.flush();
-                    if (mirror != null) {
-                        try {
-                            mirror.write(line + "\n");
-                            if (!r.ready()) mirror.flush();  // a burst of lines goes to shared storage at once
-                        } catch (IOException e) {
-                            mirror = null;  // the copy is lost; the app's own file goes on
-                        }
-                    }
+                    w.write(line + "\n");
+                    if (!r.ready()) w.flush();  // a burst of lines goes out at once
                 }
             }
         } catch (IOException e) {
@@ -124,9 +109,44 @@ final class AppLog {
         }
     }
 
-    /** Writes every iOS-side text log into the run's shared file as it grows (IosLogMirror). */
+    /** Writes every iOS-side text log into the run's files as it grows (IosLogMirror). */
     private static void mirrorIos(Context c, java.io.Writer shared) {
+        try {
+            shared.write(LogShare.about(c));  // as one write: no line of the app's lands inside
+            shared.flush();
+        } catch (IOException | RuntimeException e) {
+            android.util.Log.w("iDroid", "app log: device details not written", e);
+        }
         new IosLogMirror(c.getFilesDir(), shared).run(MIN_FREE, m -> android.util.Log.i("iDroid", m));
+    }
+
+    /** Writes to several files; one that fails is left out from then on, and only the last one's failure is an error. */
+    static final class Tee extends java.io.Writer {
+        private final java.util.List<java.io.Writer> to = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+        Tee(java.io.Writer... writers) {
+            for (java.io.Writer w : writers) if (w != null) to.add(w);
+        }
+
+        private interface Action { void on(java.io.Writer w) throws IOException; }
+
+        private void each(Action action) throws IOException {
+            IOException last = null;
+            for (java.io.Writer w : to) {
+                try {
+                    action.on(w);
+                } catch (IOException e) {
+                    to.remove(w);
+                    last = e;
+                }
+            }
+            if (to.isEmpty()) throw last != null ? last : new IOException("no file left");
+        }
+
+        @Override public void write(char[] b, int off, int len) throws IOException { write(new String(b, off, len)); }
+        @Override public void write(String s) throws IOException { each(w -> w.write(s)); }
+        @Override public void flush() throws IOException { each(java.io.Writer::flush); }
+        @Override public void close() throws IOException { each(java.io.Writer::close); }
     }
 
     /** A writer whose calls are serialized, so the app's lines and the iOS blocks share one file. */
