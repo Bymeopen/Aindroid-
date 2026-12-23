@@ -508,6 +508,24 @@ static int stop_stream(CFTypeRef stream) {
   pthread_mutex_unlock(&state->lock);
   return 0;
 }
+/* Camera2's YUV_420_888 is full range (JFIF). A video range (420v) buffer must hold 16..235 luma and 16..240
+   chroma: left as it is, the encoder and the display stretch it again and clip the highlights. */
+static vImage_Error to_video_range(void *base, size_t width, size_t height,
+                                   size_t rowBytes, bool chroma) {
+  static Pixel_8 luma[256], colour[256];
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    for (int i = 0; i < 256; ++i) {
+      luma[i] = (Pixel_8)(16 + (i * 219 + 127) / 255);
+      int c = (i - 128) * 224;
+      colour[i] = (Pixel_8)(128 + (c >= 0 ? c + 127 : c - 127) / 255);
+    }
+  });
+  /* The CbCr plane is two interleaved bytes a pixel. */
+  vImage_Buffer plane = {base, height, chroma ? width * 2 : width, rowBytes};
+  return vImageTableLookUp_Planar8(&plane, &plane, chroma ? colour : luma,
+                                   kvImageNoFlags);
+}
 static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
                       size_t height) {
   if (CVPixelBufferGetPlaneCount(pixel) != 2 || CVPixelBufferLockBaseAddress(pixel, 0))
@@ -540,6 +558,13 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width,
               : vImageScale_Planar8(&src, &dst, NULL, kvImageNoFlags);
     }
   }
+  if (CVPixelBufferGetPixelFormatType(pixel) ==
+      kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+    for (size_t p = 0; p < 2 && !err; ++p)
+      err = to_video_range(CVPixelBufferGetBaseAddressOfPlane(pixel, p),
+                           CVPixelBufferGetWidthOfPlane(pixel, p),
+                           CVPixelBufferGetHeightOfPlane(pixel, p),
+                           CVPixelBufferGetBytesPerRowOfPlane(pixel, p), p == 1);
   CVPixelBufferUnlockBaseAddress(pixel, 0);
   return err == kvImageNoError;
 }
