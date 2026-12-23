@@ -34,6 +34,11 @@ public class CameraRankTest {
         eq("first tap", 0L, CameraRank.tapWait(5000, 0, 700));
         eq("tap during a scan", 500L, CameraRank.tapWait(5200, 5000, 700));
         eq("tap after a scan", 0L, CameraRank.tapWait(6000, 5000, 700));
+        eq("daylight", 1, CameraRank.photos(50, 100));
+        eq("indoors", 4, CameraRank.photos(400, 100));
+        eq("night", 7, CameraRank.photos(1600, null));
+        eq("boosted after the sensor", 7, CameraRank.photos(400, 400));
+        eq("sensitivity unknown", 1, CameraRank.photos(null, 100));
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");
         System.exit(fails == 0 ? 0 : 1);
     }

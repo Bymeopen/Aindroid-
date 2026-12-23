@@ -452,6 +452,8 @@ final class CameraLink implements Closeable {
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
             if (s == session) {
                 afState = af;
+                iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+                boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
                 if (steady != null) steady.timing(result.get(CaptureResult.SENSOR_EXPOSURE_TIME), result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW));
             }
             if ((af == null ? lastAf != null : !af.equals(lastAf)) && afLogs++ < 400) {
@@ -768,6 +770,123 @@ final class CameraLink implements Closeable {
     private Integer afState;
     /** Photos asked for and not yet taken, and whether focus is held for them. */
     private int shots;
+    /** Photos of one frame asked for whose frame has not gone to the guest yet. */
+    private int plainOut;
+    private Integer iso, boost;
+    /** The request being built is one of several for a merged photo. */
+    private boolean inBurst;
+    private Night night;
+    /** Photos of a burst that came too late to be part of it: up to this time. */
+    private long ignoreUntil;
+    private java.util.function.Consumer<Night> nightReady;
+
+    /** Several photos on their way to become one. Camera handler only, but for the merging. */
+    private static final class Night {
+        final CameraNight merge;
+        final Client client;
+        final long asked = android.os.SystemClock.uptimeMillis();
+        int expected, got, waiting;  // waiting: photos asked for meanwhile
+        boolean merging;
+        Runnable late;
+        Night(CameraNight merge, Client client, int expected) {
+            this.merge = merge;
+            this.client = client;
+            this.expected = expected;
+        }
+    }
+
+    /** Takes several photos to merge into this one where it is dark. False: take a plain one. */
+    private boolean nightPhoto(Client client) {
+        if (night != null) {
+            if (night.client != client) return false;
+            night.waiting++;
+            return true;
+        }
+        int n = CameraRank.photos(iso, boost);
+        if (n < 2 || plainOut > 0 || nightReady == null || current != client || activeClient != client || session == null || stillReader == null
+                || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraNight.ENABLED, true)) return false;
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        ActivityManager am = activity.getSystemService(ActivityManager.class);
+        if (am != null) am.getMemoryInfo(memory);
+        if (memory.availMem < 1L << 30) {
+            Log.i("iDroidCamera", "night photo: too little memory, a single one");
+            return false;
+        }
+        boolean swap = copyRotation == 90 || copyRotation == 270;
+        int w = stillReader.getWidth(), h = stillReader.getHeight();
+        try {
+            // The clocks have to agree to tell a late frame of the burst from a later photo.
+            Integer clock = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId())
+                    .get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+            if (clock == null || clock != CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) return false;
+            CameraNight merge = CameraNight.open(swap ? h : w, swap ? w : h, n);
+            if (merge == null) return false;
+            Night made = new Night(merge, client, n);
+            List<CaptureRequest> burst = new ArrayList<>();
+            CaptureRequest shot;
+            inBurst = true;
+            try { shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface()); }
+            catch (CameraAccessException | RuntimeException e) { merge.close(); throw e; }
+            finally { inBurst = false; }
+            for (int i = 0; i < n; i++) burst.add(shot);
+            night = made;
+            made.late = () -> nightOver(made, "late");
+            handler.postDelayed(made.late, 1500 + 150L * n);
+            session.captureBurst(burst, new CameraCaptureSession.CaptureCallback() {
+                private boolean logged;
+                @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult r) {
+                    if (logged) return;
+                    logged = true;
+                    logPhoto(r);
+                }
+                @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest req, CaptureFailure failure) {
+                    if (night != made || made.merging) return;
+                    made.expected--;
+                    if (made.got >= made.expected) nightOver(made, "failed, reason " + failure.getReason());
+                }
+            }, handler);
+            return true;
+        } catch (CameraAccessException | RuntimeException e) {
+            Log.w("iDroidCamera", "night photo not taken; a single one", e);
+            nightDrop();
+            return false;
+        }
+    }
+
+    /** All frames of the burst are in, or no more will come. */
+    private void nightOver(Night n, String trouble) {
+        if (night != n || n.merging) return;
+        handler.removeCallbacks(n.late);
+        if (trouble != null) {
+            Log.w("iDroidCamera", "night photo: " + n.got + " frames only, " + trouble);
+            ignoreUntil = android.os.SystemClock.elapsedRealtimeNanos();
+        }
+        if (n.got > 0) {
+            n.merging = true;
+            nightReady.accept(n);
+            return;
+        }
+        n.merge.close();
+        night = null;
+        for (int i = 0; i <= n.waiting; i++) captureStill(n.client, 2);
+    }
+
+    private void nightDrop() {
+        Night n = night;
+        night = null;
+        if (n == null) return;
+        handler.removeCallbacks(n.late);
+        if (!n.merging) n.merge.close();  // or the thread that merges does
+    }
+
+    private static void logPhoto(TotalCaptureResult r) {
+        Long exposure = r.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+        Log.i("iDroidCamera", "photo taken: exposure " + (exposure == null ? "?" : exposure / 100000 / 10.0) + " ms, ISO "
+                + r.get(CaptureResult.SENSOR_SENSITIVITY) + " boost " + r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+                + ", focus " + CameraRank.afStateName(r.get(CaptureResult.CONTROL_AF_STATE)) + " at "
+                + r.get(CaptureResult.LENS_FOCUS_DISTANCE) + ", noise reduction " + r.get(CaptureResult.NOISE_REDUCTION_MODE)
+                + " edges " + r.get(CaptureResult.EDGE_MODE));
+    }
     private boolean focusLocked;
 
     private void meter(Client client, float x, float y, float w, float h) {
@@ -866,10 +985,16 @@ final class CameraLink implements Closeable {
         } else if (opticalStabilization())
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
         if (template == CameraDevice.TEMPLATE_STILL_CAPTURE && maxQuality(activity)) {
-            if (offers(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY))
-                builder.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY);
-            if (offers(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, CaptureRequest.EDGE_MODE_HIGH_QUALITY))
-                builder.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY);
+            // Merging removes the noise itself: strong noise reduction before it would only smear the detail.
+            int noise = inBurst ? CaptureRequest.NOISE_REDUCTION_MODE_FAST : CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY;
+            int edges = inBurst ? CaptureRequest.EDGE_MODE_FAST : CaptureRequest.EDGE_MODE_HIGH_QUALITY;
+            if (offers(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, noise))
+                builder.set(CaptureRequest.NOISE_REDUCTION_MODE, noise);
+            if (offers(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edges)) builder.set(CaptureRequest.EDGE_MODE, edges);
+            if (inBurst) {  // all alike in brightness and colour
+                builder.set(CaptureRequest.CONTROL_AE_LOCK, true);
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, true);
+            }
         }
         builder.addTarget(target);
         return builder.build();
@@ -1147,18 +1272,23 @@ final class CameraLink implements Closeable {
         frame[0] = (byte) tag;
         ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
         // acquireLatestImage needs two free slots in addition to the waiting preview.
-        int maxImages = tag == 1 ? 2 : 3;
+        int maxImages = 3;
         ImageReader images = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, maxImages);
-        images.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
+        ImageReader.OnImageAvailableListener listener = new ImageReader.OnImageAvailableListener() {
             private boolean sending;
             private Image pending;
             private boolean shotAtAcquisition;
+            { if (tag == 1) nightReady = this::merge; }
 
             @Override public void onImageAvailable(ImageReader source) {
                 if (current != client || (source != reader && source != stillReader)) return;
                 if (sending && tag == 1) return;
                 Image next = tag == 1 ? source.acquireNextImage() : source.acquireLatestImage();
                 if (next == null) return;
+                if (tag == 1 && (night != null || next.getTimestamp() <= ignoreUntil)) {
+                    collect(next);
+                    return;
+                }
                 // A preview waiting on the socket cannot satisfy a later shutter request.
                 shotAtAcquisition = client.pendingPreviewShots > 0;
                 if (sending) {
@@ -1171,16 +1301,59 @@ final class CameraLink implements Closeable {
                 send(source, next);
             }
 
+            private void copy(Image image, byte[] into, int at) {
+                Image.Plane[] planes = image.getPlanes();
+                Image.Plane y = planes[0], u = planes[1], v = planes[2];
+                yuv.copy(into, at,
+                        y.getBuffer(), y.getRowStride(), y.getPixelStride(),
+                        u.getBuffer(), u.getRowStride(), u.getPixelStride(),
+                        v.getBuffer(), v.getRowStride(), v.getPixelStride());
+            }
+
+            /** One frame of a night photo, or a leftover of one. `frame` is free: no plain photo is on its way. */
+            private void collect(Image next) {
+                Night n = night;
+                try (Image image = next) {
+                    if (n == null || n.merging || image.getTimestamp() <= ignoreUntil) return;
+                    retries = errors = 0;
+                    copy(image, frame, payload);
+                    if (n.merge.add(frame, payload, image.getTimestamp())) n.got++;
+                    else n.expected--;
+                }
+                if (n.got >= n.expected) nightOver(n, null);
+            }
+
+            private void merge(Night n) {
+                ImageReader source = stillReader;
+                new Thread(() -> {
+                    long ts = 0;
+                    try { ts = n.merge.merge(frame, payload); }
+                    finally {
+                        n.merge.close();
+                        long at = ts;
+                        handler.post(() -> {
+                            if (night != n) return;  // the camera was closed meanwhile
+                            night = null;
+                            if (current != client || source != stillReader) return;
+                            if (at == 0) captureStill(client, 2);
+                            else {
+                                Log.i("iDroidCamera", "night photo: " + (android.os.SystemClock.uptimeMillis() - n.asked) + " ms in all");
+                                header.putLong(1, at);
+                                plainOut++;
+                                transmit(source);
+                                shotDone();
+                            }
+                            for (int i = 0; i < n.waiting; i++) captureStill(client, 2);
+                        });
+                    }
+                }, "camera-night").start();
+            }
+
             private void send(ImageReader source, Image next) {
                 try (Image image = next) {
                     retries = errors = 0;
                     header.putLong(1, image.getTimestamp());
-                    Image.Plane[] planes = image.getPlanes();
-                    Image.Plane y = planes[0], u = planes[1], v = planes[2];
-                    yuv.copy(steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0,
-                            y.getBuffer(), y.getRowStride(), y.getPixelStride(),
-                            u.getBuffer(), u.getRowStride(), u.getPixelStride(),
-                            v.getBuffer(), v.getRowStride(), v.getPixelStride());
+                    copy(image, steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0);
                     if (steadier != null && !steadier.frame(frame, payload, image.getTimestamp())) handler.post(CameraLink.this::gyroRefused);
                     if (tag == 0) {
                         frame[0] = 0;
@@ -1190,13 +1363,20 @@ final class CameraLink implements Closeable {
                         }
                     }
                 }
+                transmit(source);
+            }
+
+            private void transmit(ImageReader source) {
                 sending = true;
                 sender.post(() -> {
                     try { out.write(frame); }
                     catch (IOException e) { disconnect(client.socket); }
                     handler.post(() -> {
                         sending = false;
-                        if (tag == 1) onImageAvailable(source);
+                        if (tag == 1) {
+                            if (source == stillReader && plainOut > 0) plainOut--;
+                            onImageAvailable(source);
+                        }
                         else if (pending != null) {
                             Image latest = pending;
                             pending = null;
@@ -1206,7 +1386,8 @@ final class CameraLink implements Closeable {
                     });
                 });
             }
-        }, handler);
+        };
+        images.setOnImageAvailableListener(listener, handler);
         return images;
     }
 
@@ -1229,7 +1410,7 @@ final class CameraLink implements Closeable {
             return;
         }
         Log.i("iDroidCamera", "photo: focus " + CameraRank.afStateName(afState) + " after " + (now - asked) + " ms");
-        captureStill(client, 2);
+        if (!nightPhoto(client)) captureStill(client, 2);
     }
 
     /** Lets continuous focus go on once the last photo asked for is taken. */
@@ -1256,19 +1437,17 @@ final class CameraLink implements Closeable {
         if (stillReader == null) { client.pendingPreviewShots++; return; }
         try {
             CaptureRequest shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface());
+            plainOut++;
             session.capture(shot, new CameraCaptureSession.CaptureCallback() {
                 @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult r) {
                     if (s != session) return;
-                    Long exposure = r.get(CaptureResult.SENSOR_EXPOSURE_TIME);
-                    Log.i("iDroidCamera", "photo taken: exposure " + (exposure == null ? "?" : exposure / 100000 / 10.0) + " ms, ISO "
-                            + r.get(CaptureResult.SENSOR_SENSITIVITY) + " boost " + r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
-                            + ", focus " + CameraRank.afStateName(r.get(CaptureResult.CONTROL_AF_STATE)) + " at "
-                            + r.get(CaptureResult.LENS_FOCUS_DISTANCE));
+                    logPhoto(r);
                     shotDone();
                 }
                 @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest req,
                                                       CaptureFailure failure) {
                     if (paused || lost || s != session) return;
+                    if (plainOut > 0) plainOut--;
                     Log.w("iDroidCamera", "photo failed, reason " + failure.getReason() + ", tries left " + more);
                     if (more > 0) { captureStill(client, more - 1); return; }
                     shotDone();
@@ -1321,6 +1500,9 @@ final class CameraLink implements Closeable {
         adjustable = false;
         handler.removeCallbacks(brightness);
         shots = 0;
+        plainOut = 0;
+        iso = boost = null;
+        nightDrop();
         focusLocked = false;
         lastMeter = 0;
         handler.removeCallbacks(unmeter);

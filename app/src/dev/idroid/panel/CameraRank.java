@@ -58,4 +58,11 @@ final class CameraRank {
     static long tapWait(long now, long last, long gap) {
         return last <= 0 || now < last ? 0 : Math.max(0, gap - (now - last));
     }
+
+    /** How many photos to merge into one at this sensitivity (ISO with the boost after the sensor): 1 in good light. */
+    static int photos(Integer iso, Integer boost) {
+        if (iso == null || iso <= 0) return 1;
+        long all = (long) iso * (boost == null || boost <= 0 ? 100 : boost) / 100;
+        return all < 250 ? 1 : all < 700 ? 4 : 7;
+    }
 }

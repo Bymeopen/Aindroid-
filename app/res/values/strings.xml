@@ -411,6 +411,8 @@
     <string name="camera_stabilize_detail">Smooths shaky video electronically. The edges of the preview and video are cropped a little; photos are not. On by default. Applies the next time the iOS camera opens.</string>
     <string name="camera_stabilize_gyro">Camera: stabilize with the gyroscope</string>
     <string name="camera_stabilize_gyro_detail">aiDroid steadies the video itself from the phone\'s motion sensor, instead of the camera\'s own stabilization. Needs video stabilization and maximum quality. On by default. Applies the next time the iOS camera opens.</string>
+    <string name="camera_night_merge">Camera: merge photos in the dark</string>
+    <string name="camera_night_merge_detail">In dim light a photo is made of 4 to 7 taken in a row, for less noise and more detail. Hold the phone still for a moment after pressing the shutter. Needs maximum quality. On by default. Applies at once.</string>
     <string name="camera_max_quality">Camera: maximum quality</string>
     <string name="camera_max_quality_detail">Preview up to 1440p and photos up to 12 MP, if the camera allows. On by default; turn it off if the camera misbehaves (it then behaves as in upstream iDroid). Also asks for continuous autofocus, optical stabilization and a steady 30 fps. Uses more memory. Applies the next time iOS starts.</string>
     <string name="applog_full">Full package (ZIP)</string>

@@ -1413,6 +1413,9 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(group(null), getString(R.string.camera_stabilize_gyro), getString(R.string.camera_stabilize_gyro_detail),
                     prefs.getBoolean(CameraSteady.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraSteady.ENABLED, checked).apply());
+            ui.switchRow(group(null), getString(R.string.camera_night_merge), getString(R.string.camera_night_merge_detail),
+                    prefs.getBoolean(CameraNight.ENABLED, true),
+                    (button, checked) -> prefs.edit().putBoolean(CameraNight.ENABLED, checked).apply());
             ui.switchRow(group(null), getString(R.string.phone_pixel_perfect),
                     getString(R.string.phone_pixel_perfect_detail),
                     prefs.getBoolean(PhoneDisplay.PIXEL_PERFECT, false),

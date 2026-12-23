@@ -409,6 +409,8 @@
     <string name="camera_stabilize_detail">Meredam video goyang secara elektronik. Tepi pratinjau dan video sedikit terpotong; foto tidak. Aktif secara bawaan. Berlaku saat kamera iOS dibuka lagi.</string>
     <string name="camera_stabilize_gyro">Kamera: stabilisasi dengan giroskop</string>
     <string name="camera_stabilize_gyro_detail">aiDroid menstabilkan video sendiri memakai sensor gerak ponsel, menggantikan stabilisasi bawaan kamera. Perlu stabilisasi video dan kualitas maksimum. Aktif secara bawaan. Berlaku saat kamera iOS dibuka lagi.</string>
+    <string name="camera_night_merge">Kamera: gabungkan foto di tempat gelap</string>
+    <string name="camera_night_merge_detail">Di cahaya redup, satu foto dibuat dari 4 sampai 7 jepretan beruntun agar bintik berkurang dan detail bertambah. Tahan ponsel sebentar setelah menekan rana. Perlu kualitas maksimum. Aktif secara bawaan. Langsung berlaku.</string>
     <string name="camera_max_quality">Kamera: kualitas maksimum</string>
     <string name="camera_max_quality_detail">Pratinjau hingga 1440p dan foto hingga 12 MP bila kamera mengizinkan. Aktif secara bawaan; matikan bila kamera bermasalah (kamera lalu berperilaku seperti iDroid asli). Juga meminta autofokus kontinu, stabilisasi optik, dan 30 fps tetap. Memakai lebih banyak memori. Berlaku saat iOS dimulai lagi.</string>
     <string name="applog_full">Paket lengkap (ZIP)</string>
