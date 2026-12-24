@@ -33,6 +33,8 @@ struct Night {
   uint8_t *out, *done;
   float colour;  // noise of the colours against that of the brightness
   double target;  // average brightness wanted, or 0
+  int tones;      // the merged one gets its contrast back
+  uint8_t levels[256], colours[256];  // what stretch() makes of each
   int sw, sh;     // the picture at 1/16, for its light: brightness there is light_a * brightness + light_b
   float *light_a, *light_b;
   float curve[LEVELS + 1], gain[LEVELS + 1];
@@ -493,6 +495,7 @@ static void finish(Night* n, int band) {
 }
 
 void night_target(Night* n, double mean) { n->target = mean; }
+void night_tones(Night* n) { n->tones = 1; }
 
 // The mean of the (2r+1)^2 around each point, as far as they lie inside. `tmp` is as large.
 static void around(const float* from, float* to, float* tmp, int w, int h, int r) {
@@ -595,12 +598,44 @@ static void lit(Night* n, int band) {
   }
   free(a);
 }
+
+// Several photos of a dark scene come out flat: nothing in them is black, and nothing white. The darkest that there is goes
+// towards black and the brightest towards white, both by a bounded amount, or a wall in the dark would become a white one.
+static void stretched(Night* n, int band) {
+  int w = n->w;
+  for (int y = n->bh * band / STRIPS * BLOCK; y < n->bh * (band + 1) / STRIPS * BLOCK; y++) {
+    uint8_t *row = n->done + (size_t)y * w, *c = y % 2 ? NULL : n->done + (size_t)w * n->h + (size_t)y / 2 * w;
+    for (int x = 0; x < w; x++) row[x] = n->levels[row[x]];
+    if (c) for (int x = 0; x < w; x++) c[x] = n->colours[c[x]];
+  }
+}
+static double stretch(Night* n) {
+  int counts[256] = {0}, all = 0, black = 0, white = 255;
+  for (int y = 0; y < n->h; y += 8) for (int x = 0; x < n->w; x += 8, all++) counts[n->done[(size_t)y * n->w + x]]++;
+  for (int sum = 0; black < 255 && (sum += counts[black]) < all * 0.003; black++);
+  for (int sum = 0; white > 0 && (sum += counts[white]) < all * 0.003; white--);
+  double cut = fmin(16, fmax(0, black - 4)), gain = fmin(1.35, 235 / fmax(1, white - cut));
+  if (gain < 1.03) {
+    if (cut < 3) return 1;
+    gain = 1;  // white is there already: it stays where it is, and the rest is spread below it
+    if (white > cut + 1) gain = white / (white - cut);
+  }
+  for (int i = 0; i < 256; i++) {
+    double v = fmax(0, i - cut) * gain, c = 128 + (i - 128) * fmin(gain, 1.25);
+    n->levels[i] = (uint8_t)(v > 255 ? 255 : v + 0.5);
+    n->colours[i] = (uint8_t)(c < 0 ? 0 : c > 255 ? 255 : c + 0.5);
+  }
+  spread(n, stretched, STRIPS);
+  return gain;
+}
+
 static const uint8_t* brighten(Night* n, NightStats* st) {
   st->lift = 1;
   if (n->target > 0 && lighting(n)) {
     spread(n, lit, STRIPS);
     st->lift = n->gain[0];
   }
+  st->stretch = n->tones ? stretch(n) : 1;
   return n->done;
 }
 

@@ -918,7 +918,7 @@ final class CameraLink implements Closeable {
             CaptureRequest shot;
             inBurst = true;
             manual = nightExposure();
-            made.target = darker(share);
+            made.target = stops < 0 ? -1 : darker(share);  // darker on purpose stays so
             try { shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, mergeReader().getSurface()); }
             catch (CameraAccessException | RuntimeException e) { merge.close(); throw e; }
             finally { inBurst = false; }

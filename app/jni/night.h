@@ -12,6 +12,7 @@ typedef struct {
   double noise;        // typical difference between two frames, in brightness steps
   double shift;        // farthest a frame had to be moved, pixels
   double lift;         // how much brighter the darkest parts were made
+  double stretch;      // how much its contrast was raised, 1 for not
   double sharp[16];    // sharpness of each frame, the reference's being 1
 } NightStats;
 
@@ -24,3 +25,5 @@ const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* stats);
 // For photos taken darker so that lamps and sky keep their detail: how bright the merged one is to be on average, 1 to 255,
 // or 0 to leave it. Before night_merge.
 void night_target(Night* n, double mean);
+// Gives a merged photo without black or white in it more contrast. Before night_merge.
+void night_tones(Night* n);

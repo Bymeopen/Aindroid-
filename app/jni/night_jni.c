@@ -31,11 +31,12 @@ JNIEXPORT jlong FN(merge)(JNIEnv* e, jclass type, jlong n, jbyteArray dst, jint 
   NightStats s;
   int64_t ts = 0;
   night_target((Night*)(intptr_t)n, target);
+  if (target >= 0) night_tones((Night*)(intptr_t)n);
   const uint8_t* out = night_merge((Night*)(intptr_t)n, &ts, &s);
   if (!out) return 0;
   (*e)->SetByteArrayRegion(e, dst, at, size, (const jbyte*)out);
-  double v[6 + 16] = {s.reference, s.used, s.kept, s.noise, s.shift, s.lift};
-  for (int i = 0; i < 16; i++) v[6 + i] = s.sharp[i];
-  if ((*e)->GetArrayLength(e, into) == 6 + 16) (*e)->SetDoubleArrayRegion(e, into, 0, 6 + 16, v);
+  double v[7 + 16] = {s.reference, s.used, s.kept, s.noise, s.shift, s.lift, s.stretch};
+  for (int i = 0; i < 16; i++) v[7 + i] = s.sharp[i];
+  if ((*e)->GetArrayLength(e, into) == 7 + 16) (*e)->SetDoubleArrayRegion(e, into, 0, 7 + 16, v);
   return ts;
 }

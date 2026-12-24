@@ -192,6 +192,29 @@ int main(int argc, char** argv) {
   }
   free(f);
   }
+  if (only < 0 || only == 8) {
+  // Contrast: a flat scene gets some, by a bounded amount; one with black and white in it stays as it is.
+  W = 640; H = 512;
+  size_t size = (size_t)W * H * 3 / 2;
+  uint8_t* f = malloc(size);
+  for (int flat = 0; flat < 2; flat++) {
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) f[y * W + x] = (uint8_t)(flat ? 30 + x * 110 / W : x * 255 / (W - 1));
+    memset(f + (size_t)W * H, 140, size - (size_t)W * H);
+    Night* n = night_new(W, H, 1);
+    night_add(n, f, 1);
+    night_tones(n);
+    int64_t ts;
+    const uint8_t* out = night_merge(n, &ts, &st);
+    int first = out[100 * W + 2], last = out[100 * W + W - 3], order = 1;
+    for (int x = 1; x < W; x++) order &= out[100 * W + x] >= out[100 * W + x - 1];
+    printf("contrast, flat %d: %d to %d, by %.2f, colour %d\n", flat, first, last, st.stretch, out[(size_t)W * H]);
+    check(order, "in order", flat);
+    check(flat ? first >= 10 && first < 24 && last > 160 && last < 180 : first < 4 && last > 252, "as far as it goes", last - first);
+    check(flat ? out[(size_t)W * H] == 143 : out[(size_t)W * H] == 140, "colours with it", out[(size_t)W * H]);
+    night_free(n);
+  }
+  free(f);
+  }
   puts(fails ? "nighttest: FAILED" : "nighttest: all passed");
   return fails != 0;
 }
