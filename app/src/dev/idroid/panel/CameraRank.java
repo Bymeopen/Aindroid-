@@ -166,6 +166,11 @@ final class CameraRank {
         long time = Math.round(Math.max(1, Math.ceil(total / MOST_STREAM_ISO / period - 0.05)) * period);
         return time > 30_000_000 || now == 0 && time >= exposure ? 0 : time;
     }
+    /** The exposure for a recording that begins, as if the phone moved, or 0 where that would cost more noise than it is worth to one held still. */
+    static long recordShutter(Integer iso, Integer boost, Long exposure) {
+        long time = shutter(iso, boost, exposure, 1000, 0);
+        return time > 0 && (double) iso * (boost == null || boost <= 0 ? 100 : boost) / 100 * exposure / time <= 1600 ? time : 0;
+    }
     /** Beyond this the noise is worse than the smear. */
     private static final double MOST_STREAM_ISO = 8000;
     private static final double NIGHT_MEAN = 70;

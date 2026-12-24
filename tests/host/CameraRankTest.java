@@ -88,6 +88,10 @@ public class CameraRankTest {
         eq("then ends", 0L, CameraRank.shutter(2752, 100, 10_000_000L, 40, 10_000_000L));
         eq("in the dark a compromise", 20_000_000L, CameraRank.shutter(4000, 100, 30_000_000L, 400, 0));
         eq("lamps at 60 Hz", 8_333_333L, CameraRank.shutter(1000, 100, 16_666_667L, 400, 0));
+        eq("recording indoors by day", 8_333_333L, CameraRank.recordShutter(166, 100, 16_666_667L));
+        eq("recording in the dark", 0L, CameraRank.recordShutter(1376, 100, 20_000_000L));
+        eq("recording outside", 0L, CameraRank.recordShutter(50, 100, 2_000_000L));
+        eq("recording, nothing known yet", 0L, CameraRank.recordShutter(null, null, null));
         eq("daylight", 0L, CameraRank.shutter(50, 100, 2_000_000L, 900, 0));
         eq("nothing known", true, CameraRank.nightExposure(null, 100, 10_000_000L, 80, 64, 4079, 0, 1) == null);
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");

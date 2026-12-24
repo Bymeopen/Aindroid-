@@ -202,7 +202,7 @@ final class CameraLink implements Closeable {
                     if (closed) return;
                     encoders.add(socket);
                     recording = true;
-                    handler.post(this::applyNow);
+                    handler.post(this::recordingStarts);
                 }
                 try { VideoEncoderLink.serve(socket); }
                 finally {
@@ -1021,12 +1021,25 @@ final class CameraLink implements Closeable {
     private long shutter, calm;
     private int shutterLogs;
 
+    private long zoomedAt;
+
+    /** Settles the stream's exposure before the first frames, as changing the way of it later costs the video some. */
+    private void recordingStarts() {
+        if (shutter == 0 && session != null && steady != null && !torchOn && activeClient != null && !activeClient.controls.manual() && !activeClient.controls.locked && shutterFirst()) {
+            shutter = CameraRank.recordShutter(iso, boost, exposure);
+            if (shutter != 0) Log.i("iDroidCamera", "recording: stream exposure " + shutter / 1e6 + " ms, was " + exposure / 1e6 + " ms, ISO " + iso + " boost " + boost);
+        }
+        applyNow();
+    }
+
     /** Shorter exposures for the stream while the phone moves, the camera making up for it with sensitivity. */
     private void shutter() {
         if (session == null || steady == null || reader == null || !shutterFirst()) return;
         long time = night != null || shots > 0 ? shutter : torchOn || activeClient == null || activeClient.controls.manual() || activeClient.controls.locked ? 0
                 : CameraRank.shutter(iso, boost, exposure, steady.smear(1920), shutter);
         long now = android.os.SystemClock.uptimeMillis();
+        // Taking over from the camera, or giving back, makes it pause for some frames: not back in a recording, nor over in a zoom.
+        if (recording && (time == 0 || shutter == 0 && now - zoomedAt < 1000)) return;
         if (time != 0 || shutter == 0) calm = now;
         if (time == shutter || time == 0 && now - calm < 1500) return;
         shutter = time;
@@ -1124,10 +1137,11 @@ final class CameraLink implements Closeable {
                 break;
             case ZOOM:
                 if (steady != null) steady.want(c.zoom);
+                zoomedAt = android.os.SystemClock.uptimeMillis();
                 if (applying) break;
                 applying = true;
                 // Meanwhile the picture is drawn enlarged; a new request for every step would cost the camera frames.
-                handler.postDelayed(applySettings, steady != null ? 66 : 30);
+                handler.postDelayed(applySettings, steady == null ? 30 : recording ? 130 : 66);
                 break;
             case RELEASE:
                 handler.removeCallbacks(unmeter);
