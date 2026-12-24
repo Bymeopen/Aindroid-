@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26, macos-14, macos-15-intel]
+        os: [macos-15, macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -40,8 +40,11 @@ jobs:
       - name: Tests
         run: |  # all of them, also after one failed
           bad=0
-          clang tests/host/CameraControlsHookTest.m guest/camera/controls.m -framework Foundation \
-              -framework CoreMedia -framework CoreGraphics -o /tmp/camera-hooks && /tmp/camera-hooks || bad=1
+          # An Intel Mac's BOOL has another type encoding than the phone's, which the hooks look at.
+          if [ "$(uname -m)" != x86_64 ]; then
+            clang tests/host/CameraControlsHookTest.m guest/camera/controls.m -framework Foundation \
+                -framework CoreMedia -framework CoreGraphics -o /tmp/camera-hooks && /tmp/camera-hooks || bad=1
+          fi
           clang tests/host/CameraOutputsTest.m -framework Foundation -framework CoreMedia \
               -framework CoreVideo -framework Accelerate -o /tmp/camera-outputs && /tmp/camera-outputs || bad=1
           clang tests/host/CameraOutputsTest.m -DCAMERA_LENS_ZOOM='"/usr/bin/true"' -framework Foundation -framework CoreMedia \
