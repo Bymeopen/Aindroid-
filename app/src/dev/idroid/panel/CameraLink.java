@@ -110,6 +110,40 @@ final class CameraLink implements Closeable {
     private CameraDevice camera;
     private ImageReader reader;
     private ImageReader stillReader;
+    /** Single photos, where the camera takes this stream too; `stillReader` is then left for merging, or null. */
+    private ImageReader jpegReader;
+    /** Decodes and merges photos, one after another. */
+    private final java.util.concurrent.Executor photos = new java.util.concurrent.ThreadPoolExecutor(0, 1, 30, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingQueue<>(), work -> new Thread(() -> {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND);  // the merge's own threads inherit it
+        work.run();
+    }, "camera-photo"));
+    /** The photo streams to ask for: JPEG and YUV, JPEG alone, YUV alone. One that is refused is not asked for again. */
+    private static volatile int photoStreams;
+
+    private boolean photoReader(ImageReader r) { return r != null && (r == stillReader || r == jpegReader); }
+
+    /** What several photos to merge come from, and single ones. */
+    private ImageReader mergeReader() { return stillReader != null ? stillReader : jpegReader; }
+    private ImageReader singleReader() { return jpegReader != null && (photoStreams < 2 || stillReader == null) ? jpegReader : stillReader; }
+
+    private void openStills(Client client, OutputStream out, Size still) throws CameraAccessException {
+        ImageReader yuv = stillReader, jpeg = jpegReader;
+        stillReader = jpegReader = null;
+        if (yuv != null) yuv.close();
+        if (jpeg != null) jpeg.close();
+        int streams = jpegStills(still) ? photoStreams : 2;
+        if (streams < 2) jpegReader = makeReader(client, out, still, 1, true);
+        if (streams != 1) stillReader = makeReader(client, out, still, 1, false);
+    }
+
+    private boolean jpegStills(Size still) throws CameraAccessException {
+        if (!maxQuality(activity) || !DisplayLink.LOADED || (cameraRotation != null && cameraRotation != CaptureRequest.SCALER_ROTATE_AND_CROP_NONE)) return false;
+        StreamConfigurationMap map = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId())
+                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        Size[] sizes = map == null ? null : map.getOutputSizes(ImageFormat.JPEG);
+        return sizes != null && java.util.Arrays.asList(sizes).contains(still);
+    }
     private CameraCaptureSession session;
     private Integer cameraRotation;
     /** CONTROL_ZOOM_RATIO for every request of the open camera, or null for none. */
@@ -861,7 +895,7 @@ final class CameraLink implements Closeable {
         // Exposure that was set by hand, or made darker on purpose, stays.
         int n = CameraRank.photos(iso, boost);
         double share = n < 2 || stops < 0 || torchOn ? 1 : CameraRank.dimmed(white);
-        if (n < 2 || client.controls.manual() || plainOut > 0 || nightReady == null || current != client || activeClient != client || session == null || stillReader == null
+        if (n < 2 || client.controls.manual() || plainOut > 0 || nightReady == null || current != client || activeClient != client || session == null || mergeReader() == null
                 || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraNight.ENABLED, true)) return false;
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         ActivityManager am = activity.getSystemService(ActivityManager.class);
@@ -871,7 +905,7 @@ final class CameraLink implements Closeable {
             return false;
         }
         boolean swap = copyRotation == 90 || copyRotation == 270;
-        int w = stillReader.getWidth(), h = stillReader.getHeight();
+        int w = mergeReader().getWidth(), h = mergeReader().getHeight();
         try {
             // The clocks have to agree to tell a late frame of the burst from a later photo.
             Integer clock = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId())
@@ -885,7 +919,7 @@ final class CameraLink implements Closeable {
             inBurst = true;
             manual = nightExposure();
             made.target = darker(share);
-            try { shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface()); }
+            try { shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, mergeReader().getSurface()); }
             catch (CameraAccessException | RuntimeException e) { merge.close(); throw e; }
             finally { inBurst = false; }
             made.zoom = stillZoom;
@@ -894,7 +928,7 @@ final class CameraLink implements Closeable {
             for (int i = 0; i < n; i++) burst.add(shot);
             night = made;
             made.late = () -> nightOver(made, "late");
-            handler.postDelayed(made.late, 1500 + 150L * n);
+            handler.postDelayed(made.late, 1500 + (stillReader == null ? 400L : 150L) * n);
             session.captureBurst(burst, new CameraCaptureSession.CaptureCallback() {
                 private boolean logged;
                 @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult r) {
@@ -928,7 +962,7 @@ final class CameraLink implements Closeable {
         if (CameraRank.photos(iso, boost) < 2)
             return iso == null || exposure == null ? null : new long[] {exposure, iso, boost == null || boost <= 0 ? 100 : boost};
         return CameraRank.nightExposure(iso, boost, exposure, stops < 0 ? 0 : mean, isos.getLower(), isos.getUpper(), times.getLower(), times.getUpper(),
-                CameraRank.still(steady == null || stillReader == null ? 0 : steady.smear(stillReader.getWidth())),
+                CameraRank.still(steady == null || mergeReader() == null ? 0 : steady.smear(mergeReader().getWidth())),
                 boosts == null || boost == null ? 100 : Math.min(300, boosts.getUpper()));
     }
 
@@ -1258,6 +1292,10 @@ final class CameraLink implements Closeable {
                 builder.set(CaptureRequest.NOISE_REDUCTION_MODE, noise);
             if (offers(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edges)) builder.set(CaptureRequest.EDGE_MODE, edges);
             finest(builder);
+            if (jpegReader != null && target == jpegReader.getSurface()) {
+                builder.set(CaptureRequest.JPEG_QUALITY, (byte) 97);
+                builder.set(CaptureRequest.JPEG_ORIENTATION, 0);  // iOS turns the photo itself
+            }
             if (inBurst) {  // all alike in brightness and colour
                 if (manual != null) {
                     builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
@@ -1327,7 +1365,7 @@ final class CameraLink implements Closeable {
             if (preview == null) preview = still;
             openPreview(client, out, preview);
             if (!still.equals(preview))
-                stillReader = makeReader(client, out, still, 1);
+                openStills(client, out, still);
             try { configureSession(client); }
             catch (IllegalArgumentException e) { retryPreviewOnly(client); }
         } catch (IOException | CameraAccessException | IllegalStateException | IllegalArgumentException e) {
@@ -1351,7 +1389,7 @@ final class CameraLink implements Closeable {
             if (steady == null) source = preview;
             else steady.want(client.controls.zoom);
         }
-        reader = makeReader(client, out, source, 0);
+        reader = makeReader(client, out, source, 0, false);
     }
 
     /** The smallest stream of the same shape that makes up for the edges given up, at 30 frames a second. */
@@ -1394,6 +1432,7 @@ final class CameraLink implements Closeable {
     private void configureSession(Client client) throws CameraAccessException {
         List<Surface> targets = new ArrayList<>();
         targets.add(reader.getSurface());
+        if (jpegReader != null) targets.add(jpegReader.getSurface());
         if (stillReader != null) targets.add(stillReader.getSurface());
         CaptureRequest preview = request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface());
         final int opened = generation;
@@ -1406,7 +1445,7 @@ final class CameraLink implements Closeable {
                 session = configured;
                 lensLog = new ActiveLensLog();
                 try {
-                    Size still = stillReader != null ? new Size(stillReader.getWidth(), stillReader.getHeight()) : shown;
+                    Size still = singleReader() != null ? new Size(singleReader().getWidth(), singleReader().getHeight()) : shown;
                     boolean swap = copyRotation == 90 || copyRotation == 270;
                     ByteBuffer dimensions = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
                     for (Size src : new Size[]{shown, still})
@@ -1418,7 +1457,8 @@ final class CameraLink implements Closeable {
                         client.sentStill = still;
                     }
                     Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + shown + " from " + reader.getWidth() + "x" +
-                          reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation
+                          reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight()
+                          + (jpegReader == null ? " YUV" : stillReader == null ? " JPEG" : " JPEG and YUV") + " copy rotation " + copyRotation
                           + (zoomRatio == null ? "" : " zoom " + zoomRatio));
                     configured.setRepeatingRequest(preview, lensLog, results);
                     TorchLink.cameraStreaming(camera.getId(), torch);
@@ -1434,16 +1474,21 @@ final class CameraLink implements Closeable {
         // With maximum quality the 12 MP stream is declared a still capture and the other a preview, which
         // lets the camera HAL choose its high-quality pipeline for photos. The plain session stays the fallback.
         usedUseCases = false;
-        if (stillReader != null && !useCasesRefused && maxQuality(activity) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (singleReader() != null && !useCasesRefused && maxQuality(activity) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && supportsUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW)
                 && supportsUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_STILL_CAPTURE)) {
             try {
                 OutputConfiguration p = new OutputConfiguration(reader.getSurface());
                 p.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_PREVIEW);
-                OutputConfiguration st = new OutputConfiguration(stillReader.getSurface());
-                st.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_STILL_CAPTURE);
+                List<OutputConfiguration> outputs = new ArrayList<>();
+                outputs.add(p);
+                for (Surface still : targets.subList(1, targets.size())) {
+                    OutputConfiguration st = new OutputConfiguration(still);
+                    st.setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_STILL_CAPTURE);
+                    outputs.add(st);
+                }
                 SessionConfiguration config = new SessionConfiguration(SessionConfiguration.SESSION_REGULAR,
-                        java.util.Arrays.asList(p, st), handler::post, stateCallback);
+                        outputs, handler::post, stateCallback);
                 config.setSessionParameters(preview);  // stabilization and frame rate from the first frame on
                 camera.createCaptureSession(config);
                 usedUseCases = true;
@@ -1528,6 +1573,14 @@ final class CameraLink implements Closeable {
 
     /** One step back from maximum quality towards the plain session, tried before stills are given up. */
     private boolean stepDown(Client client) throws CameraAccessException {
+        if (jpegReader != null) {  // the newest wish goes first: without it the rest is known to work
+            photoStreams = stillReader != null ? 1 : 2;
+            Log.w("iDroidCamera", "photo streams refused; trying " + (photoStreams == 1 ? "JPEG alone" : "YUV alone"));
+            try { openStills(client, client.socket.getOutputStream(), new Size(jpegReader.getWidth(), jpegReader.getHeight())); }
+            catch (IOException e) { return false; }
+            configureSession(client);
+            return true;
+        }
         if (shown != null && reader.getWidth() > shown.getWidth()) {
             Log.w("iDroidCamera", "stream of " + reader.getWidth() + "x" + reader.getHeight() + " for stabilization refused; trying " + shown);
             sourceRefused = true;
@@ -1600,20 +1653,20 @@ final class CameraLink implements Closeable {
         white = n == 0 ? 0 : (double) full / n;
     }
 
-    private ImageReader makeReader(Client client, OutputStream out, Size size, int tag) {
+    private ImageReader makeReader(Client client, OutputStream out, Size size, int tag, boolean jpeg) {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
         // Before each frame, once iOS zooms by the lens: 2 and the zoom it shows.
         int start = 1 + Float.BYTES, payload = start + 1 + Long.BYTES;
         CameraSteady steadier = tag == 0 ? steady : null;
         // The stream has two: the next frame is drawn while the last one is still on its way.
         byte[] frame = new byte[payload + (steadier == null ? width * height : shown.getWidth() * shown.getHeight()) * 3 / 2];
-        CameraYuv yuv = new CameraYuv(width, height, rotation);
+        CameraYuv yuv = jpeg ? null : new CameraYuv(width, height, rotation);
         frame[0] = 2;
         frame[start] = (byte) tag;
         byte[] other = tag == 0 ? frame.clone() : null;
         // acquireLatestImage needs two free slots in addition to the waiting preview.
         int maxImages = tag == 0 ? 5 : 3;
-        ImageReader images = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, maxImages);
+        ImageReader images = ImageReader.newInstance(width, height, jpeg ? ImageFormat.JPEG : ImageFormat.YUV_420_888, maxImages);
         ImageReader.OnImageAvailableListener listener = new ImageReader.OnImageAvailableListener() {
             private boolean sending;
             /** Where the next frame goes; the stream's two take turns. */
@@ -1627,15 +1680,21 @@ final class CameraLink implements Closeable {
             private Image pending;
             private boolean shotAtAcquisition;
             private int counted;
-            { if (tag == 1) nightReady = this::merge; }
+            private int unread;  // JPEGs
+            { if (tag == 1) nightReady = this::merge; }  // of the two, the YUV one is made last
 
             @Override public void onImageAvailable(ImageReader source) {
-                if (current != client || (source != reader && source != stillReader)) return;
+                if (current != client || (source != reader && !photoReader(source))) return;
                 if (sending && tag == 1) return;
                 Image next = tag == 1 ? source.acquireNextImage() : source.acquireLatestImage();
                 if (next == null) return;
                 if (tag == 1 && (night != null || next.getTimestamp() <= ignoreUntil)) {
-                    collect(next);
+                    if (jpeg) collectJpeg(next);
+                    else collect(next);
+                    return;
+                }
+                if (jpeg) {
+                    single(source, next);
                     return;
                 }
                 // A preview waiting on the socket cannot satisfy a later shutter request.
@@ -1659,6 +1718,68 @@ final class CameraLink implements Closeable {
                         v.getBuffer(), v.getRowStride(), v.getPixelStride());
             }
 
+            private byte[] bytes(Image image) {
+                ByteBuffer from = image.getPlanes()[0].getBuffer();
+                byte[] all = new byte[from.remaining()];
+                from.get(all);
+                return all;
+            }
+
+            /** The camera's own JPEG as the photo. */
+            private void single(ImageReader source, Image next) {
+                long ts;
+                float zoom;
+                byte[] taken;
+                try (Image image = next) {
+                    retries = errors = 0;
+                    ts = image.getTimestamp();
+                    zoom = zoomOf(image);
+                    taken = bytes(image);
+                }
+                sending = true;  // `frame` is taken until the photo is on its way
+                photos.execute(() -> {
+                    boolean good = CameraJpeg.decode(taken, width, height, rotation, frame, payload);
+                    handler.post(() -> {
+                        if (good) {
+                            header.putLong(start + 1, ts);
+                            header.putFloat(1, zoom);
+                            transmit(source);
+                            return;
+                        }
+                        sending = false;
+                        if (current != client || !photoReader(source)) return;
+                        if (plainOut > 0) plainOut--;
+                        photoStreams = 2;  // the other stream from here on; without one, from the next opening
+                        if (stillReader != null || ++unread < 3) captureStill(client, 2);
+                        else disconnect(client.socket);
+                        onImageAvailable(source);
+                    });
+                });
+            }
+
+            /** As below, from a JPEG. */
+            private void collectJpeg(Image next) {
+                Night n = night;
+                long ts;
+                byte[] taken;
+                try (Image image = next) {
+                    ts = image.getTimestamp();
+                    if (n == null || n.merging || ts <= ignoreUntil) return;
+                    retries = errors = 0;
+                    taken = bytes(image);
+                }
+                // No photo is on its way, so `frame` belongs to what `photos` does, one after another.
+                photos.execute(() -> {
+                    boolean good = CameraJpeg.decode(taken, width, height, rotation, frame, payload) && n.merge.add(frame, payload, ts);
+                    handler.post(() -> {
+                        if (night != n || n.merging) return;
+                        if (good) n.got++;
+                        else n.expected--;
+                        if (n.got >= n.expected) nightOver(n, null);
+                    });
+                });
+            }
+
             /** One frame of a night photo, or a leftover of one. `frame` is free: no plain photo is on its way. */
             private void collect(Image next) {
                 Night n = night;
@@ -1673,9 +1794,8 @@ final class CameraLink implements Closeable {
             }
 
             private void merge(Night n) {
-                ImageReader source = stillReader;
-                new Thread(() -> {
-                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_FOREGROUND);  // the merge's own threads inherit it
+                ImageReader source = mergeReader();
+                photos.execute(() -> {
                     long ts = 0;
                     try { ts = n.merge.merge(frame, payload, n.target); }
                     finally {
@@ -1684,7 +1804,7 @@ final class CameraLink implements Closeable {
                         handler.post(() -> {
                             if (night != n) return;  // the camera was closed meanwhile
                             night = null;
-                            if (current != client || source != stillReader) return;
+                            if (current != client || source != mergeReader()) return;
                             if (at == 0) captureStill(client, 2);
                             else {
                                 Log.i("iDroidCamera", "night photo: " + (android.os.SystemClock.uptimeMillis() - n.asked) + " ms in all");
@@ -1697,7 +1817,7 @@ final class CameraLink implements Closeable {
                             for (int i = 0; i < n.waiting; i++) captureStill(client, 2);
                         });
                     }
-                }, "camera-night").start();
+                });
             }
 
             private void send(ImageReader source, Image next) {
@@ -1748,7 +1868,7 @@ final class CameraLink implements Closeable {
                             sendTime = 0;
                         }
                         if (tag == 1) {
-                            if (source == stillReader && plainOut > 0) plainOut--;
+                            if (photoReader(source) && plainOut > 0) plainOut--;
                             onImageAvailable(source);
                         }
                         else if (ready) {
@@ -1771,7 +1891,7 @@ final class CameraLink implements Closeable {
 
     private void captureStill(Client client) {
         if (current != client || activeClient != client || session == null) return;
-        if (stillReader == null || !maxQuality(activity)) { captureStill(client, 2); return; }
+        if (singleReader() == null || !maxQuality(activity)) { captureStill(client, 2); return; }
         shots++;
         long now = android.os.SystemClock.uptimeMillis();
         // Continuous focus stays where it is for the photo, after finishing what it is at: it starts anew at any moment, and
@@ -1813,9 +1933,9 @@ final class CameraLink implements Closeable {
     /** A photo that fails is taken again: cutting the connection freezes the iOS camera until it is reopened. */
     private void captureStill(Client client, int more) {
         if (current != client || activeClient != client || session == null) return;
-        if (stillReader == null) { client.pendingPreviewShots++; return; }
+        if (singleReader() == null) { client.pendingPreviewShots++; return; }
         try {
-            CaptureRequest shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface());
+            CaptureRequest shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, singleReader().getSurface());
             plainOut++;
             float zoom = stillZoom;
             session.capture(shot, new CameraCaptureSession.CaptureCallback() {
@@ -1829,9 +1949,16 @@ final class CameraLink implements Closeable {
                 }
                 @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest req,
                                                       CaptureFailure failure) {
+                    again(s, "failed, reason " + failure.getReason());
+                }
+                // Taken, but its picture will never come: iOS would wait for it forever.
+                @Override public void onCaptureBufferLost(CameraCaptureSession s, CaptureRequest req, Surface target, long frame) {
+                    again(s, "lost");
+                }
+                private void again(CameraCaptureSession s, String why) {
                     if (paused || lost || s != session) return;
                     if (plainOut > 0) plainOut--;
-                    Log.w("iDroidCamera", "photo failed, reason " + failure.getReason() + ", tries left " + more);
+                    Log.w("iDroidCamera", "photo " + why + ", tries left " + more);
                     if (more > 0) { captureStill(client, more - 1); return; }
                     shotDone();
                     disconnect(client.socket);
@@ -1905,6 +2032,7 @@ final class CameraLink implements Closeable {
         if (reader != null) { reader.close(); reader = null; }
         if (steady != null) { steady.close(); steady = null; }
         if (stillReader != null) { stillReader.close(); stillReader = null; }
+        if (jpegReader != null) { jpegReader.close(); jpegReader = null; }
     }
 
     private static void disconnect(LocalSocket peer) {
