@@ -485,6 +485,7 @@ final class CameraLink implements Closeable {
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
             if (s == session) {
                 afState = af;
+                aeState = result.get(CaptureResult.CONTROL_AE_STATE);
                 iso = result.get(CaptureResult.SENSOR_SENSITIVITY);
                 exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
                 boost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
@@ -805,12 +806,12 @@ final class CameraLink implements Closeable {
     }
 
     // Camera handler only, all of these.
-    private static final long TAP_GAP_MS = 700, FOCUS_WAIT_MS = 700, TAP_WAIT_MS = 1500;
+    private static final long TAP_GAP_MS = 700;
     private Runnable nextTap = () -> { };
     private ActiveLensLog lensLog;
     private final Runnable brightness = this::applyBrightness;
     private long lastMeter;
-    private Integer afState;
+    private Integer afState, aeState;
     /** Photos asked for and not yet taken, and whether focus is held for them. */
     private int shots;
     /** Photos of one frame asked for whose frame has not gone to the guest yet. */
@@ -1251,6 +1252,7 @@ final class CameraLink implements Closeable {
             if (offers(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, noise))
                 builder.set(CaptureRequest.NOISE_REDUCTION_MODE, noise);
             if (offers(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edges)) builder.set(CaptureRequest.EDGE_MODE, edges);
+            finest(builder);
             if (inBurst) {  // all alike in brightness and colour
                 if (manual != null) {
                     builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
@@ -1264,6 +1266,26 @@ final class CameraLink implements Closeable {
         }
         builder.addTarget(target);
         return builder.build();
+    }
+
+    /**
+     * The camera's best processing for a photo where its template asks for less. A curve or a distortion correction that
+     * is off stays off, as either would change the picture against the viewfinder (after OneiOS's quality.rs, MIT licence).
+     */
+    private void finest(CaptureRequest.Builder b) {
+        finest(b, CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, false);
+        finest(b, CameraCharacteristics.HOT_PIXEL_AVAILABLE_HOT_PIXEL_MODES, CaptureRequest.HOT_PIXEL_MODE, false);
+        finest(b, CameraCharacteristics.SHADING_AVAILABLE_MODES, CaptureRequest.SHADING_MODE, false);
+        finest(b, CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES, CaptureRequest.TONEMAP_MODE, true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            finest(b, CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES, CaptureRequest.DISTORTION_CORRECTION_MODE, true);
+    }
+
+    private void finest(CaptureRequest.Builder b, CameraCharacteristics.Key<int[]> modes, CaptureRequest.Key<Integer> key, boolean onlyFromFast) {
+        // FAST is 1 and HIGH_QUALITY 2 for each of these.
+        Integer is = b.get(key);
+        if (is != null && is == 2 || onlyFromFast && (is == null || is != 1) || !offers(modes, 2)) return;
+        b.set(key, 2);
     }
 
     /** What the latest requests zoom to, against iOS's whole picture. */
@@ -1750,17 +1772,17 @@ final class CameraLink implements Closeable {
         // did so in the middle of a night photo's frames.
         if (afState != null && afState != CaptureResult.CONTROL_AF_STATE_INACTIVE && metered == null && !focusLocked && !client.controls.stays() && trigger(CaptureRequest.CONTROL_AF_TRIGGER_START))
             focusLocked = true;
-        whenFocused(client, generation, now, now + (metered != null ? TAP_WAIT_MS : FOCUS_WAIT_MS));
+        whenFocused(client, generation, now, metered != null);
     }
 
-    private void whenFocused(Client client, int opened, long asked, long until) {
+    private void whenFocused(Client client, int opened, long asked, boolean tapped) {
         if (opened != generation || current != client) return;
         long now = android.os.SystemClock.uptimeMillis();
-        if (CameraRank.scanning(afState) && now < until) {
-            handler.postDelayed(() -> whenFocused(client, opened, asked, until), 15);
+        if (CameraRank.holdPhoto(afState, client.controls.manual() || client.controls.locked ? null : aeState, tapped, now - asked)) {
+            handler.postDelayed(() -> whenFocused(client, opened, asked, tapped), 15);
             return;
         }
-        Log.i("iDroidCamera", "photo: focus " + CameraRank.afStateName(afState) + " after " + (now - asked) + " ms");
+        Log.i("iDroidCamera", "photo: focus " + CameraRank.afStateName(afState) + ", exposure state " + aeState + " after " + (now - asked) + " ms");
         if (!nightPhoto(client)) captureStill(client, 2);
     }
 
@@ -1854,7 +1876,7 @@ final class CameraLink implements Closeable {
         resultZoom = 0;
         stillZooms.clear();
         metered = null;
-        afState = null;
+        afState = aeState = null;
         stops = 0;
         applying = false;
         handler.removeCallbacks(applySettings);

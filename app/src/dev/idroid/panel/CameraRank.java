@@ -54,6 +54,23 @@ final class CameraRank {
         return afState != null && (afState == 1 || afState == 3);
     }
 
+    /** How long a photo waits at most: for exposure, for focus, and for a lens that focus holds is on its way but not there. */
+    static final long EXPOSURE_WAIT_MS = 300, FOCUS_WAIT_MS = 700, TAP_WAIT_MS = 1500, SCAN_WAIT_MS = 1700;
+
+    /**
+     * Whether a photo asked for `waited` ms ago waits on, by the latest frame's CONTROL_AF_STATE and CONTROL_AE_STATE.
+     * After OneiOS's StillPlan.shutter (runtime/bridges/camera/backend_hal.rs, github.com/akshaynexus/OneiOS):
+     *   Copyright (c) 2026 akshaynexus and OneiOS contributors, MIT licence (docs/licenses/OneiOS-MIT.txt).
+     * There exposure has 850 ms; here 300, as the stream's exposure follows a phone in motion and rarely settles.
+     */
+    static boolean holdPhoto(Integer afState, Integer aeState, boolean tapped, long waited) {
+        boolean metering = aeState != null && (aeState == 1 || aeState == 5);  // SEARCHING, PRECAPTURE
+        if (metering && waited < EXPOSURE_WAIT_MS) return true;
+        if (!scanning(afState)) return false;
+        // An active scan ends by itself, locked or not; a passive one can go on for as long as the scene moves.
+        return waited < (afState == 3 ? SCAN_WAIT_MS : tapped ? TAP_WAIT_MS : FOCUS_WAIT_MS);
+    }
+
     /** How long a tap must wait so that focus scans start at least `gap` ms apart (0: now). */
     static long tapWait(long now, long last, long gap) {
         return last <= 0 || now < last ? 0 : Math.max(0, gap - (now - last));

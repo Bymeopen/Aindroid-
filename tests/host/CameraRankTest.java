@@ -31,6 +31,17 @@ public class CameraRankTest {
         eq("active scan moves the lens", true, CameraRank.scanning(3));
         for (int still : new int[] {0, 2, 4, 5, 6}) eq("lens at rest in state " + still, false, CameraRank.scanning(still));
         eq("no focus state", false, CameraRank.scanning(null));
+        eq("photo in focus and exposed", false, CameraRank.holdPhoto(2, 2, false, 0));
+        eq("exposure on its way", true, CameraRank.holdPhoto(2, 1, false, 299));
+        eq("exposure never settles", false, CameraRank.holdPhoto(2, 1, false, 300));
+        eq("exposure state unknown, or set by hand", false, CameraRank.holdPhoto(4, null, false, 0));
+        eq("dark, flash wanted", false, CameraRank.holdPhoto(4, 4, false, 0));
+        eq("lens on its way", true, CameraRank.holdPhoto(3, 2, false, 1699));
+        eq("but not for ever", false, CameraRank.holdPhoto(3, 2, false, 1700));
+        eq("passive scan", true, CameraRank.holdPhoto(1, 2, false, 699));
+        eq("passive scan of a moving scene", false, CameraRank.holdPhoto(1, 2, false, 700));
+        eq("passive scan after a tap", true, CameraRank.holdPhoto(1, 2, true, 1499));
+        eq("focus failed", false, CameraRank.holdPhoto(5, 2, true, 0));
         eq("first tap", 0L, CameraRank.tapWait(5000, 0, 700));
         eq("tap during a scan", 500L, CameraRank.tapWait(5200, 5000, 700));
         eq("tap after a scan", 0L, CameraRank.tapWait(6000, 5000, 700));
