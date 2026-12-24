@@ -1131,7 +1131,10 @@ public final class MainActivity extends Activity {
         if (Device.current(this) == Device.PHONE) motionLink = MotionLink.start(this);
         if (Device.current(this).ios()) LocationLink.start(this);  // while iDroid is in front (where the permission is granted)
         // What iOS puts in On My iPhone > Send to Android, in Download/iOS.
-        if (Device.current(this).ios()) SendToAndroid.start(this);
+        if (Device.current(this).ios()) {
+            SendToAndroid.start(this);
+            GallerySync.start(this);
+        }
     }
 
     private void showBootFailure(PanelLink startLink, Kernel.State state, boolean gpu) {

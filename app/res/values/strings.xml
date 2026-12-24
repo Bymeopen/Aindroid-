@@ -413,6 +413,8 @@
     <string name="camera_lens_zoom_detail">iOS\'s zoom moves the phone\'s own camera and its lenses, instead of enlarging a finished picture. Turn off if the zoom in Camera misbehaves. Applies after restarting iOS.</string>
     <string name="camera_stabilize_gyro">Camera: stabilize with the gyroscope</string>
     <string name="camera_stabilize_gyro_detail">aiDroid steadies the video itself from the phone\'s motion sensor, instead of the camera\'s own stabilization. Needs video stabilization and maximum quality. On by default. Applies the next time the iOS camera opens.</string>
+    <string name="gallery_sync">Save photos to Android\'s gallery</string>
+    <string name="gallery_sync_detail">New photos, videos and screenshots in iOS are copied at once to the aiDroid album of Android\'s gallery, in full quality. Copies stay when you delete the originals in iOS, and take storage of their own. On by default.</string>
     <string name="camera_night_merge">Camera: merge photos in the dark</string>
     <string name="camera_night_merge_detail">In dim light a photo is made of 4 to 7 taken in a row, for less noise and more detail. Hold the phone still for a moment after pressing the shutter. Needs maximum quality. On by default. Applies at once.</string>
     <string name="camera_max_quality">Camera: maximum quality</string>

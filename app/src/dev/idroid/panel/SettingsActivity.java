@@ -1623,6 +1623,12 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
         row(g, getString(R.string.folder_title), getString(R.string.folder_detail),
                 v -> AndroidFolder.choose(this, current));
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            ui.switchRow(g, getString(R.string.gallery_sync), getString(R.string.gallery_sync_detail),
+                    prefs.getBoolean(GallerySync.ENABLED, true),
+                    (button, checked) -> prefs.edit().putBoolean(GallerySync.ENABLED, checked).apply());
+        }
     }
 
     private void hardware() {

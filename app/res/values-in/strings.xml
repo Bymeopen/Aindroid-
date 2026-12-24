@@ -411,6 +411,8 @@
     <string name="camera_lens_zoom_detail">Zoom di iOS menggerakkan kamera dan lensa ponsel, bukan memperbesar gambar yang sudah jadi. Matikan bila zoom di Kamera bermasalah. Berlaku setelah iOS dimulai ulang.</string>
     <string name="camera_stabilize_gyro">Kamera: stabilisasi dengan giroskop</string>
     <string name="camera_stabilize_gyro_detail">aiDroid menstabilkan video sendiri memakai sensor gerak ponsel, menggantikan stabilisasi bawaan kamera. Perlu stabilisasi video dan kualitas maksimum. Aktif secara bawaan. Berlaku saat kamera iOS dibuka lagi.</string>
+    <string name="gallery_sync">Simpan foto ke galeri Android</string>
+    <string name="gallery_sync_detail">Foto, video, dan tangkapan layar baru di iOS langsung disalin ke album aiDroid di galeri Android dengan kualitas asli. Salinan tetap ada walau aslinya dihapus di iOS, dan memakai ruang penyimpanan sendiri. Aktif secara bawaan.</string>
     <string name="camera_night_merge">Kamera: gabungkan foto di tempat gelap</string>
     <string name="camera_night_merge_detail">Di cahaya redup, satu foto dibuat dari 4 sampai 7 jepretan beruntun agar bintik berkurang dan detail bertambah. Tahan ponsel sebentar setelah menekan rana. Perlu kualitas maksimum. Aktif secara bawaan. Langsung berlaku.</string>
     <string name="camera_max_quality">Kamera: kualitas maksimum</string>
