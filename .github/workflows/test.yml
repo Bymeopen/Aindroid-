@@ -46,6 +46,10 @@ on:
   pull_request:
     paths-ignore: ['site/**', '**/*.md', '.github/ISSUE_TEMPLATE/**', '.github/prompts/**']
   workflow_dispatch:
+    inputs:
+      base:
+        description: Commit whose ikernel this one is compared with (needed where there is no main branch)
+        default: ''
 
 concurrency:
   group: test-${{ github.ref }}
@@ -272,6 +276,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
+          GIVEN: ${{ inputs.base }}
         run: |
           case "$EVENT" in
             pull_request) BASE=$(git rev-parse HEAD^1) ;;
@@ -280,7 +285,8 @@ jobs:
                   else
                     BASE=$(git merge-base origin/main HEAD)
                   fi ;;
-            *) BASE=$(git merge-base origin/main HEAD) ;;
+            *) if [ -n "$GIVEN" ]; then BASE=$(git rev-parse --verify "$GIVEN^{commit}")
+               else BASE=$(git merge-base origin/main HEAD); fi ;;
           esac
           [ "$BASE" != "$(git rev-parse HEAD)" ] || BASE=$(git rev-parse HEAD^)
           echo "base: $(git log -1 --format='%h %s' "$BASE")"
