@@ -18,14 +18,14 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.concurrent.Semaphore;
 
-/** Camera socket mode 8. One NV12 frame in, one AVC access unit out, all integers big-endian. */
+/** Camera socket mode 8. One NV12 frame in, one AVC or HEVC access unit out, all integers big-endian. */
 final class VideoEncoderLink {
     private static final String TAG = "iDroidEncoder";
-    private static final String MIME = MediaFormat.MIMETYPE_VIDEO_AVC;
     private static final int NV12 = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar;
     private final MediaCodec codec;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     private final int width, height, stride, slice;
+    private final boolean hevc;
     private final byte[] pixels;
     private byte[] encoded = new byte[65536];
     private final Semaphore queued = new Semaphore(0);
@@ -35,11 +35,14 @@ final class VideoEncoderLink {
         DataInputStream in = new DataInputStream(new LocalSocketInput(socket.getInputStream()));
         DataOutputStream out = new DataOutputStream(socket.getOutputStream());
         int w = in.readInt(), h = in.readInt();
+        boolean hevc = w < 0;  // the top bit
+        w &= 0x7fffffff;
+        String mime = hevc ? MediaFormat.MIMETYPE_VIDEO_HEVC : MediaFormat.MIMETYPE_VIDEO_AVC;
         if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || ((w | h) & 1) != 0) return;
-        MediaFormat format = MediaFormat.createVideoFormat(MIME, w, h);
+        MediaFormat format = MediaFormat.createVideoFormat(mime, w, h);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, NV12);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, 30);
-        format.setInteger(MediaFormat.KEY_BIT_RATE, w * h * 9);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, w * h * (hevc ? 6 : 9));
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
         format.setInteger(MediaFormat.KEY_LATENCY, 0);
@@ -52,25 +55,26 @@ final class VideoEncoderLink {
             for (MediaCodecInfo entry : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
                 if (!entry.isEncoder() || entry.isAlias() || !entry.isHardwareAccelerated() || entry.isSoftwareOnly())
                     continue;
-                if (!Arrays.asList(entry.getSupportedTypes()).contains(MIME)) continue;
-                MediaCodecInfo.CodecCapabilities caps = entry.getCapabilitiesForType(MIME);
+                if (!Arrays.asList(entry.getSupportedTypes()).contains(mime)) continue;
+                MediaCodecInfo.CodecCapabilities caps = entry.getCapabilitiesForType(mime);
                 if (!caps.isFormatSupported(format) || Arrays.stream(caps.colorFormats).noneMatch(c -> c == NV12))
                     continue;
                 codec = MediaCodec.createByCodecName(entry.getName());
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 codec.start();
-                new VideoEncoderLink(codec, w, h).record(socket, in, out);
+                new VideoEncoderLink(codec, w, h, hevc).record(socket, in, out);
                 return;
             }
         } catch (RuntimeException e) {
-            Log.w(TAG, "Hardware AVC unavailable", e);
+            Log.w(TAG, "Hardware " + mime + " unavailable", e);
         } finally {
             if (codec != null) codec.release();
         }
     }
 
-    private VideoEncoderLink(MediaCodec codec, int w, int h) throws IOException {
+    private VideoEncoderLink(MediaCodec codec, int w, int h, boolean hevc) throws IOException {
         this.codec = codec;
+        this.hevc = hevc;
         width = w;
         height = h;
         MediaFormat layout = codec.getInputFormat();
@@ -89,7 +93,7 @@ final class VideoEncoderLink {
         submit(0);
         receive(0);
         MediaFormat output = codec.getOutputFormat();
-        byte[][] sets = AvcProtocol.encoderParameterSets(output.getByteBuffer("csd-0"), output.getByteBuffer("csd-1"));
+        byte[][] sets = hevc ? hevcParameterSets(output.getByteBuffer("csd-0")) : AvcProtocol.encoderParameterSets(output.getByteBuffer("csd-0"), output.getByteBuffer("csd-1"));
         for (byte[] set : sets) out.writeInt(set.length);
         for (byte[] set : sets) out.write(set);
         // CameraLink bounds the handshake. A paused session can be idle for longer.
@@ -170,5 +174,30 @@ final class VideoEncoderLink {
                 codec.releaseOutputBuffer(index, false);
             }
         }
+    }
+
+    /** HEVC's VPS, SPS and PPS, which MediaCodec gives as one Annex B buffer (upstream's parameterSets, #4136). */
+    static byte[][] hevcParameterSets(ByteBuffer data) throws IOException {
+        if (data == null) throw new IOException("No HEVC parameter sets");
+        byte[] all = new byte[data.remaining()];
+        data.duplicate().get(all);
+        byte[][] sets = new byte[3][];
+        for (int at = startCode(all, 0); at < all.length; ) {
+            int begin = at + 3, end = startCode(all, begin);
+            at = end;
+            // A four-byte start code's first zero is not the previous unit's.
+            while (end > begin && all[end - 1] == 0) --end;
+            if (end <= begin) continue;
+            int i = (all[begin] >> 1 & 63) - 32;
+            if (i >= 0 && i < 3 && sets[i] == null) sets[i] = Arrays.copyOfRange(all, begin, end);
+        }
+        for (byte[] set : sets) if (set == null) throw new IOException("Incomplete HEVC parameter sets");
+        return sets;
+    }
+
+    private static int startCode(byte[] bytes, int from) {
+        for (int i = from; i + 3 <= bytes.length; i++)
+            if (bytes[i] == 0 && bytes[i + 1] == 0 && bytes[i + 2] == 1) return i;
+        return bytes.length;
     }
 }

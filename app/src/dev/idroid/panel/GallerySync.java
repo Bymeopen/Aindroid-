@@ -104,6 +104,7 @@ final class GallerySync {
             ContentValues whole = new ContentValues();
             whole.put(MediaStore.MediaColumns.IS_PENDING, 0);
             if (cr.update(item, whole, null, null) != 1) throw new IOException("not published");
+            if (movie && !pictures(f)) Log.w(TAG, "gallery: " + f.getName() + " has sound but no picture: iOS recorded none");
             Log.i(TAG, "gallery: " + f.getName() + ", " + (size >> 10) + " KB in "
                     + (SystemClock.elapsedRealtime() - began) + " ms");
             return true;
@@ -117,6 +118,23 @@ final class GallerySync {
                 }
             }
             return false;
+        }
+    }
+
+    /** Whether a film has a picture track at all; true where that cannot be told. */
+    private static boolean pictures(File f) {
+        android.media.MediaExtractor e = new android.media.MediaExtractor();
+        try {
+            e.setDataSource(f.getPath());
+            for (int i = 0; i < e.getTrackCount(); i++) {
+                String mime = e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) return true;
+            }
+            return e.getTrackCount() == 0;
+        } catch (IOException | RuntimeException unreadable) {
+            return true;
+        } finally {
+            e.release();
         }
     }
 }

@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-15, macos-26, macos-14, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -46,9 +46,10 @@ jobs:
               -framework CoreVideo -framework Accelerate -o /tmp/camera-outputs && /tmp/camera-outputs || bad=1
           clang tests/host/CameraOutputsTest.m -DCAMERA_LENS_ZOOM='"/usr/bin/true"' -framework Foundation -framework CoreMedia \
               -framework CoreVideo -framework Accelerate -o /tmp/camera-zoom && /tmp/camera-zoom || bad=1
+          clang -fno-objc-arc tests/host/CameraZoomTest.m -framework Foundation -o /tmp/camera-factor && /tmp/camera-factor || bad=1
           exit $bad
       - if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ISP.mediacapture-${{ matrix.os }}
-          path: build/camera/ISP.mediacapture
+          path: build/camera/

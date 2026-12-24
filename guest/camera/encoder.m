@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "base.h"
+#include "controls.h"
 
 // VideoToolbox's local encoder interface, observed with a registered encoder
 // and VTCompressionSession on iPhone14,7 (24B156). Only cameracaptured loads this ISP.
@@ -25,6 +26,7 @@ bool cameraEncoderStarting(void) {
 
 struct Encoder {
   int socket;
+  bool hevc;
   int width, height;
   void *session;
   CMVideoFormatDescriptionRef format;
@@ -82,15 +84,23 @@ static bool configure(struct Encoder *e) {
   setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
   setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
   setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-  uint32_t words[] = {htonl(e->width), htonl(e->height)};
-  if (!transfer(fd, words, sizeof(words), true) || !transfer(fd, words, sizeof(words), false))
+  // The top bit of the width asks for HEVC, whose VPS comes before the SPS and the PPS.
+  uint32_t words[3] = {htonl(e->width | (e->hevc ? 0x80000000u : 0)), htonl(e->height)};
+  int count = e->hevc ? 3 : 2;
+  size_t sizes[3], total = 0;
+  if (!transfer(fd, words, 2 * sizeof(words[0]), true) || !transfer(fd, words, count * sizeof(words[0]), false))
     return false;
-  size_t sizes[] = {ntohl(words[0]), ntohl(words[1])};
-  if (!sizes[0] || !sizes[1] || sizes[0] > UINT16_MAX || sizes[1] > UINT16_MAX) return false;
-  NSMutableData *config = [NSMutableData dataWithLength:sizes[0] + sizes[1]];
-  if (!transfer(fd, config.mutableBytes, config.length, false)) return false;
-  const uint8_t *params[] = {config.bytes, (const uint8_t *)config.bytes + sizes[0]};
-  return CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, 2, params, sizes, 4, &e->format) == 0;
+  for (int i = 0; i < count; ++i) {
+    sizes[i] = ntohl(words[i]);
+    if (!sizes[i] || sizes[i] > UINT16_MAX) return false;
+    total += sizes[i];
+  }
+  NSMutableData *config = [NSMutableData dataWithLength:total];
+  if (!transfer(fd, config.mutableBytes, total, false)) return false;
+  const uint8_t *params[3] = {config.bytes};
+  for (int i = 1; i < count; ++i) params[i] = params[i - 1] + sizes[i - 1];
+  return (e->hevc ? CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, count, params, sizes, 4, NULL, &e->format)
+                  : CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, count, params, sizes, 4, &e->format)) == 0;
 }
 
 static int start(CFTypeRef object, void *session, CMVideoDimensions size) {
@@ -102,6 +112,9 @@ static int start(CFTypeRef object, void *session, CMVideoDimensions size) {
   atomic_fetch_add_explicit(&configuring, 1, memory_order_relaxed);
   bool ready = configure(e);
   atomic_fetch_sub_explicit(&configuring, 1, memory_order_relaxed);
+  // A recording without this line was made without the phone's encoder.
+  cameraNote([NSString stringWithFormat:@"recording: %s %dx%d %s", e->hevc ? "HEVC" : "H.264", e->width, e->height,
+              ready ? "by the phone's encoder" : "refused by the phone's encoder"]);
   if (!ready) return kVTVideoEncoderNotAvailableNowErr;
   e->pixels = malloc(1 + (size_t)e->width * e->height * 3 / 2);
   if (!e->pixels) return kVTAllocationFailedErr;
@@ -146,7 +159,7 @@ static size_t nextNAL(const uint8_t *p, size_t pos, size_t end) {
   return end;
 }
 
-static CMBlockBufferRef accessUnit(const uint8_t *p, size_t size) {
+static CMBlockBufferRef accessUnit(const uint8_t *p, size_t size, bool hevc) {
   CMBlockBufferRef block = NULL;
   if (CMBlockBufferCreateEmpty(NULL, 1, 0, &block)) return NULL;
   size_t offset = 0;
@@ -155,6 +168,8 @@ static CMBlockBufferRef accessUnit(const uint8_t *p, size_t size) {
     size_t begin = offset + (p[offset + 2] == 1 ? 3 : 4);
     offset = nextNAL(p, begin, size);
     if (offset <= begin) goto fail;
+    unsigned type = p[begin] >> 1 & 63;
+    if (hevc && type >= 32 && type <= 34) continue;  // hvc1 has its parameter sets in the format description alone
     size_t count = offset - begin;
     uint32_t length = htonl(count);
     size_t at = CMBlockBufferGetDataLength(block);
@@ -162,6 +177,7 @@ static CMBlockBufferRef accessUnit(const uint8_t *p, size_t size) {
         CMBlockBufferReplaceDataBytes(&length, block, at, 4) ||
         CMBlockBufferReplaceDataBytes(p + begin, block, at + 4, count)) goto fail;
   }
+  if (!CMBlockBufferGetDataLength(block)) goto fail;
   return block;
 fail:
   CFRelease(block);
@@ -178,7 +194,7 @@ static OSStatus receiveSample(struct Encoder *e, CMTime pts, CMTime duration,
   if (!size || size > 4 * 1024 * 1024) return kVTVideoEncoderMalfunctionErr;
   NSMutableData *bytes = [NSMutableData dataWithLength:size];
   if (!transfer(e->socket, bytes.mutableBytes, size, false)) return kVTVideoEncoderMalfunctionErr;
-  CMBlockBufferRef block = accessUnit(bytes.bytes, size);
+  CMBlockBufferRef block = accessUnit(bytes.bytes, size, e->hevc);
   if (!block) return kVTVideoEncoderMalfunctionErr;
   size_t count = CMBlockBufferGetDataLength(block);
   CMSampleTimingInfo timing = {duration, pts, kCMTimeInvalid};
@@ -247,6 +263,7 @@ static int create(OSType type, CFAllocatorRef allocator, CFTypeRef *out) {
   if (!rc) {
     struct Encoder *e = CMBaseObjectGetDerivedStorage(*out);
     e->socket = -1;
+    e->hevc = type == kCMVideoCodecType_HEVC;
     atomic_init(&e->failure, 0);
   }
   return rc;
@@ -261,5 +278,7 @@ __attribute__((constructor)) static void registerEncoder(void) {
   @autoreleasepool {
     NSDictionary *info = @{@"VTRating": @500, @"VTIsHardwareAccelerated": @YES};
     reg(kCMVideoCodecType_H264, (CFDictionaryRef)info, create);
+    // Some of Camera's modes record HEVC whatever the format setting says; without an encoder their films had sound alone.
+    reg(kCMVideoCodecType_HEVC, (CFDictionaryRef)info, create);
   }
 }
