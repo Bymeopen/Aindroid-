@@ -20,6 +20,7 @@ static int (*exposureBias)(id, SEL, float, int);
 static int (*exposureAuto)(id, SEL, CGRect, BOOL);
 static int (*exposureLocked)(id, SEL);
 static int (*exposureCustom)(id, SEL, id, CGRect);
+static int (*sceneModes)(id, SEL, int, int, int, int);
 
 static void sendArea(uint8_t op, uint8_t flags, CGRect r) {
   struct CameraControl c = {op, flags, 0, {r.origin.x, r.origin.y, r.size.width, r.size.height}};
@@ -71,6 +72,17 @@ static int onExposureCustom(id self, SEL cmd, id configuration, CGRect rect) {
   return exposureCustom(self, cmd, configuration, rect);
 }
 
+// Only noted, to learn whether Camera tells its flash button this way: no flash is fired for photos yet.
+static int onSceneModes(id self, SEL cmd, int flash, int hdr, int quality, int digital) {
+  static int told = -1, notes;
+  if (flash != told && notes < 20) {
+    told = flash;
+    ++notes;
+    cameraNote([NSString stringWithFormat:@"iOS photo modes: flash %d hdr %d quality %d digital flash %d", flash, hdr, quality, digital]);
+  }
+  return sceneModes(self, cmd, flash, hdr, quality, digital);
+}
+
 // The start of each argument's type after self and _cmd, separated by spaces.
 static bool typesAre(Method method, const char *wanted) {
   unsigned n = method_getNumberOfArguments(method);
@@ -101,6 +113,8 @@ void cameraInstallControls(void) {
         {@"setExposureModeLocked", "", (IMP)onExposureLocked, (IMP *)&exposureLocked},
         {@"setExposureModeCustomWithConfiguration:normalizedRectOfInterest:", "@ {CGRect",
          (IMP)onExposureCustom, (IMP *)&exposureCustom},
+        {@"setStillImageSceneMonitoringFlashMode:hdrMode:qualityPrioritization:digitalFlashMode:", "i i i i",
+         (IMP)onSceneModes, (IMP *)&sceneModes},
     };
     for (size_t i = 0; i < sizeof methods / sizeof *methods; ++i) {
       Method method = class_getInstanceMethod(device, NSSelectorFromString(methods[i].name));
