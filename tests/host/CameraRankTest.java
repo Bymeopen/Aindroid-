@@ -92,6 +92,11 @@ public class CameraRankTest {
         eq("recording in the dark", 0L, CameraRank.recordShutter(1376, 100, 20_000_000L));
         eq("recording outside", 0L, CameraRank.recordShutter(50, 100, 2_000_000L));
         eq("recording, nothing known yet", 0L, CameraRank.recordShutter(null, null, null));
+        // A Xiaomi 17 in the dark went from one to the other every second.
+        eq("stays long at the limit", 16_666_667L, CameraRank.shutter(4079, 100, 16_666_667L, 400, 16_666_667L));
+        eq("stays short at the limit", 8_333_333L, CameraRank.shutter(4079, 212, 8_333_333L, 400, 8_333_333L));
+        eq("shorter with light enough", 8_333_333L, CameraRank.shutter(1500, 100, 16_666_667L, 400, 16_666_667L));
+        eq("longer when it is darker", 16_666_667L, CameraRank.shutter(4079, 250, 8_333_333L, 400, 8_333_333L));
         eq("daylight", 0L, CameraRank.shutter(50, 100, 2_000_000L, 900, 0));
         eq("nothing known", true, CameraRank.nightExposure(null, 100, 10_000_000L, 80, 64, 4079, 0, 1) == null);
         System.out.println(fails == 0 ? "CameraRankTest: all passed" : "CameraRankTest: " + fails + " failed");

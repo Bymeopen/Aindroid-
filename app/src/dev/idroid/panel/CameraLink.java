@@ -1087,7 +1087,10 @@ final class CameraLink implements Closeable {
         if (session == null || metered == null || afState == null || afState != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN) return;
         Log.w("iDroidCamera", "focus scan without an end: started again");
         if (trigger(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)) trigger(CaptureRequest.CONTROL_AF_TRIGGER_START);
+        restarted = android.os.SystemClock.uptimeMillis();
     };
+    /** When a scan was last started again: results of before it may still say focused. */
+    private long restarted;
 
     private void focusAt(float[] point, String why) {
         try {
@@ -1918,7 +1921,7 @@ final class CameraLink implements Closeable {
     private void whenFocused(Client client, int opened, long asked, boolean tapped) {
         if (opened != generation || current != client) return;
         long now = android.os.SystemClock.uptimeMillis();
-        if (CameraRank.holdPhoto(afState, client.controls.manual() || client.controls.locked ? null : aeState, tapped, now - asked)) {
+        if (now - restarted < 500 || CameraRank.holdPhoto(afState, client.controls.manual() || client.controls.locked ? null : aeState, tapped, now - asked)) {
             handler.postDelayed(() -> whenFocused(client, opened, asked, tapped), 15);
             return;
         }

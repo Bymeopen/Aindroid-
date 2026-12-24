@@ -164,6 +164,9 @@ final class CameraRank {
         double period = Math.abs(r120 - Math.rint(r120)) + 0.02 < Math.abs(r100 - Math.rint(r100)) ? 1e9 / 120 : 1e7;
         double total = (double) iso * (boost == null || boost <= 0 ? 100 : boost) / 100 * exposure;
         long time = Math.round(Math.max(1, Math.ceil(total / MOST_STREAM_ISO / period - 0.05)) * period);
+        // Near the limit between two times, each one's own numbers asked for the other, and the picture pumped bright and dark.
+        if (now > 0 && (time < now && total > 0.8 * MOST_STREAM_ISO * time || time > now && total < 1.15 * MOST_STREAM_ISO * now))
+            time = now;
         return time > 30_000_000 || now == 0 && time >= exposure ? 0 : time;
     }
     /** The exposure for a recording that begins, as if the phone moved, or 0 where that would cost more noise than it is worth to one held still. */
