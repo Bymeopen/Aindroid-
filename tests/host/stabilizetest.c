@@ -139,11 +139,40 @@ static void show(const char* name, Run r) {
          r.st.shift_ms, r.st.clamped, r.st.frames, r.st.samples);
 }
 
+// Without a recording: the same picture as when nothing turns, from any layout, and a start from there.
+static void calm(void) {
+  enum { ROW = W + 32 };
+  uint8_t *src = malloc(ROW * H * 3 / 2), *plain = malloc(W * H * 3 / 2), *a = malloc(OW * OH * 3 / 2), *b = malloc(OW * OH * 3 / 2);
+  double crops[] = {1.2, 1.15, 1.9};
+  for (int c = 0; c < 3; c++) {
+    memset(src, 0, ROW * H * 3 / 2);
+    for (int y = 0; y < H * 3 / 2; y++) for (int x = 0; x < W; x++) {
+      int uv = y >= H, k = uv ? x / 2 : x, v = uv && (x & 1);
+      int value = (int)(128 + 90 * sin(k * 0.13 + y * 0.05 + 2 * v) * cos(y * 0.11));
+      plain[y * W + x] = (uint8_t)value;
+      src[y * ROW + (uv ? x ^ 1 : x)] = (uint8_t)value;  // Cr first
+    }
+    Stab* s = stab_new(W, H, OW, OH, F, BACK, crops[c]);
+    int code = stab_frame(s, plain, a, 1000000000, 10000000, 0);
+    check(code == 1, "no gyroscope: only enlarged", code);
+    stab_calm(s, 1);
+    StabPicture p = {src, src + ROW * H, ROW, ROW, 1};
+    code = stab_picture(s, &p, b, 1033000000, 10000000, 0);
+    check(code == 0, "calm", code);
+    int most = 0;
+    for (int i = 0; i < OW * OH * 3 / 2; i++) if (abs(a[i] - b[i]) > most) most = abs(a[i] - b[i]);
+    check(most <= 4, "calm draws the same picture", most);
+    stab_free(s);
+  }
+  free(src); free(plain); free(a); free(b);
+}
+
 int main(void) {
   // The phone reports the pose of its back camera as this quaternion (x, y, z, w): the same axes.
   double x = -0.707107, y = 0.707107, pose[9] = {1 - 2 * y * y, 2 * x * y, 0, 2 * x * y, 1 - 2 * x * x, 0, 0, 0, 1 - 2 * (x * x + y * y)};
   for (int i = 0; i < 9; i++) check(fabs(pose[i] - BACK[i]) < 1e-3, "axes match the phone's own", i);
 
+  calm();
   Run r = run(4, 0, 0, 1, BACK);
   show("shake", r);
   check(r.code == 0, "steadied", r.code);
@@ -207,6 +236,12 @@ int main(void) {
   for (int i = 0; i < 20; i++) stab_frame(s, in, out, 1000 + i, 0, 0);
   clock_gettime(CLOCK_MONOTONIC, &b);
   printf("2880x2160 to 1920x1440: %.1f ms a frame here\n", ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / 20);
+  stab_calm(s, 1);
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &a);
+  for (int i = 0; i < 20; i++) stab_frame(s, in, out, 1000 + i, 0, 0);
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &b);
+  stab_calm(s, 0);
+  printf("the same, only enlarged: %.1f ms of one core\n", ((b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6) / 20);
   // The camera's own layout, with wider rows and Cr first, gives the very same picture.
   {
     int yr = w + 64, cr = w + 128, size = 1920 * 1440 * 3 / 2;

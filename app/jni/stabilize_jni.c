@@ -33,6 +33,11 @@ JNIEXPORT void FN(gyro)(JNIEnv* e, jclass type, jlong s, jlong t, jfloat x, jflo
   stab_gyro((Stab*)(intptr_t)s, t, x, y, z);
 }
 
+JNIEXPORT void FN(calm)(JNIEnv* e, jclass type, jlong s, jboolean calm) {
+  (void)e; (void)type;
+  stab_calm((Stab*)(intptr_t)s, calm);
+}
+
 JNIEXPORT void FN(zoom)(JNIEnv* e, jclass type, jlong s, jdouble focal, jdouble crop) {
   (void)e; (void)type;
   stab_zoom((Stab*)(intptr_t)s, focal, crop);

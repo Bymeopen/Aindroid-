@@ -76,11 +76,15 @@ final class CameraRank {
         return last <= 0 || now < last ? 0 : Math.max(0, gap - (now - last));
     }
 
-    /** How many photos to merge into one at this sensitivity (ISO with the boost after the sensor): 1 in good light. */
+    /**
+     * How many photos to merge into one at this sensitivity (ISO with the boost after the sensor): 1 unless it is dark. The
+     * camera's own processing of a single one is better as long as it has light: measured on a Xiaomi 17 against its own
+     * camera app, merged photos at ISO 150 to 900 were softer than the viewfinder, with black shadows and loud colours.
+     */
     static int photos(Integer iso, Integer boost) {
         if (iso == null || iso <= 0) return 1;
         long all = (long) iso * (boost == null || boost <= 0 ? 100 : boost) / 100;
-        return all < 250 ? 1 : all < 700 ? 4 : 7;
+        return all < 1600 ? 1 : all < 2600 ? 4 : 7;
     }
 
     /**
@@ -96,8 +100,8 @@ final class CameraRank {
      * How much of the light to take the photos with, 1 for all: with less, lamps and sky keep what would be plain white, and
      * merging makes up for the noise. `white`: the share of the preview that is as bright as it gets.
      */
-    static double dimmed(double white, Integer iso, Integer boost) {
-        return white < 0.004 ? 1 : white > 0.03 && photos(iso, boost) < 2 ? 0.35 : 0.5;
+    static double dimmed(double white) {
+        return white < 0.004 ? 1 : 0.5;
     }
 
     /** {time, ISO, boost} for that share of the light: less boost first, then ISO, and only then less time (lamps flicker). */
@@ -112,7 +116,7 @@ final class CameraRank {
     static double brightness(double mean, double more) { return Math.min(Math.max(mean, 125), mean * Math.pow(more, 1 / 2.2)); }
 
     /** The longest exposure that a moving hand does not smear, of `smear` pixels a second; the lens steadies some of it. */
-    static long still(double smear) { return smear <= 0 ? 50_000_000 : (long) Math.min(50_000_000, 5 / smear * 1e9); }
+    static long still(double smear) { return smear <= 0 ? 50_000_000 : (long) Math.min(50_000_000, 2.5 / smear * 1e9); }
 
     /** `most`: no longer than this, as far as the sensor's sensitivity makes up for it. */
     static long[] nightExposure(Integer iso, Integer boost, Long exposure, double mean, int minIso, int maxIso, long minTime, long maxTime, long most) {

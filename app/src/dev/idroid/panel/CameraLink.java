@@ -87,6 +87,7 @@ final class CameraLink implements Closeable {
     private LocalServerSocket listener;
     private volatile Client current;
     private final List<LocalSocket> encoders = new ArrayList<>();
+    private volatile boolean recording;
     private volatile boolean closed;
     private volatile boolean paused;
     private boolean requestingPermission; // UI thread only
@@ -166,11 +167,15 @@ final class CameraLink implements Closeable {
                 synchronized (this) {
                     if (closed) return;
                     encoders.add(socket);
+                    recording = true;
                     handler.post(this::applyNow);
                 }
                 try { VideoEncoderLink.serve(socket); }
                 finally {
-                    synchronized (this) { encoders.remove(socket); }
+                    synchronized (this) {
+                        encoders.remove(socket);
+                        recording = !encoders.isEmpty();
+                    }
                     handler.post(this::applyNow);
                 }
                 return;
@@ -854,8 +859,8 @@ final class CameraLink implements Closeable {
             return true;
         }
         // Exposure that was set by hand, or made darker on purpose, stays.
-        double share = stops < 0 || torchOn ? 1 : CameraRank.dimmed(white, iso, boost);
-        int n = Math.max(CameraRank.photos(iso, boost), share < 1 ? 5 : 1);
+        int n = CameraRank.photos(iso, boost);
+        double share = n < 2 || stops < 0 || torchOn ? 1 : CameraRank.dimmed(white);
         if (n < 2 || client.controls.manual() || plainOut > 0 || nightReady == null || current != client || activeClient != client || session == null || stillReader == null
                 || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraNight.ENABLED, true)) return false;
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
@@ -1240,7 +1245,7 @@ final class CameraLink implements Closeable {
         }
         // Steadier video where the lens has it; unlike electronic stabilization it crops nothing.
         // Not under the gyroscope's, which cannot see the lens move. A photo has it either way.
-        if (template == CameraDevice.TEMPLATE_PREVIEW && gyroSteady()) {
+        if (template == CameraDevice.TEMPLATE_PREVIEW && gyroSteady() && recording) {
             if (opticalStabilization()) builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF);
         } else if (opticalStabilization())
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
@@ -1700,6 +1705,7 @@ final class CameraLink implements Closeable {
                     retries = errors = 0;
                     header.putLong(start + 1, image.getTimestamp());
                     if (tag == 0 && ++counted % 8 == 0) measure(image.getPlanes()[0], width, height);
+                    if (steadier != null) steadier.calm(!recording);
                     Boolean drawn = steadier == null ? null : steadier.frame(image.getPlanes(), into, payload, image.getTimestamp());
                     if (drawn == null) {
                         copy(image, steadier == null ? into : steadier.scratch(), steadier == null ? payload : 0);

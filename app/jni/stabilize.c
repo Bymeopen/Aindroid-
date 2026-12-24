@@ -16,6 +16,9 @@
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 enum { RING = 1024, NODES = 17, SEG = 32, REACH = 96, SHIFTS = 9, THREADS = 6, BAND = 48 };
 #define SHIFT_STEP 4000000LL  // ns between the clock offsets tried, -16 to 16 ms
@@ -36,6 +39,7 @@ struct Stab {
   double gain[2];  // how far the picture moves for what the gyroscope tells
   float *cols, *rows, *old_cols, *old_rows;
   double was_in[2], was_out[2], sum_in, sum_out;
+  int calm;
   int runs, off, zoomed;  // zoomed: the picture's size changed since the previous frame
   StabStats st;
   // Threads that draw, kept from frame to frame: new ones every time start on slow cores, and the phone cannot be told of them.
@@ -311,6 +315,102 @@ static void* warp_band(void* arg) {
   return NULL;
 }
 
+// Where the pixels of an enlarged row come from: byte `at` and the next of its kind, and how much of that one, in 128ths. The same
+// for every row; `last`: how many of them, by eights, can be read sixteen bytes at a time.
+typedef struct { int32_t* at; uint8_t *part, *near; int n, w, last; } Row;
+
+static int row_plan(Row* r, int width, int w, double from, double step, int n, int swap) {
+  r->n = n;
+  r->w = w * n;
+  r->last = 0;
+  r->at = malloc(sizeof(int32_t) * r->w);
+  r->part = malloc(r->w);
+  r->near = malloc(r->w);
+  if (!r->at || !r->part || !r->near) return 0;
+  for (int x = 0; x < w; x++) {
+    double p = from + x * step;
+    p = p < 0 ? 0 : p > width - 1.01 ? width - 1.01 : p;
+    for (int c = 0; c < n; c++) {
+      r->at[n * x + c] = (int)p * n + (c ^ swap);
+      r->part[n * x + c] = (uint8_t)((p - (int)p) * 128);
+    }
+  }
+  for (int x = 0; x + 8 <= r->w; x += 8) {
+    int first = r->at[x] & ~(n - 1), most = 0;
+    for (int k = 0; k < 8; k++) {
+      int d = r->at[x + k] - first;
+      r->near[x + k] = (uint8_t)d;
+      if (d + n > most) most = d + n;
+    }
+    if (most > 15 || first + 16 > width * n) break;
+    r->last = x + 8;
+  }
+  return 1;
+}
+
+static void row_free(Row* r) { free(r->at); free(r->part); free(r->near); }
+
+static void across(const Row* r, const uint8_t* restrict p, uint16_t* restrict out) {
+  int x = 0, n = r->n;
+#ifdef __ARM_NEON
+  const uint8x8_t next = vdup_n_u8((uint8_t)n), all = vdup_n_u8(128);
+  for (; x < r->last; x += 8) {
+    uint8x16_t from = vld1q_u8(p + (r->at[x] & ~(n - 1)));
+    uint8x8_t a = vld1_u8(r->near + x), f = vld1_u8(r->part + x);
+    vst1q_u16(out + x, vmlal_u8(vmull_u8(vqtbl1_u8(from, a), vsub_u8(all, f)), vqtbl1_u8(from, vadd_u8(a, next)), f));
+  }
+#endif
+  for (; x < r->w; x++) {
+    const uint8_t* q = p + r->at[x];
+    out[x] = (uint16_t)(q[0] * (128 - r->part[x]) + q[n] * r->part[x]);
+  }
+}
+
+static void between(const uint16_t* restrict a, const uint16_t* restrict b, uint8_t* restrict out, int w, int f) {
+  for (int x = 0; x < w; x++) out[x] = (uint8_t)(((uint32_t)a[x] * (uint32_t)(256 - f) + (uint32_t)b[x] * (uint32_t)f + 16384) >> 15);
+}
+
+// The middle of the picture, as warp() draws it when nothing turned.
+static int enlarge(const Stab* s, const StabPicture* src, uint8_t* dst) {
+  int ow = s->ow, oh = s->oh;
+  double coarse = (double)s->w / ow / s->crop;
+  int amount = coarse >= 1.4 ? 0 : coarse <= 1 ? 64 : (int)(160 * (1.4 - coarse));
+  uint16_t* lines = malloc(sizeof(uint16_t) * 2 * ow);
+  uint8_t* soft = malloc((size_t)3 * ow);
+  int done = lines && soft;
+  for (int uv = 0; uv < 2 && done; uv++) {
+    int n = uv ? 2 : 1, pw = s->w / n, ph = s->h / n, qw = ow / n, qh = oh / n, row = uv ? src->uv_row : src->y_row;
+    const uint8_t* from = uv ? src->uv : src->y;
+    uint8_t* to = dst + (uv ? (size_t)ow * oh : 0);
+    double sx = (double)s->w / ow / s->crop, sy = (double)s->h / oh / s->crop;
+    double x0 = ((0.5 * n - ow / 2.0) * sx + s->w / 2.0) / n - 0.5;
+    int have[2] = {-1, -1};
+    Row plan;
+    done = row_plan(&plan, pw, qw, x0, sx, n, uv && src->cr_first);
+    for (int y = 0; y < qh && done; y++) {
+      double at = (((y + 0.5) * n - oh / 2.0) * sy + s->h / 2.0) / n - 0.5;
+      at = at < 0 ? 0 : at > ph - 1.01 ? ph - 1.01 : at;
+      int i = (int)at;
+      for (int k = i; k <= i + 1; k++) if (have[k & 1] != k) {
+        across(&plan, from + (size_t)k * row, lines + (size_t)(k & 1) * ow);
+        have[k & 1] = k;
+      }
+      uint8_t* out = uv || !amount ? to + (size_t)y * ow : soft + (size_t)(y % 3) * ow;
+      between(lines + (size_t)(i & 1) * ow, lines + (size_t)(~i & 1) * ow, out, ow, (int)((at - i) * 256));
+      if (uv || !amount) continue;
+      // The row before now has both its neighbours.
+      if (y) crisp(soft + (size_t)((y > 1 ? y - 2 : 0) % 3) * ow, soft + (size_t)((y - 1) % 3) * ow, out, to + (size_t)(y - 1) * ow, ow, amount);
+      if (y == qh - 1) crisp(soft + (size_t)((y - 1) % 3) * ow, out, out, to + (size_t)y * ow, ow, amount);
+    }
+    row_free(&plan);
+  }
+  free(lines);
+  free(soft);
+  return done;
+}
+
+void stab_calm(Stab* s, int calm) { s->calm = calm; }
+
 static void* worker(void* arg) {
   Stab* s = arg;
   pthread_mutex_lock(&s->lock);
@@ -466,6 +566,10 @@ int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int6
   Quat now, edge[3];
   double nodes[NODES][9];
   s->st.frames++;
+  if (s->calm && enlarge(s, src, dst)) {
+    s->last = 0;
+    return 0;
+  }
   if (!s->off) profiles(s, src->y, src->y_row);
   int seen = !s->off && orientation(s, middle, &now);
   for (int r = 0; r < 3 && seen; r++) seen = orientation(s, first + skew * r / 2, &edge[r]);

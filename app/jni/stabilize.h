@@ -13,6 +13,9 @@ int stab_threads(Stab* s, int* tids, int most);
 void stab_free(Stab* s);
 // The camera zoomed: the next frame's focal length, and the enlargement to draw it with. Both may change with every frame.
 void stab_zoom(Stab* s, double focal, double crop);
+// calm: frames are only enlarged, by the caller alone and at a fraction of the work, until it is taken back; steadying then starts anew
+// from where the phone points, so that the picture does not jump.
+void stab_calm(Stab* s, int calm);
 // Turning rate in rad/s about the device's axes; ns on the clock the frames have.
 void stab_gyro(Stab* s, int64_t t, double x, double y, double z);
 // ts: start of the first row's exposure. skew: from the first row to the last, negative when the
