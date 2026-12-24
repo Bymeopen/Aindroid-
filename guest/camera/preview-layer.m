@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nv12.h"
+#include "controls.h"
 #import <CoreMedia/CMSync.h>
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
@@ -119,7 +120,10 @@ static void renderPreview(id sink, SEL selector, CMSampleBufferRef sample, id in
         [converter release];
       }
       if ([converter shouldSkipPreview:sample]) return;
+      uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
       copy = [converter copyPreview:sample image:source];
+      cameraPreviewNs += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began;
+      cameraPreviews++;
     }
   }
   renderSample(sink, selector, copy ?: sample, input);

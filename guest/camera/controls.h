@@ -23,6 +23,8 @@ enum { CONTROL_CONTINUOUS = 1, CONTROL_SMOOTH = 2, CONTROL_DEFAULT_AREA = 4 };
 
 // provider.m
 void cameraSendControl(const struct CameraControl *control);  // to the stream that is running, if any
+extern _Atomic uint64_t cameraPreviewNs;                      // spent on the viewfinder's pictures since last told
+extern _Atomic int cameraPreviews;                            // and how many they were
 void cameraNote(NSString *text);                              // a line for the app's log
 #ifndef CAMERA_LENS_ZOOM
 #define CAMERA_LENS_ZOOM "/usr/libexec/idroid-camera-lens-zoom"  // there when the app zooms (GuestFiles.java)

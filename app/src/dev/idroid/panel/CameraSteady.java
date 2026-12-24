@@ -208,9 +208,19 @@ final class CameraSteady implements SensorEventListener {
     void calm(boolean calm) { this.calm = calm; }
     private volatile boolean calm;
     private int calmed;
+    /** What the thread that draws was last set up for. */
+    private Boolean calmly;
 
     private long begin(long timestamp) {
         boolean calm = this.calm;
+        if (calmly == null || calmly != calm) {
+            calmly = calm;
+            // Only a recording may take the fast cores from the threads that draw iOS: a phone can have just two.
+            android.os.Process.setThreadPriority(calm ? android.os.Process.THREAD_PRIORITY_FOREGROUND : android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
+            if (hint != null) hint.close();
+            hint = null;
+            hinted = false;
+        }
         calm(handle, calm);
         if (calm) calmed++;
         double ratio = drawn = ratio(timestamp), crop = Math.max(1.02, CROP * want * base / ratio);
@@ -223,7 +233,7 @@ final class CameraSteady implements SensorEventListener {
         long took = System.nanoTime() - start;
         spent += took;
         recent += took;
-        hint(took);
+        if (!Boolean.TRUE.equals(calmly)) hint(took);
         if (before != 0 && timestamp - before > 50_000_000) gaps++;
         before = timestamp;
         if (++frames % LOG_FRAMES == 0 || result == 2) log();

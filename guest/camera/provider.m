@@ -13,6 +13,7 @@
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -472,6 +473,8 @@ static void report_text(struct StreamState *state, NSString *text) {
   pthread_mutex_unlock(&g_reportLock);
   pthread_mutex_unlock(&state->lock);
 }
+_Atomic uint64_t cameraPreviewNs;
+_Atomic int cameraPreviews;
 void cameraNote(NSString *text) {
   pthread_mutex_lock(&g_reportLock);
   if (!g_pendingReports) g_pendingReports = [[NSMutableArray alloc] init];
@@ -624,8 +627,7 @@ static int stop_stream(CFTypeRef stream) {
 }
 /* Camera2's YUV_420_888 is full range (JFIF). A video range (420v) buffer must hold 16..235 luma and 16..240
    chroma: left as it is, the encoder and the display stretch it again and clip the highlights. */
-static vImage_Error to_video_range(void *base, size_t width, size_t height,
-                                   size_t rowBytes, bool chroma) {
+static vImage_Error to_video_range(const vImage_Buffer *from, const vImage_Buffer *to, bool chroma) {
   static Pixel_8 luma[256], colour[256];
   static dispatch_once_t once;
   dispatch_once(&once, ^{
@@ -636,11 +638,11 @@ static vImage_Error to_video_range(void *base, size_t width, size_t height,
     }
   });
   /* The CbCr plane is two interleaved bytes a pixel. */
-  vImage_Buffer plane = {base, height, chroma ? width * 2 : width, rowBytes};
-  return vImageTableLookUp_Planar8(&plane, &plane, chroma ? colour : luma,
-                                   kvImageNoFlags);
+  vImage_Buffer src = *from, dst = *to;
+  if (chroma) src.width *= 2, dst.width *= 2;
+  return vImageTableLookUp_Planar8(&src, &dst, chroma ? colour : luma, kvImageNoFlags);
 }
-static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, size_t height) {
+static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, size_t height, bool video) {
   const size_t dstWidth = planes[0].width, dstHeight = planes[0].height;
   size_t cropWidth = width, cropHeight = height;
   if (width * dstHeight > height * dstWidth)
@@ -658,12 +660,15 @@ static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, si
     uint8_t *start = plane + (top / subsample) * width + left;
     vImage_Buffer src = {start, cropHeight / subsample, cropWidth / subsample, width};
     vImage_Buffer dst = planes[p];
-    if (src.width == dst.width && src.height == dst.height) {
+    if (src.width == dst.width && src.height == dst.height && video) {
+      err = to_video_range(&src, &dst, p == 1);  // the copy and the range in one pass
+    } else if (src.width == dst.width && src.height == dst.height) {
       for (size_t y = 0; y < src.height; ++y)
         memcpy((uint8_t *)dst.data + y * dst.rowBytes, start + y * width, cropWidth);
     } else {
       err = p ? vImageScale_CbCr8(&src, &dst, NULL, kvImageNoFlags)
               : vImageScale_Planar8(&src, &dst, NULL, kvImageNoFlags);
+      if (video && !err) err = to_video_range(&dst, &dst, p == 1);
     }
   }
   return err == kvImageNoError;
@@ -678,11 +683,8 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size
                                  CVPixelBufferGetHeightOfPlane(pixel, p),
                                  CVPixelBufferGetWidthOfPlane(pixel, p),
                                  CVPixelBufferGetBytesPerRowOfPlane(pixel, p)};
-  bool ok = scale_nv12(planes, bytes, width, height);
-  if (ok && CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
-    for (size_t p = 0; p < 2 && ok; ++p)
-      ok = to_video_range(planes[p].data, planes[p].width, planes[p].height, planes[p].rowBytes,
-                          p == 1) == kvImageNoError;
+  bool ok = scale_nv12(planes, bytes, width, height,
+                       CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
   CVPixelBufferUnlockBaseAddress(pixel, 0);
   return ok;
 }
@@ -729,7 +731,7 @@ static bool fill_bgra(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size
     uint8_t *data = scratch->bytes;
     planes[0] = (vImage_Buffer){data, h, w, w};
     planes[1] = (vImage_Buffer){data + w * h, h / 2, w / 2, w};
-    if (!scale_nv12(planes, bytes, width, height)) return false;
+    if (!scale_nv12(planes, bytes, width, height, false)) return false;
   }
   if (CVPixelBufferLockBaseAddress(pixel, 0)) return false;
   // What the app sends is full range (to_video_range).
@@ -806,6 +808,9 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
     NSDictionary *startupLimits = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @18};
     int drainFrames = 0;
     float taken = 1;  // the lens's zoom for the next frame
+    uint64_t filling = 0, handing = 0;  // ns, over the last frames
+    int measured = 0;
+    size_t outWidth = 0, outHeight = 0;
     while (buf && active) {
       uint8_t tag = 0;
       if (!read_all(fd, &tag, 1) || tag > 2) break;
@@ -860,6 +865,7 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
           OSType format = CVPixelBufferGetPixelFormatType(pixel);
           bool nv12 = format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
                       format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+          uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
           bool filled = nv12 ? fill_nv12(pixel, buf + 8, frameWidth, frameHeight)
                              : !still && format == kCVPixelFormatType_32BGRA &&
                                    fill_bgra(pixel, buf + 8, frameWidth, frameHeight, &scratch);
@@ -874,7 +880,23 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
           CVBufferSetAttachment(pixel, CFSTR("MetadataDictionary"),
                                 (CFTypeRef)about,
                                 kCVAttachmentMode_ShouldPropagate);
+          uint64_t full = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
           emit(pixel, pts);
+          if (tag == 0) {
+            filling += full - began;
+            handing += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - full;
+            outWidth = CVPixelBufferGetWidth(pixel);
+            outHeight = CVPixelBufferGetHeight(pixel);
+            if (++measured % 300 == 0) {
+              char name[] = {(char)(format >> 24), (char)(format >> 16), (char)(format >> 8), (char)format, 0};
+              int drawn = atomic_exchange(&cameraPreviews, 0);
+              double drawing = atomic_exchange(&cameraPreviewNs, 0) / 1e6;
+              report_text(state, [NSString stringWithFormat:@"stream: %dx%d to %zux%zu %s, %.1f ms to fill, %.1f ms to hand on, "
+                          @"%d outputs; viewfinder: %d pictures, %.1f ms each", frameWidth, frameHeight, outWidth, outHeight, name,
+                          filling / 300e6, handing / 300e6, (int)outputs.count, drawn, drawn ? drawing / drawn : 0]);
+              filling = handing = 0;
+            }
+          }
           if (output == outputs.firstObject)
             count++;
           CVPixelBufferRelease(pixel);

@@ -807,8 +807,6 @@ final class Gpu {
         HZ30(R.string.settings_refresh_30, R.string.settings_refresh_30_detail, 30);
 
         private static final String PREF = "refresh_mode";
-        /** The earlier "Limit to 60 Hz" switch: still read, so that a person who set it keeps it. */
-        private static final String LEGACY_CAP_60 = "cap-60hz";
         final int label;
         final int detail;
         /** The limit in Hz; 0 for none. */
@@ -823,7 +821,9 @@ final class Gpu {
         static RefreshMode current(Context c) {
             android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
             String saved = prefs.getString(PREF, null);
-            if (saved == null) return prefs.getBoolean(LEGACY_CAP_60, false) ? HZ60 : AUTO;
+            // The iPhone iOS takes this for has a 60 Hz screen. At 120 Hz a frame has 8.3 ms, and with Camera open
+            // one takes some 17 ms on a Snapdragon 8 Elite Gen 5: most come late, unevenly.
+            if (saved == null) return HZ60;
             try { return valueOf(saved); }
             catch (IllegalArgumentException e) { return AUTO; }
         }
