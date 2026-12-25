@@ -71,9 +71,16 @@ final class VideoEncoderLink {
         }
         int w;
         try { w = in.readInt(); }
-        catch (EOFException e) { return; }  // a session that had no frame
+        catch (EOFException e) {  // a session that had no frame
+            Log.i(TAG, "encoder mode " + mode + ": iOS closed it without a frame");
+            return;
+        }
         int h = in.readInt();
-        if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || ((w | h) & 1) != 0) return;
+        Log.i(TAG, "iOS asks for an encoder: mode " + mode + ", " + w + "x" + h);
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || ((w | h) & 1) != 0) {
+            Log.w(TAG, "recording refused: not a size to encode");
+            return;
+        }
         int defaultRate = (cameraRate > 30 && cameraRate <= 240) ? cameraRate : 30;
         int rate = screen ? in.readInt() : (carplay ? CARPLAY_FPS : defaultRate);
         int bits = screen ? in.readInt()
@@ -136,7 +143,10 @@ final class VideoEncoderLink {
                 }
             }
         }
-        if (codec == null) return;
+        if (codec == null) {
+            Log.w(TAG, "recording refused: no hardware encoder takes " + mime + " " + w + "x" + h);
+            return;
+        }
         try {
             new VideoEncoderLink(codec, w, h, rate, chosenBits, screen, carplay, chosenCbr, minBits, maxBits)
                     .record(socket, in, out);

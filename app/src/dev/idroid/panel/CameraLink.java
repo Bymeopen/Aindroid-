@@ -158,6 +158,7 @@ final class CameraLink implements Closeable {
     // Photos merged in the dark (CameraNight, app/jni/night.c). Camera handler only.
     private Integer lastIso, lastBoost;
     private List<byte[]> nightShots;  // the JPEGs of the burst so far, null when none is on its way
+    private long nightTime;  // the sensor's time of the first, which the merged photo goes out with
     private int nightWanted;
     private Runnable nightLate;
 
@@ -168,7 +169,7 @@ final class CameraLink implements Closeable {
         long all = (long) lastIso * (lastBoost == null || lastBoost <= 0 ? 100 : lastBoost) / 100;
         android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
         activity.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);
-        return all < 1600 || memory.availMem < 1L << 30 ? 1 : all < 2600 ? 4 : 7;
+        return all < 1600 || memory.availMem < 1L << 30 ? 1 : 4;
     }
 
     private final CameraCaptureSession.CaptureCallback previewCallback = new CameraCaptureSession.CaptureCallback() {
@@ -1203,6 +1204,7 @@ final class CameraLink implements Closeable {
                         ByteBuffer buf = image.getPlanes()[0].getBuffer();
                         byte[] one = new byte[buf.remaining()];
                         buf.get(one);
+                        if (nightShots.isEmpty()) nightTime = image.getTimestamp();
                         nightShots.add(one);
                     }
                     if (nightShots.size() >= nightWanted) nightMerge(client, out, wireW, wireH, rotation);
@@ -1285,6 +1287,7 @@ final class CameraLink implements Closeable {
         List<byte[]> shots = nightShots;
         if (shots == null) return;
         nightShots = null;
+        long time = nightTime;
         handler.removeCallbacks(nightLate);
         jpegDecoder.post(() -> {
             byte[] first = null, frame = null;
@@ -1307,7 +1310,6 @@ final class CameraLink implements Closeable {
                     byte[] made = first.clone();
                     long at = merge.merge(made, 9, 0);
                     if (at != 0) {
-                        ByteBuffer.wrap(made).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(1, at);
                         frame = made;
                     }
                 }
@@ -1319,12 +1321,17 @@ final class CameraLink implements Closeable {
                 if (merge != null) merge.close();
             }
             byte[] ready = frame;
+            // The guest knows photos by the sensor's clock, as the preview's frames are timed.
+            if (ready != null) ByteBuffer.wrap(ready).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(1, time);
             if (ready == null) handler.post(() -> { if (current == client) disconnect(client.socket); });  // no photo to give
             sender.post(() -> {
                 if (ready != null && current == client && !closed) {
-                    try { out.write(ready); }
+                    try {
+                        out.write(ready);
+                        Log.i("iDroidCamera", "night photo: delivered");
+                    }
                     catch (IOException e) { disconnect(client.socket); }
-                }
+                } else Log.w("iDroidCamera", "night photo: not delivered, the camera was closed or switched meanwhile");
                 handler.post(() -> {
                     finishInFlightJpeg(client);
                     firePendingAfCaptures();
