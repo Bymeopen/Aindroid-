@@ -155,8 +155,26 @@ final class CameraLink implements Closeable {
     static final String ULTRA_WIDE = "Back Ultra Wide Camera";
     private int copyRotation;
 
+    // Photos merged in the dark (CameraNight, app/jni/night.c). Camera handler only.
+    private Integer lastIso, lastBoost;
+    private List<byte[]> nightShots;  // the JPEGs of the burst so far, null when none is on its way
+    private int nightWanted;
+    private Runnable nightLate;
+
+    /** How many photos to merge at the preview's sensitivity: 1 unless it is dark, where the camera's single one does worse. */
+    private int nightPhotos(Client client) {
+        if (lastIso == null || lastIso <= 0 || torchOn || !stillReaderIsJpeg || client.inFlightJpegStills > 0
+                || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraNight.ENABLED, true)) return 1;
+        long all = (long) lastIso * (lastBoost == null || lastBoost <= 0 ? 100 : lastBoost) / 100;
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        activity.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);
+        return all < 1600 || memory.availMem < 1L << 30 ? 1 : all < 2600 ? 4 : 7;
+    }
+
     private final CameraCaptureSession.CaptureCallback previewCallback = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
+            lastIso = result.get(CaptureResult.SENSOR_SENSITIVITY);
+            if (Build.VERSION.SDK_INT >= 24) lastBoost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
             if (s != session) return;
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
             if (af != null) {
@@ -1172,12 +1190,25 @@ final class CameraLink implements Closeable {
         int wireW = swap ? height : width;
         int wireH = swap ? width : height;
         final int readerGeneration = generation;
-        ImageReader images = ImageReader.newInstance(width, height, ImageFormat.JPEG, 2);
+        ImageReader images = ImageReader.newInstance(width, height, ImageFormat.JPEG, 4);
+        nightDrop(client);  // a burst of the reader before this one is not coming
         images.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
             private boolean busy;
 
             @Override public void onImageAvailable(ImageReader source) {
                 if (current != client || source != stillReader || readerGeneration != generation) return;
+                if (nightShots != null) {
+                    try (Image image = source.acquireNextImage()) {
+                        if (image == null) return;
+                        ByteBuffer buf = image.getPlanes()[0].getBuffer();
+                        byte[] one = new byte[buf.remaining()];
+                        buf.get(one);
+                        nightShots.add(one);
+                    }
+                    if (nightShots.size() >= nightWanted) nightMerge(client, out, wireW, wireH, rotation);
+                    else onImageAvailable(source);
+                    return;
+                }
                 if (busy) return;
                 Image next = source.acquireNextImage();
                 if (next == null) return;
@@ -1240,6 +1271,66 @@ final class CameraLink implements Closeable {
             }
         }, handler);
         return images;
+    }
+
+    private void nightDrop(Client client) {
+        if (nightShots == null) return;
+        nightShots = null;
+        handler.removeCallbacks(nightLate);
+        finishInFlightJpeg(client);
+    }
+
+    /** The burst is in (or as much of it as came): decode, merge and send it as one photo. */
+    private void nightMerge(Client client, OutputStream out, int width, int height, int rotation) {
+        List<byte[]> shots = nightShots;
+        if (shots == null) return;
+        nightShots = null;
+        handler.removeCallbacks(nightLate);
+        jpegDecoder.post(() -> {
+            byte[] first = null, frame = null;
+            CameraNight merge = null;
+            try {
+                long start = android.os.SystemClock.uptimeMillis();
+                for (int i = 0; i < shots.size() && current == client && !closed; i++) {
+                    // The frames' times only have to differ and grow.
+                    byte[] one = CameraJpeg.decodeToNv12Frame(shots.get(i), width, height, rotation, System.nanoTime());
+                    if (one == null) continue;
+                    if (first == null) {
+                        first = one;
+                        merge = CameraNight.open(width, height, shots.size());
+                        if (merge == null) break;
+                    }
+                    merge.add(one, 9, ByteBuffer.wrap(one).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong(1));
+                }
+                frame = first;
+                if (merge != null) {
+                    byte[] made = first.clone();
+                    long at = merge.merge(made, 9, 0);
+                    if (at != 0) {
+                        ByteBuffer.wrap(made).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(1, at);
+                        frame = made;
+                    }
+                }
+                Log.i("iDroidCamera", "night photo: " + shots.size() + " taken, " + (android.os.SystemClock.uptimeMillis() - start) + " ms");
+            } catch (RuntimeException | OutOfMemoryError e) {
+                Log.w("iDroidCamera", "night photo not merged", e);
+                frame = first;
+            } finally {
+                if (merge != null) merge.close();
+            }
+            byte[] ready = frame;
+            if (ready == null) handler.post(() -> { if (current == client) disconnect(client.socket); });  // no photo to give
+            sender.post(() -> {
+                if (ready != null && current == client && !closed) {
+                    try { out.write(ready); }
+                    catch (IOException e) { disconnect(client.socket); }
+                }
+                handler.post(() -> {
+                    finishInFlightJpeg(client);
+                    firePendingAfCaptures();
+                });
+            });
+        });
     }
 
     private void finishInFlightJpeg(Client client) {
@@ -1377,15 +1468,35 @@ final class CameraLink implements Closeable {
 
     private void fireStillCapture(Client client) {
         if (current != client || activeClient != client || session == null || stillReader == null) return;
+        if (nightShots != null) {  // the burst has the reader: this one follows it
+            client.pendingStillShots++;
+            return;
+        }
         try {
             CaptureRequest shot = request(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface());
+            int n = nightPhotos(client);
+            if (n > 1) {
+                nightShots = new ArrayList<>();
+                nightWanted = n;
+                client.inFlightJpegStills++;
+                int rotation = copyRotation;
+                boolean swap = rotation == 90 || rotation == 270;
+                int w = stillReader.getWidth(), h = stillReader.getHeight();
+                OutputStream out = client.socket.getOutputStream();
+                nightLate = () -> nightMerge(client, out, swap ? h : w, swap ? w : h, rotation);
+                handler.postDelayed(nightLate, 4000);
+                Log.i("iDroidCamera", "night photo: ISO " + lastIso + ", boost " + lastBoost + ", " + n + " to merge");
+                session.captureBurst(java.util.Collections.nCopies(n, shot), null, handler);
+                return;
+            }
             session.capture(shot, new CameraCaptureSession.CaptureCallback() {
                 @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest req,
                                                       CaptureFailure failure) {
                     if (!paused && !lost) disconnect(client.socket);
                 }
             }, handler);
-        } catch (CameraAccessException | IllegalStateException e) { lose(); }
+        } catch (IOException e) { disconnect(client.socket); }
+        catch (CameraAccessException | IllegalStateException e) { lose(); }
     }
 
     private void setTorch(boolean on) {

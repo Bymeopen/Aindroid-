@@ -466,4 +466,6 @@
     <string name="firmware_restoring">Restoring the firmware…</string>
     <string name="firmware_restored">Restored: %1$d of %2$d files. What is missing can be downloaded.</string>
     <string name="firmware_backing_up">Backing up the firmware…</string>
+    <string name="camera_night_merge">Camera: merge photos in the dark</string>
+    <string name="camera_night_merge_detail">In dim light a photo is made of 4 to 7 taken in a row, for less noise and more detail. Hold the phone still for a moment after pressing the shutter. On by default. Applies at once.</string>
 </resources>

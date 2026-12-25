@@ -463,4 +463,6 @@
     <string name="firmware_restoring">Memulihkan firmware…</string>
     <string name="firmware_restored">Dipulihkan: %1$d dari %2$d berkas. Yang kurang bisa diunduh.</string>
     <string name="firmware_backing_up">Mencadangkan firmware…</string>
+    <string name="camera_night_merge">Kamera: gabungkan foto di tempat gelap</string>
+    <string name="camera_night_merge_detail">Di cahaya redup, satu foto dibuat dari 4 sampai 7 jepretan beruntun agar bintik berkurang dan detail bertambah. Tahan ponsel sebentar setelah menekan rana. Aktif secara bawaan. Langsung berlaku.</string>
 </resources>

@@ -1907,6 +1907,12 @@ public final class SettingsActivity extends Activity {
 
     private void hardware() {
         title.setText(R.string.settings_cat_hardware);
+        if (Device.current(this) == Device.PHONE) {
+            android.content.SharedPreferences night = getSharedPreferences("panel", MODE_PRIVATE);
+            ui.switchRow(group(null), getString(R.string.camera_night_merge), getString(R.string.camera_night_merge_detail),
+                    night.getBoolean(CameraNight.ENABLED, true),
+                    (button, checked) -> night.edit().putBoolean(CameraNight.ENABLED, checked).apply());
+        }
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             android.content.SharedPreferences panel = getSharedPreferences("panel", MODE_PRIVATE);
             ui.switchRow(group(null), getString(R.string.firmware_backup), getString(R.string.firmware_backup_detail),
