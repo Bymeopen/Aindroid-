@@ -75,6 +75,18 @@ static bool transfer(int fd, void *bytes, size_t count, bool sendFrame) {
   return true;
 }
 
+#ifndef IDROID_FTVC_ENCODER
+// What VideoToolbox does with the encoder, for the app's log: the guest's own log does not reach it.
+// A width of -1 marks it on the encoder's channel (VideoEncoderLink); only cameracaptured may open that.
+static void note(int event, int a, int b) {
+  int fd = open("/dev/idroid-camera-encoder", O_RDWR | O_CLOEXEC);
+  if (fd < 0) return;
+  uint32_t words[] = {htonl(0xffffffffu), htonl(event), htonl(a), htonl(b)};
+  transfer(fd, words, sizeof(words), true);
+  close(fd);
+}
+#endif
+
 // Replies carry no frame identifiers. After a partial transfer the next reply
 // can no longer be paired with a source timestamp.
 static OSStatus failSession(struct Encoder *e, OSStatus status) {
@@ -224,6 +236,7 @@ static int start(CFTypeRef object, void *session, CMVideoDimensions size) {
   // before it has a frame: the codec is configured for the first frame (encode).
   bool ready = connectCodec(e) && (e->screen || configure(e));
   atomic_fetch_sub_explicit(&configuring, 1, memory_order_relaxed);
+  if (!e->screen) note(3, size.width, ready ? size.height : -size.height);
   if (!ready) return kVTVideoEncoderNotAvailableNowErr;
   e->queue = dispatch_queue_create("dev.idroid.video-encoder", DISPATCH_QUEUE_SERIAL);
 #endif
@@ -422,6 +435,9 @@ static int encode(CFTypeRef object, void *source, CVPixelBufferRef pixel, CMTime
   if (e->interval > 0 && e->sinceSync >= e->interval) sync = true;
   e->sinceSync = sync ? 1 : e->sinceSync + 1;
 #endif
+#ifndef IDROID_FTVC_ENCODER
+  if (!e->screen && e->sinceSync == 1) note(4, CVPixelBufferGetPixelFormatType(pixel), failure);
+#endif
   if (!failure && !sendPixel(e, pixel, sync))
     failure = failSession(e, kVTVideoEncoderMalfunctionErr);
   if (failure) {
@@ -585,6 +601,7 @@ static int create(OSType type, CFAllocatorRef allocator, CFTypeRef *out) {
   static const struct Table camera = {NULL, &cameraBase, &cameraMethods};
   static const struct Table screen = {NULL, &screenBase, &screenMethods};
   bool isScreen = type == kCMVideoCodecType_HEVC;
+  if (!isScreen) note(2, type, 0);
   int rc = CMDerivedObjectCreate(allocator, isScreen ? &screen : &camera, encoderClass(), out);
 #endif
   if (!rc) {
@@ -629,9 +646,10 @@ void registerVideoEncoder(OSType codec, NSString *identifier) {
 #else
   if (!reg || !encoderClass || !setAttributes || !emit) return;
   @autoreleasepool {
-    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{@"VTRating": @500, @"VTIsHardwareAccelerated": @YES}];
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{@"VTRating": codec == kCMVideoCodecType_H264 ? @1000000 : @500, @"VTIsHardwareAccelerated": @YES}];
     if (identifier) info[@"CMClassImplementationID"] = identifier;
-    reg(codec, (CFDictionaryRef)info, create);
+    OSStatus rc = reg(codec, (CFDictionaryRef)info, create);
+    if (codec == kCMVideoCodecType_H264) note(1, rc, 0);
   }
 #endif
 }

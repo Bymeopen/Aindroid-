@@ -75,6 +75,12 @@ final class VideoEncoderLink {
             Log.i(TAG, "encoder mode " + mode + ": iOS closed it without a frame");
             return;
         }
+        if (w == -1) {  // not a session: what the guest's encoder saw (guest/camera/encoder.m, note)
+            int event = in.readInt(), a = in.readInt(), b = in.readInt();
+            String[] what = {"registered, status", "iOS made a session, codec", "session start, size", "first frame, pixel format"};
+            Log.i(TAG, "guest encoder: " + (event >= 1 && event <= what.length ? what[event - 1] : "event " + event) + " " + a + ", " + b);
+            return;
+        }
         int h = in.readInt();
         Log.i(TAG, "iOS asks for an encoder: mode " + mode + ", " + w + "x" + h);
         if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || ((w | h) & 1) != 0) {
