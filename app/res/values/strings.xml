@@ -442,4 +442,19 @@
     <string name="settings_priv_status_shizuku_root">Active (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Active (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Tap to connect or change mode</string>
+    <string name="applog_title">App log (from launch)</string>
+    <string name="applog_detail">This run and the last ones: view, copy or save</string>
+    <string name="applog_refresh">Refresh</string>
+    <string name="applog_copy">Copy</string>
+    <string name="applog_save">Save</string>
+    <string name="applog_sessions">Runs</string>
+    <string name="applog_none">No log yet.</string>
+    <string name="applog_info">%1$s (%2$d KB)</string>
+    <string name="applog_copied">Copied the end of the log (%1$d KB).</string>
+    <string name="applog_saved">Saved to Download/aindroid.</string>
+    <string name="applog_save_failed">Could not save: %1$s</string>
+    <string name="applog_full">Full package (ZIP)</string>
+    <string name="applog_full_working">Collecting everything...</string>
+    <string name="applog_full_done">Saved in Download/aindroid: %1$s</string>
+    <string name="applog_cam">Camera data (TXT)</string>
 </resources>

@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.idroid.panel;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/** Shows the app's own log (AppLog) with copy and save. Copy takes the end of the log (the clipboard is small). */
+public final class AppLogActivity extends Activity {
+    private static final int SAVE = 1, SHOWN = 200 << 10;
+
+    private File[] sessions;
+    private File selected;
+    private TextView text, info;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setOnApplyWindowInsetsListener((v, ins) -> {
+            if (android.os.Build.VERSION.SDK_INT < 30) {
+                v.setPadding(24 + ins.getSystemWindowInsetLeft(), 24 + ins.getSystemWindowInsetTop(),
+                        24 + ins.getSystemWindowInsetRight(), 24 + ins.getSystemWindowInsetBottom());
+            } else {
+                Insets i = ins.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(24 + i.left, 24 + i.top, 24 + i.right, 24 + i.bottom);
+            }
+            return android.os.Build.VERSION.SDK_INT < 30 ? ins.consumeSystemWindowInsets() : WindowInsets.CONSUMED;
+        });
+        info = new TextView(this);
+        info.setTextSize(14);
+        root.addView(info);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.addView(button(R.string.applog_refresh, v -> load(selected)));
+        row.addView(button(R.string.applog_copy, v -> copy()));
+        row.addView(button(R.string.applog_save, v -> save()));
+        row.addView(button(R.string.applog_sessions, v -> pick()));
+        root.addView(row);
+        root.addView(button(R.string.applog_cam, v -> exportCamera()));
+        root.addView(button(R.string.applog_full, v -> exportFull()));
+        text = new TextView(this);
+        text.setTypeface(Typeface.MONOSPACE);
+        text.setTextSize(11);
+        text.setTextIsSelectable(true);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(text);
+        root.addView(sv);
+        setContentView(root);
+        sessions = AppLog.sessions(AppLog.dir(this));
+        load(AppLog.currentFile() != null ? AppLog.currentFile() : sessions.length > 0 ? sessions[0] : null);
+    }
+
+    private Button button(int label, android.view.View.OnClickListener l) {
+        Button x = new Button(this);
+        x.setText(label);
+        x.setTextSize(12);
+        x.setOnClickListener(l);
+        x.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        return x;
+    }
+
+    private void load(File f) {
+        selected = f;
+        if (f == null || !f.isFile()) {
+            info.setText(R.string.applog_none);
+            text.setText("");
+            return;
+        }
+        info.setText(getString(R.string.applog_info, f.getName(), f.length() / 1024));
+        text.setText(AppLog.tail(f, SHOWN));
+    }
+
+    private void copy() {
+        if (selected == null) return;
+        String s = AppLog.tail(selected, 300 << 10);
+        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("aiDroid log", s));
+        Toast.makeText(this, getString(R.string.applog_copied, s.length() / 1024), Toast.LENGTH_LONG).show();
+    }
+
+    private void save() {
+        if (selected == null) return;
+        File which = selected;
+        Toast.makeText(this, R.string.applog_full_working, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean saved = AppLog.exportToDownloads(this, which);
+            runOnUiThread(() -> Toast.makeText(this, saved ? getString(R.string.applog_saved)
+                    : getString(R.string.applog_save_failed, ""), Toast.LENGTH_LONG).show());
+        }, "applog-save").start();
+    }
+
+    /** A text report about the camera only, in Download/aindroid. */
+    private void exportCamera() {
+        Toast.makeText(this, R.string.applog_full_working, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String name = "aiDroid-kamera-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT)
+                    .format(new java.util.Date()) + ".txt";
+            String msg;
+            try {
+                File tmp = new File(getCacheDir(), name);
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(tmp)) {
+                    o.write(CameraReport.build(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                msg = AppLog.exportAs(this, tmp, name, "text/plain") ? getString(R.string.applog_full_done, name)
+                        : getString(R.string.applog_save_failed, "");
+                tmp.delete();
+            } catch (IOException e) {
+                msg = getString(R.string.applog_save_failed, e.getMessage());
+            }
+            final String shown = msg;
+            runOnUiThread(() -> Toast.makeText(this, shown, Toast.LENGTH_LONG).show());
+        }, "camera-report").start();
+    }
+
+    /** One ZIP with everything (device, camera dump, iOS and app logs) in Download/aindroid. */
+    private void exportFull() {
+        Toast.makeText(this, R.string.applog_full_working, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String name = "aiDroid-diagnosis-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT)
+                    .format(new java.util.Date()) + ".zip";
+            String msg;
+            try {
+                File zip = LogShare.collect(this);
+                msg = AppLog.exportAs(this, zip, name, "application/zip") ? getString(R.string.applog_full_done, name)
+                        : getString(R.string.applog_save_failed, "");
+            } catch (IOException e) {
+                msg = getString(R.string.applog_save_failed, e.getMessage());
+            }
+            final String shown = msg;
+            runOnUiThread(() -> Toast.makeText(this, shown, Toast.LENGTH_LONG).show());
+        }, "diagnosis").start();
+    }
+
+    private void pick() {
+        sessions = AppLog.sessions(AppLog.dir(this));
+        String[] names = new String[sessions.length];
+        for (int i = 0; i < names.length; i++) names[i] = sessions[i].getName();
+        new AlertDialog.Builder(this).setTitle(R.string.applog_sessions)
+                .setItems(names, (d, which) -> load(sessions[which])).show();
+    }
+}

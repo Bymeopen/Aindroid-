@@ -439,4 +439,19 @@
     <string name="settings_mac_orientation">Orientasi layar</string>
     <string name="settings_mac_orientation_landscape">Lanskap</string>
     <string name="settings_mac_orientation_portrait">Potret</string>
+    <string name="applog_title">Log aplikasi (sejak dibuka)</string>
+    <string name="applog_detail">Sesi ini dan sebelumnya: lihat, salin, atau simpan</string>
+    <string name="applog_refresh">Segarkan</string>
+    <string name="applog_copy">Salin</string>
+    <string name="applog_save">Simpan</string>
+    <string name="applog_sessions">Sesi</string>
+    <string name="applog_none">Belum ada log.</string>
+    <string name="applog_info">%1$s (%2$d KB)</string>
+    <string name="applog_copied">Bagian akhir log disalin (%1$d KB).</string>
+    <string name="applog_saved">Tersimpan di Unduhan/aindroid.</string>
+    <string name="applog_save_failed">Gagal menyimpan: %1$s</string>
+    <string name="applog_full">Paket lengkap (ZIP)</string>
+    <string name="applog_full_working">Mengumpulkan semuanya...</string>
+    <string name="applog_full_done">Tersimpan di Unduhan/aindroid: %1$s</string>
+    <string name="applog_cam">Data kamera (TXT)</string>
 </resources>

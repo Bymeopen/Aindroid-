@@ -85,6 +85,7 @@ final class UpdateCheck {
 
     /** At a start of the app (an activity's onCreate): a newer release the user has not put off is offered. */
     static void onLaunch(Activity a) {
+        if (!"dev.idroid.panel".equals(a.getPackageName())) return;  // a fork: the releases install beside it
         showOn = new java.lang.ref.WeakReference<>(a);
         if (launched) {
             showPending();

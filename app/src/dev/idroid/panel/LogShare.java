@@ -51,12 +51,38 @@ final class LogShare {
                     + "\n- GPU driver: " + Gpu.driverSummary(c, home)
                     + ExitReport.archiveDetail(c, guest.system)
                     + "\n\n" + listing(home));
+            text(out, "device-check.txt", report(() -> DeviceReport.build(c)));
+            text(out, "camera-dump.txt", report(() -> CameraDump.build(c)));
+            tail(out, "camera-capabilities.json", new File(c.getFilesDir(), "camera-capabilities.json"), 64 << 10);
+            File[] runs = AppLog.sessions(AppLog.dir(c));
+            for (int i = 0; i < Math.min(3, runs.length); i++) tail(out, "applog/" + runs[i].getName(), runs[i], LOG_TAIL);
+            tail(out, "exit-snapshot.txt", new File(home, "exit-snapshot.txt"), CRASH_TAIL);
             for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
             tail(out, PREVIOUS, new File(home, PREVIOUS), PREVIOUS_BYTES);
+            if (AppLog.currentFile() != null) tail(out, "applog-current.log", AppLog.currentFile(), LOG_TAIL);
             logcat(out);
             for (String d : CRASH_DIRS) crashReports(out, new File(home, d));
         });
+    }
+
+    /** What the archive holds besides the logs that AppLog follows itself, as one text for the start of a run's log. */
+    static String about(Context c) {
+        File home = Kernel.home(c);
+        StringBuilder s = new StringBuilder();
+        part(s, "perangkat", report(() -> SettingsActivity.device(c) + "\n" + listing(home)));
+        part(s, "cek perangkat", report(() -> DeviceReport.build(c)));
+        for (String name : SETTINGS) part(s, name, AppLog.tail(new File(home, name), 64 << 10));
+        part(s, PREVIOUS, AppLog.tail(new File(home, PREVIOUS), PREVIOUS_BYTES));
+        part(s, "camera-capabilities.json", AppLog.tail(new File(c.getFilesDir(), "camera-capabilities.json"), 64 << 10));
+        part(s, "data kamera", report(() -> CameraDump.build(c)));
+        return s.append("\n=== akhir data awal ===\n").toString();
+    }
+
+    private static void part(StringBuilder s, String name, String text) {
+        if (text == null || text.isEmpty()) return;
+        s.append("\n=== ").append(name).append(" ===\n").append(text);
+        if (!text.endsWith("\n")) s.append('\n');
     }
 
     private static int thermalStatus(Context c) {
@@ -180,6 +206,15 @@ final class LogShare {
             s.append("  ").append(f.getName()).append(f.isDirectory() ? "/"
                     : "  " + f.length() + " bytes  " + time.format(new Date(f.lastModified()))).append('\n');
         return s.toString();
+    }
+
+    /** A report's text, or why there is none: one that fails must not take the whole archive with it. */
+    private static String report(java.util.concurrent.Callable<String> build) {
+        try {
+            return build.call();
+        } catch (Exception e) {
+            return "failed: " + android.util.Log.getStackTraceString(e);
+        }
     }
 
     private static void text(ZipOutputStream out, String name, String text) throws IOException {
