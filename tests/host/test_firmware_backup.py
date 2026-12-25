@@ -12,11 +12,11 @@ class Sizes(unittest.TestCase):
         go = (ROOT / "tools/fwprep/install.go").read_text()
         java = (ROOT / "app/src/dev/idroid/panel/FirmwareBackup.java").read_text()
         table = dict(re.findall(r'case "([^"]+)": return (\d+);', java))
-        trees = dict(re.findall(r'"(DeviceTree\.[a-z0-9]+\.im4p)", (\d+)\}', go))
+        trees = dict(re.findall(r'"(DeviceTree\.[a-z0-9]+\.im4p)", (\d+)[,}]', go))
         trees[re.search(r'deviceTree\s+= "([^"]+)"', go)[1]] = re.search(r"deviceTreeSize = (\d+)", go)[1]
         apps = {re.search(r'appCryptexImage = "([^"]+)"', go)[1]: re.search(r"appCryptexSize\s+= (\d+)", go)[1]}
         apps.update(re.findall(r'"([0-9-]+\.dmg)", (\d+),', go))
-        self.assertEqual(len(trees), 4)
+        self.assertEqual(len(trees), 5)
         self.assertEqual(len(apps), 2)
         self.assertEqual(table, {**trees, **apps})
 
