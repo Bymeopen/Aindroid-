@@ -82,6 +82,17 @@ public final class DownloadService extends Service {
         return installing != null;
     }
 
+    /** The downloaded members are being copied to Download (FirmwareBackup): the screen says so. */
+    static volatile boolean backingUp;
+
+    private static final String RESTORE = "dev.idroid.panel.download.RESTORE";
+    private static volatile boolean restoring;
+    /** A backup is being copied back (FirmwareBackup.restore), in the download's one place: they cannot overlap. */
+    static boolean restoring() { return restoring; }
+    static void restore(Context c, Uri tree) {
+        c.startService(new Intent(c, DownloadService.class).setAction(RESTORE).setData(tree).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+    }
+
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(AppLanguage.wrap(base));
@@ -94,17 +105,20 @@ public final class DownloadService extends Service {
             if (cleaning) return START_NOT_STICKY;
             if (localRun) { cancelled = true; if (installing != null) installing.stop(); return START_NOT_STICKY; }
             if (installing != null) return START_NOT_STICKY;  // it would start over: it goes on
+            cancelled = true;  // also stops the backup copy that follows the download, and the install after it
             if (running != null) running.stop();
             else stopSelf();
             return START_NOT_STICKY;
         }
-        final Uri local = intent == null ? null : intent.getData();
+        final boolean restore = RESTORE.equals(action);
+        final Uri local = intent == null || restore ? null : intent.getData();
         final boolean cleanup = CLEAN.equals(action);
         if (cleanup) cleanupRequestedUntil = 0;
         // The first foreground notification is built before the worker starts.
         if (running == null) {
             cleaning = cleanup;
             localRun = !cleanup && local != null;
+            restoring = restore;
         }
         try {
             // Name the manifest's type: some Android 17 phones take a foreground service started
@@ -125,12 +139,16 @@ public final class DownloadService extends Service {
         wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "iDroid:download");
         wake.acquire();
         wifi = getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "iDroid:download");
-        if (local == null && !cleanup) wifi.acquire();
+        if (local == null && !cleanup && !restore) wifi.acquire();
         new Thread(() -> {
             try {
                 if (cleanup) {
                     int notice = clearStaging(intent.getStringExtra("model"));
                     main.post(() -> Toast.makeText(this, notice, Toast.LENGTH_LONG).show());
+                } else if (restore) {
+                    int there = FirmwareBackup.restore(this, intent.getData(), () -> cancelled);
+                    String told = getString(R.string.firmware_restored, there, Device.current(this).members.length);
+                    main.post(() -> Toast.makeText(this, told, Toast.LENGTH_LONG).show());
                 } else if (local != null) {
                     installing = new FirmwareInstall(this, local);
                     if (!cancelled && !Kernel.hasFirmware(this)) installing.run();
@@ -138,6 +156,10 @@ public final class DownloadService extends Service {
                     if (!FirmwareDownload.downloaded(this)) d.run();
                     else FirmwareDownload.status.phase = FirmwareDownload.Phase.DONE;
                     if (!cancelled && FirmwareDownload.status.phase == FirmwareDownload.Phase.DONE && !Kernel.hasFirmware(this)) {
+                        // A copy for later reinstalls, before the install uses the files (FirmwareBackup).
+                        backingUp = true;
+                        if (!cancelled) FirmwareBackup.run(this, () -> cancelled);
+                        backingUp = false;
                         installing = new FirmwareInstall(this);
                         if (!cancelled) installing.run();
                     }
@@ -147,6 +169,8 @@ public final class DownloadService extends Service {
                     main.removeCallbacks(update);
                     running = null;
                     installing = null;
+                    backingUp = false;
+                    restoring = false;
                     localRun = false;
                     cleaning = false;
                     if (wake.isHeld()) wake.release();
@@ -214,6 +238,12 @@ public final class DownloadService extends Service {
             FirmwareInstall.Status i = FirmwareInstall.status;
             permille = (int) (i.done * 1000 / FirmwareInstall.total());
             text = SetupActivity.installStep(this) + " · " + permille / 10 + " % · " + FirmwareInstall.progressDetail(this);
+        } else if (restoring) {
+            permille = 0;
+            text = getString(R.string.firmware_restoring);
+        } else if (backingUp) {
+            permille = 0;
+            text = getString(R.string.firmware_backing_up);
         } else if (localRun) {
             permille = 0;
             text = Device.current(this).words(getString(R.string.local_install)).toString();
@@ -231,7 +261,7 @@ public final class DownloadService extends Service {
                 new Intent(this, DownloadService.class).setAction(PAUSE), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
-                .setContentTitle(Device.current(this).words(getString(cleaning ? R.string.firmware_title
+                .setContentTitle(Device.current(this).words(getString(cleaning || restoring ? R.string.firmware_title
                         : install || localRun ? R.string.notification_title_install : R.string.notification_title)))
                 .setContentText(text)
                 .setProgress(1000, permille, cleaning)
@@ -241,7 +271,7 @@ public final class DownloadService extends Service {
         if (!cleaning && (!install || localRun))
             b.addAction(new Notification.Action.Builder(
                     Icon.createWithResource(this, R.drawable.ic_launcher_monochrome),
-                    getString(localRun ? R.string.local_cancel : R.string.firmware_pause), pause).build());
+                    getString(localRun || restoring ? R.string.local_cancel : R.string.firmware_pause), pause).build());
         return b.build();
     }
 

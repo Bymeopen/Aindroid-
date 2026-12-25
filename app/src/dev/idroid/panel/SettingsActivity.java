@@ -1897,10 +1897,22 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.folder_title), getString(R.string.folder_detail),
                     v -> AndroidFolder.choose(this, current));
         }
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            ui.switchRow(g, getString(R.string.gallery_sync), getString(R.string.gallery_sync_detail),
+                    prefs.getBoolean(GallerySync.ENABLED, true),
+                    (button, checked) -> prefs.edit().putBoolean(GallerySync.ENABLED, checked).apply());
+        }
     }
 
     private void hardware() {
         title.setText(R.string.settings_cat_hardware);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.SharedPreferences panel = getSharedPreferences("panel", MODE_PRIVATE);
+            ui.switchRow(group(null), getString(R.string.firmware_backup), getString(R.string.firmware_backup_detail),
+                    panel.getBoolean(FirmwareBackup.ENABLED, true),
+                    (button, checked) -> panel.edit().putBoolean(FirmwareBackup.ENABLED, checked).apply());
+        }
         Device current = Device.current(this);
         android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
         LinearLayout g = current.ios() ? group(null) : null;

@@ -457,4 +457,13 @@
     <string name="applog_full_working">Collecting everything...</string>
     <string name="applog_full_done">Saved in Download/aindroid: %1$s</string>
     <string name="applog_cam">Camera data (TXT)</string>
+    <string name="gallery_sync">Save photos to Android\'s gallery</string>
+    <string name="gallery_sync_detail">New photos, videos and screenshots in iOS are copied at once to the aiDroid album of Android\'s gallery, in full quality. Copies stay when you delete the originals in iOS, and take storage of their own. On by default.</string>
+    <string name="firmware_backup">Back up downloaded firmware</string>
+    <string name="firmware_backup_detail">Right after a firmware download, copies it to Download/aindroid/firmware so a reinstall needs no new download. Needs free space for the copy plus the installation.</string>
+    <string name="firmware_restore">Restore firmware from a backup folder</string>
+    <string name="firmware_restore_hint">If you backed up the firmware before, choose the Download/aindroid/firmware folder instead of downloading again.</string>
+    <string name="firmware_restoring">Restoring the firmware…</string>
+    <string name="firmware_restored">Restored: %1$d of %2$d files. What is missing can be downloaded.</string>
+    <string name="firmware_backing_up">Backing up the firmware…</string>
 </resources>

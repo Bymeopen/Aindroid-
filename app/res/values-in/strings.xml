@@ -454,4 +454,13 @@
     <string name="applog_full_working">Mengumpulkan semuanya...</string>
     <string name="applog_full_done">Tersimpan di Unduhan/aindroid: %1$s</string>
     <string name="applog_cam">Data kamera (TXT)</string>
+    <string name="gallery_sync">Simpan foto ke galeri Android</string>
+    <string name="gallery_sync_detail">Foto, video, dan tangkapan layar baru di iOS langsung disalin ke album aiDroid di galeri Android dengan kualitas asli. Salinan tetap ada walau aslinya dihapus di iOS, dan memakai ruang penyimpanan sendiri. Aktif secara bawaan.</string>
+    <string name="firmware_backup">Cadangkan firmware yang diunduh</string>
+    <string name="firmware_backup_detail">Segera setelah firmware diunduh, menyalinnya ke Unduhan/aindroid/firmware agar pemasangan ulang tidak perlu mengunduh lagi. Butuh ruang kosong untuk salinan ditambah pemasangan.</string>
+    <string name="firmware_restore">Pulihkan firmware dari folder cadangan</string>
+    <string name="firmware_restore_hint">Kalau firmware pernah dicadangkan, pilih folder Download/aindroid/firmware agar tidak perlu mengunduh lagi.</string>
+    <string name="firmware_restoring">Memulihkan firmware…</string>
+    <string name="firmware_restored">Dipulihkan: %1$d dari %2$d berkas. Yang kurang bisa diunduh.</string>
+    <string name="firmware_backing_up">Mencadangkan firmware…</string>
 </resources>

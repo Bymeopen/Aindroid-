@@ -719,7 +719,7 @@ public final class SetupActivity extends Activity {
         FirmwareDownload.Status s = FirmwareDownload.status;
         return Kernel.hasFirmware(this) + "/" + FirmwareDownload.downloaded(this) + "/" + DownloadService.running()
                 + "/" + (s.phase == FirmwareDownload.Phase.FAILED) + "/" + DownloadService.installing()
-                + "/" + FirmwareInstall.status.phase + "/" + DownloadService.localRunning()
+                + "/" + FirmwareInstall.status.phase + "/" + DownloadService.localRunning() + "/" + DownloadService.restoring()
                 + "/" + (FirmwareDownload.have(this) == 0) + "/" + hasStaging();
     }
 
@@ -775,6 +775,12 @@ public final class SetupActivity extends Activity {
             updateProgress();
             return;
         }
+        if (DownloadService.restoring()) {
+            text(body, getString(R.string.firmware_restoring), 15, WHITE);
+            button(body, getString(R.string.local_cancel), v -> DownloadService.pause(this));
+            progress = null;
+            return;
+        }
         if (!DownloadService.running() && FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED)
             text(body, FirmwareInstall.status.error, 15, RED);
         if (!DownloadService.running() && !FirmwareDownload.downloaded(this)
@@ -785,6 +791,11 @@ public final class SetupActivity extends Activity {
                 startActivityForResult(pick, 42);
             });
             text(body, getString(R.string.local_hint), 14, GREY);
+        }
+        if (!DownloadService.running() && !FirmwareDownload.downloaded(this) && Setup.storageOk(this)) {
+            button(body, getString(R.string.firmware_restore), v -> startActivityForResult(
+                    new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 43));
+            text(body, getString(R.string.firmware_restore_hint), 14, GREY);
         }
         if (DownloadService.installing() || FirmwareDownload.downloaded(this)) {
             // Downloaded: made into the root on this device (FirmwareInstall), which takes minutes.
@@ -873,6 +884,16 @@ public final class SetupActivity extends Activity {
             DownloadService.startLocal(this, data.getData());
             main.postDelayed(this::render, 100);
         }
+        if (request == 43 && result == RESULT_OK && data != null && data.getData() != null
+                && !DownloadService.running() && !Kernel.hasFirmware(this)) {
+            try {  // the restored files stay known as backed up (FirmwareBackup.exists)
+                getContentResolver().takePersistableUriPermission(data.getData(), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (SecurityException e) {
+                android.util.Log.w("iDroid", "firmware restore: the folder's permission is not kept", e);
+            }
+            DownloadService.restore(this, data.getData());
+            main.postDelayed(this::render, 100);
+        }
     }
 
     private void updateProgress() {
@@ -882,7 +903,8 @@ public final class SetupActivity extends Activity {
             boolean on = DownloadService.installing();
             int permille = on ? (int) (i.done * 1000 / FirmwareInstall.total()) : 0;
             progress.setProgress(permille);
-            progressText.setText(on ? installStep(this) + " · " + permille / 10 + " %" : "");
+            progressText.setText(on ? installStep(this) + " · " + permille / 10 + " %"
+                    : DownloadService.backingUp ? getString(R.string.firmware_backing_up) : "");
             progressDetail.setText(on ? FirmwareInstall.progressDetail(this) : "");
             progressDetail.setTextColor(GREY);
             return;
