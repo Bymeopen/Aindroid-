@@ -74,6 +74,7 @@ final class FirmwareBackup {
             case "DeviceTree.n207sap.im4p": return 39613;
             case "DeviceTree.j313ap.im4p": return 43208;
             case "DeviceTree.j310ap.im4p": return 40079;
+            case "DeviceTree.j490ap.im4p": return 48817;
             case "141-08824-252.dmg": return 16777216;
             case "141-12233-179.dmg": return 54525952;
             default: return inArchive;
