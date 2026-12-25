@@ -380,6 +380,12 @@ final class Kernel {
         } else {
             clockBoot.delete();
         }
+        // Diagnosis of recordings without a picture: what iOS's camera service itself says (its
+        // stderr and os_log), in ikernel.log. Not beside options of the user's own.
+        if (!safe && device == Device.PHONE && program.isEmpty() && !customArgs && !cmd.contains("--only")) {
+            java.util.Collections.addAll(cmd, "--log", "trap", "--only", "cameracaptured",
+                    "--guest-env", "OS_ACTIVITY_DT_MODE=1");
+        }
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
