@@ -194,7 +194,7 @@ final class FirmwareDownload {
         File list = chunks(c, member);
         File part = part(c, member);
         boolean deleted = true;
-        for (File f : new File[] {part, new File(part.getPath() + ".inflated"), list, new File(list.getPath() + ".new"), file(c, member)}) {
+        for (File f : new File[] {part, new File(part.getPath() + ".inflated"), new File(file(c, member).getPath() + ".restore"), list, new File(list.getPath() + ".new"), file(c, member)}) {
             if (!f.delete() && f.exists()) {
                 Log.w(TAG, "cannot delete " + f);
                 deleted = false;

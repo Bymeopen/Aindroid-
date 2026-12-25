@@ -199,6 +199,7 @@ final class FirmwareInstall {
                 if (!causes[i].equals(FirmwareDownload.file(context, member).getPath())) continue;
                 // fwprep labels images from a local IPSW with the same path as downloaded images.
                 if (local != null) return context.getString(R.string.install_corrupt_local);
+                FirmwareBackup.forget(context, member);
                 return FirmwareDownload.deleteMember(context, member)
                         ? context.getString(R.string.install_corrupt_download) : null;
             }

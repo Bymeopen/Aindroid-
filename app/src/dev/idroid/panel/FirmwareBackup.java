@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.idroid.panel;
+
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Log;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.function.BooleanSupplier;
+
+/**
+ * Keeps a copy of the firmware iDroid downloaded in Download/aindroid/firmware, made right after the download
+ * finishes and before the installation uses (and later removes) the files, so a reinstall needs no new download.
+ * Copied only if the free space left still covers the installation.
+ */
+final class FirmwareBackup {
+    static final String ENABLED = "firmware_backup";
+    static final String SUBDIR = "aindroid/firmware";
+    private static final String TAG = "iDroid";
+
+    private FirmwareBackup() {}
+
+    static boolean enabled(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(ENABLED, true);
+    }
+
+    /** Copies every downloaded member not yet backed up (same name and size). Never throws; returns how many. */
+    static int run(Context c, BooleanSupplier stop) {
+        if (android.os.Build.VERSION.SDK_INT < 29 || !enabled(c)) return 0;  // MediaStore.Downloads: Android 10
+        SharedPreferences done = c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE);
+        Device device = Device.current(c);
+        int copied = 0;
+        for (String member : device.members) {
+            if (stop.getAsBoolean()) break;
+            File src = FirmwareDownload.file(c, member);
+            if (!src.isFile()) continue;
+            String name = src.getName();
+            if (done.getLong(name, -1) == src.length() && exists(c, done.getString("uri:" + name, null))) continue;
+            long free = c.getFilesDir().getUsableSpace();
+            if (!SpaceCheck.fits(free, src.length(), device.storageNeeded)) {
+                Log.w(TAG, "firmware backup: skipped " + name + ", free space would fall below what the install needs");
+                continue;
+            }
+            Log.i(TAG, "firmware backup: copying " + name + " (" + (src.length() >> 20) + " MB)");
+            String uri = copyOne(c, src, name, stop);
+            if (uri != null) {
+                done.edit().putLong(name, src.length()).putString("uri:" + name, uri).apply();
+                copied++;
+                Log.i(TAG, "firmware backup: " + name + " saved in Download/" + SUBDIR);
+            } else {
+                Log.w(TAG, "firmware backup: " + name + (stop.getAsBoolean() ? " stopped" : " failed"));
+            }
+        }
+        return copied;
+    }
+
+    /**
+     * The sizes on the storage of the members that are compressed in the archive (Device.sizes are the archive's),
+     * as tools/fwprep/install.go has them; the others are stored, the same size in both.
+     */
+    private static long diskSize(String name, long inArchive) {
+        switch (name) {
+            case "DeviceTree.d27ap.im4p": return 51568;
+            case "DeviceTree.n207sap.im4p": return 39613;
+            case "DeviceTree.j313ap.im4p": return 43208;
+            case "DeviceTree.j310ap.im4p": return 40079;
+            case "141-08824-252.dmg": return 16777216;
+            case "141-12233-179.dmg": return 54525952;
+            default: return inArchive;
+        }
+    }
+
+    /**
+     * Copies the members back from a folder the user picked (Download/aindroid/firmware): a reinstalled app
+     * owns none of its earlier copies, so it reads them only through that pick. Only a file of exactly the
+     * member's size is taken. Returns how many of the members are now there.
+     */
+    static int restore(Context c, Uri tree, BooleanSupplier stop) {
+        Device device = Device.current(c);
+        ContentResolver files = c.getContentResolver();
+        java.util.Map<String, java.util.List<Uri>> found = new java.util.HashMap<>();
+        java.util.Map<Uri, Long> sizes = new java.util.HashMap<>();
+        try (android.database.Cursor q = files.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,
+                android.provider.DocumentsContract.getTreeDocumentId(tree)), new String[] {
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+            while (q != null && q.moveToNext()) {
+                Uri u = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, q.getString(0));
+                // A second copy of a name is stored as "name (1).ext".
+                found.computeIfAbsent(q.getString(1).replaceFirst(" \\(\\d+\\)", ""), k -> new java.util.ArrayList<>()).add(u);
+                sizes.put(u, q.getLong(2));
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "firmware restore: cannot list the folder", e);
+            return 0;
+        }
+        SharedPreferences done = c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE);
+        int there = 0;
+        for (int i = 0; i < device.members.length; i++) {
+            if (stop.getAsBoolean()) break;
+            File to = FirmwareDownload.file(c, device.members[i]);
+            if (to.isFile()) {
+                there++;
+                continue;
+            }
+            long size = diskSize(to.getName(), device.sizes[i]);
+            Uri from = null;
+            for (Uri u : found.getOrDefault(to.getName(), java.util.Collections.emptyList()))
+                if (sizes.get(u) == size) from = u;
+            if (from == null) continue;
+            File dir = to.getParentFile(), part = new File(to.getPath() + ".restore");
+            if (!dir.isDirectory() && !dir.mkdirs()) break;
+            part.delete();  // one left by an earlier try
+            if (dir.getUsableSpace() < size) {
+                Log.w(TAG, "firmware restore: no room for " + to.getName());
+                continue;
+            }
+            boolean whole = false;
+            try (InputStream in = files.openInputStream(from); OutputStream out = new java.io.FileOutputStream(part)) {
+                if (in == null) throw new IOException("no stream");
+                byte[] buf = new byte[1 << 20];
+                int n = 0;
+                while (!stop.getAsBoolean() && (n = in.read(buf)) > 0) out.write(buf, 0, n);
+                whole = n <= 0;
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "firmware restore: " + to.getName(), e);
+            }
+            if (whole && part.length() == size && part.renameTo(to)) {
+                there++;
+                // What an earlier download left of it is not needed any more.
+                for (String left : new String[] {".part", ".part.chunks", ".part.chunks.new", ".part.inflated"})
+                    new File(to.getPath() + left).delete();
+                // It is in the backup already: run() must not copy it there a second time.
+                done.edit().putLong(to.getName(), size).putString("uri:" + to.getName(), from.toString()).apply();
+            } else part.delete();
+        }
+        Log.i(TAG, "firmware restore: " + there + " of " + device.members.length + " members there");
+        return there;
+    }
+
+    /** Hidden from other apps until complete (IS_PENDING); a copy that fails or is stopped is removed again. */
+    private static String copyOne(Context c, File src, String name, BooleanSupplier stop) {
+        ContentResolver files = c.getContentResolver();
+        Uri made = null;
+        boolean complete = false;
+        try {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + SUBDIR);
+            v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            made = files.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (made == null) return null;
+            try (OutputStream out = files.openOutputStream(made); InputStream in = new FileInputStream(src)) {
+                if (out == null) return null;
+                byte[] buf = new byte[1 << 20];
+                for (int n; (n = in.read(buf)) > 0; ) {
+                    if (stop.getAsBoolean()) return null;
+                    out.write(buf, 0, n);
+                }
+            }
+            ContentValues finished = new ContentValues();
+            finished.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            files.update(made, finished, null, null);
+            complete = true;
+            return made.toString();
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "firmware backup: " + e);
+            return null;
+        } finally {
+            if (made != null && !complete) {
+                try {
+                    files.delete(made, null, null);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "firmware backup: cannot remove the incomplete copy: " + e);
+                }
+            }
+        }
+    }
+
+    /** The install found this member damaged: its copy in Download is no good either, and a new one is made. */
+    static void forget(Context c, String member) {
+        String name = member.substring(member.lastIndexOf('/') + 1);
+        c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE).edit().remove(name).remove("uri:" + name).apply();
+    }
+
+    /** Whether the copy made before is still there: the user may have deleted it. */
+    private static boolean exists(Context c, String uri) {
+        if (uri == null) return false;
+        try (android.os.ParcelFileDescriptor f = c.getContentResolver().openFileDescriptor(Uri.parse(uri), "r")) {
+            return f != null;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+}
