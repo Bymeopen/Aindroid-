@@ -177,8 +177,12 @@ final class CameraLink implements Closeable {
     static final String ULTRA_WIDE = "Back Ultra Wide Camera";
     private int copyRotation;
 
+    private Integer steadyLogged;  // the video stabilization the camera last reported
     private final CameraCaptureSession.CaptureCallback previewCallback = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
+            Integer mode = result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE);
+            if (mode != null && !mode.equals(steadyLogged))
+                Log.i("iDroidCamera", "video stabilization now " + (steadyLogged = mode) + " (0 off, 1 on, 2 whole stream)");
             if (s != session) return;
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
             if (af != null) {
@@ -1075,6 +1079,14 @@ final class CameraLink implements Closeable {
         if (supportsMode(cameraInfo, CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,
                 CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
+        // The phone's own video stabilization, beside the lens's: of the whole stream where it has
+        // that (Android 13: preview and film alike), else the older mode.
+        if (template != CameraDevice.TEMPLATE_STILL_CAPTURE && cameraInfo != null) {
+            int steady = supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, 2) ? 2
+                    : supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
+                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) ? CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON : -1;
+            if (steady >= 0) builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, steady);
+        }
         if (template == CameraDevice.TEMPLATE_STILL_CAPTURE) {
             if (stillReaderIsJpeg) {
                 builder.set(CaptureRequest.JPEG_QUALITY, (byte) 97);
