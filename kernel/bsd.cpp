@@ -364,9 +364,12 @@ Sys open_camera_zoom(int flags) {
 }
 
 // The screen iOS sends to an AirPlay receiver (guest/airplay): the video conference daemon
-// encodes it, and the app's MediaCodec does that for it.
+// encodes it, and the app's MediaCodec does that for it. The camera daemon's HEVC recordings
+// (guest/camera) go the same way.
 Sys open_screen_encoder(int flags) {
-  if (strcmp(g_exe_path, "/usr/libexec/avconferenced") || (flags & O_ACCMODE) != O_RDWR)
+  if ((strcmp(g_exe_path, "/usr/libexec/avconferenced") &&
+       strcmp(g_exe_path, "/usr/libexec/cameracaptured")) ||
+      (flags & O_ACCMODE) != O_RDWR)
     return Sys::fail(d::EACCES_);
   return open_bridge(flags, "camera.sock", 9);
 }

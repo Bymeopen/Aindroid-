@@ -536,10 +536,14 @@ static int setProperty(CFTypeRef object, CFStringRef key, CFTypeRef value) {
     if (!number || n < 0) return kVTParameterErr;
     e->interval = n;  // 0: the encoder's choice, which is none but the ones asked for
   } else if (CFEqual(key, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration)) {
-    if (!number || [(NSNumber *)value doubleValue] != 0) return kVTParameterErr;  // 0: no limit
+    if (!number || [(NSNumber *)value doubleValue] < 0) return kVTParameterErr;
+    // 0: no limit. A recording asks for a key frame every so many seconds, to seek by.
+    double seconds = [(NSNumber *)value doubleValue];
+    if (seconds > 0 && seconds <= 60) e->interval = (int)(seconds * e->rate);
   } else if (CFEqual(key, kVTCompressionPropertyKey_ProfileLevel)) {
-    // 8 bits a sample; the level is the codec's choice for the size and the rates.
-    if (!string || ![(NSString *)value hasPrefix:@"HEVC_Main_"]) return kVTParameterErr;
+    // 8 bits a sample; the level is the codec's choice for the size and the rates. A recording
+    // with HDR video on asks for Main10: it gets the 8-bit stream rather than no picture.
+    if (!string || ![(NSString *)value hasPrefix:@"HEVC_Main"]) return kVTParameterErr;
   } else if (CFEqual(key, CFSTR("NegotiationDetails"))) {
     // "FLS" alone is a list of no features.
     e->features = string && [(NSString *)value length] && ![(NSString *)value isEqualToString:@"FLS"];
@@ -629,7 +633,7 @@ void registerVideoEncoder(OSType codec, NSString *identifier) {
 #else
   if (!reg || !encoderClass || !setAttributes || !emit) return;
   @autoreleasepool {
-    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{@"VTRating": @500, @"VTIsHardwareAccelerated": @YES}];
+    NSMutableDictionary *info = [NSMutableDictionary dictionaryWithDictionary:@{@"VTRating": identifier ? @500 : @1000000, @"VTIsHardwareAccelerated": @YES}];
     if (identifier) info[@"CMClassImplementationID"] = identifier;
     reg(codec, (CFDictionaryRef)info, create);
   }

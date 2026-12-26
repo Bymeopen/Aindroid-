@@ -1206,4 +1206,7 @@ int ISPCaptureDeviceCreate(CFAllocatorRef alloc, CFTypeRef deviceID,
 
 __attribute__((constructor)) static void registerCameraEncoder(void) {
   registerVideoEncoder(kCMVideoCodecType_H264, nil);
+  // "High Efficiency" and HDR video record HEVC: without an encoder for it the film had sound
+  // and no picture.
+  registerVideoEncoder(kCMVideoCodecType_HEVC, nil);
 }
