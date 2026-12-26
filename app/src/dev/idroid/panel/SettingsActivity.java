@@ -3375,6 +3375,12 @@ public final class SettingsActivity extends Activity {
                     }
                 });
         ui.footer(g, getString(R.string.settings_beta_note));
+        // The phone iOS runs on.
+        g = group(null);
+        row(g, getString(R.string.about_android),
+                Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")", null);
+        row(g, getString(R.string.about_device), Build.MANUFACTURER + " " + Build.MODEL, null);
+        if (Build.VERSION.SDK_INT >= 23) row(g, getString(R.string.about_patch), Build.VERSION.SECURITY_PATCH, null);
         paragraph(getString(R.string.about_body));
         g = group(null);
         row(g, getString(R.string.about_site), "idroid.run", v -> UpdateCheck.open(this, SITE));
