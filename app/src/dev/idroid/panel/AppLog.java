@@ -255,7 +255,13 @@ final class AppLog {
         }
         if (uri == null) return;
         long have;
-        try (android.os.ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(uri, "r")) { have = d == null ? -1 : d.getStatSize(); }
+        try (android.os.ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(uri, "r")) {
+            have = d == null ? -1 : d.getStatSize();
+        } catch (java.io.FileNotFoundException gone) {
+            // Listed, but the file is no longer there: deleted or moved outside the app. It is not made again.
+            android.util.Log.i("iDroid", "app log: " + last.getName() + " is no longer in Download, left as it is");
+            return;
+        }
         if (have < 0 || have >= last.length()) return;
         try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(last, "r"); OutputStream out = c.getContentResolver().openOutputStream(uri, "wa")) {
             if (out == null) return;
