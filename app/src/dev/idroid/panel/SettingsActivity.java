@@ -1916,6 +1916,9 @@ public final class SettingsActivity extends Activity {
         Device current = Device.current(this);
         android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
         LinearLayout g = current.ios() ? group(null) : null;
+        if (g != null) ui.switchRow(g, getString(R.string.camera_gyro), getString(R.string.camera_gyro_detail),
+                prefs.getBoolean(CameraSteady.ENABLED, true),
+                (button, checked) -> prefs.edit().putBoolean(CameraSteady.ENABLED, checked).apply());
         if (current == Device.PHONE) {
             ui.switchRow(g, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
                     prefs.getBoolean(CameraLink.ENABLED, true),
