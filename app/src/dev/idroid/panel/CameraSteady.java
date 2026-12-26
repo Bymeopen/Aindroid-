@@ -185,7 +185,8 @@ final class CameraSteady implements SensorEventListener {
         return result < 0 ? null : (Boolean) done(start, result, timestamp);
     }
 
-    /** Without a recording the frames are only enlarged: steadying each one, on six threads, heats the phone until all of iOS is slow. */
+    /** Without a recording the frames are not steadied and nearly the whole picture is shown, as a photo takes it:
+     * steadying each one, on six threads, heats the phone until all of iOS is slow. */
     void calm(boolean calm) { this.calm = calm; }
     private volatile boolean calm;
     private int calmed;
@@ -206,7 +207,7 @@ final class CameraSteady implements SensorEventListener {
         if (calm) calmed++;
         // The camera zooms by itself; the edges given up stay the same share of its picture.
         double ratio = drawn = ratio(timestamp);
-        zoom(handle, focal * ratio / base, CROP);
+        zoom(handle, focal * ratio / base, calm ? 1.02 : CROP);
         return System.nanoTime();
     }
 

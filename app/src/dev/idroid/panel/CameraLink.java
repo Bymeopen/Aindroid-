@@ -183,6 +183,8 @@ final class CameraLink implements Closeable {
     /** Degrees the picture is turned, by the camera or by us. */
     private int turned;
     private static volatile boolean sourceRefused;
+    /** Encoder sessions of the camera's own process: a recording is running while there is one. */
+    private volatile int recordings;
     private Integer steadyLogged;  // the video stabilization the camera last reported
     private final CameraCaptureSession.CaptureCallback previewCallback = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
@@ -276,6 +278,7 @@ final class CameraLink implements Closeable {
                     || mode == VideoEncoderLink.MODE_SCREEN_HEVC
                     || mode == VideoEncoderLink.MODE_CARPLAY_AVC) {
                 int cameraRate = 30;
+                boolean films = false;
                 synchronized (this) {
                     if (closed) return;
                     encoders.add(socket);
@@ -287,10 +290,19 @@ final class CameraLink implements Closeable {
                         FpsRequest req = current.requestedFps;
                         if (req != null && req.max == 60) cameraRate = 60;
                     }
+                    // H.264 or HEVC from the camera's process (the screen's HEVC is another's).
+                    if (mode != VideoEncoderLink.MODE_CARPLAY_AVC && current != null && current.peerPid == peerPid) {
+                        films = true;
+                        recordings++;
+                        if (steady != null) steady.calm(false);
+                    }
                 }
                 try { VideoEncoderLink.serve(socket, mode, cameraRate); }
                 finally {
-                    synchronized (this) { encoders.remove(socket); }
+                    synchronized (this) {
+                        encoders.remove(socket);
+                        if (films && --recordings == 0 && steady != null) steady.calm(true);
+                    }
                 }
                 return;
             }
@@ -881,7 +893,7 @@ final class CameraLink implements Closeable {
                 swap ? reader.getHeight() : reader.getWidth(), swap ? reader.getWidth() : reader.getHeight(),
                 client.point.cropWidth, client.point.cropHeight, client.rotation, client.point.command);
         int left = box.left, top = box.top;
-        if (gyroSteady()) {  // what is shown is the middle of what the camera sees
+        if (gyroSteady() && recordings > 0) {  // what is shown is the middle of what the camera sees
             left = (int) Math.round((sensor.width() - box.size) / 2.0 + (left - (sensor.width() - box.size) / 2.0) / CameraSteady.CROP);
             top = (int) Math.round((sensor.height() - box.size) / 2.0 + (top - (sensor.height() - box.size) / 2.0) / CameraSteady.CROP);
         }
@@ -1169,6 +1181,7 @@ final class CameraLink implements Closeable {
             if (!sourceRefused) source = steadySource(c, preview);
             steady = CameraSteady.open(activity, c, client.front, turned, zoomRatio, source, preview);
             if (steady == null) source = preview;
+            else steady.calm(recordings == 0);
         }
         reader = makeReader(client, out, source, 0);
     }
