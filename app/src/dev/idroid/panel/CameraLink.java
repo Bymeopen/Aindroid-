@@ -157,6 +157,7 @@ final class CameraLink implements Closeable {
 
     // Photos merged in the dark (CameraNight, app/jni/night.c). Camera handler only.
     private Integer lastIso, lastBoost;
+    private Integer steadyLogged;
     private List<byte[]> nightShots;  // the JPEGs of the burst so far, null when none is on its way
     private long nightTime;  // the sensor's time of the first, which the merged photo goes out with
     private int nightWanted;
@@ -174,6 +175,9 @@ final class CameraLink implements Closeable {
 
     private final CameraCaptureSession.CaptureCallback previewCallback = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
+            Integer mode = result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE);
+            if (mode != null && !mode.equals(steadyLogged))
+                Log.i("iDroidCamera", "video stabilization now " + (steadyLogged = mode) + " (0 off, 1 on, 2 whole stream)");
             lastIso = result.get(CaptureResult.SENSOR_SENSITIVITY);
             if (Build.VERSION.SDK_INT >= 24) lastBoost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
             if (s != session) return;
@@ -1013,6 +1017,14 @@ final class CameraLink implements Closeable {
         if (supportsMode(cameraInfo, CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,
                 CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
             builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
+        // The phone's own video stabilization, beside the lens's: of the whole stream where it has
+        // that (Android 13: preview and film alike), else the older mode.
+        if (template != CameraDevice.TEMPLATE_STILL_CAPTURE && cameraInfo != null) {
+            int steady = supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, 2) ? 2
+                    : supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
+                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) ? CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON : -1;
+            if (steady >= 0) builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, steady);
+        }
         if (template == CameraDevice.TEMPLATE_STILL_CAPTURE) {
             if (stillReaderIsJpeg) {
                 builder.set(CaptureRequest.JPEG_QUALITY, (byte) 97);
