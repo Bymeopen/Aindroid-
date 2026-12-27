@@ -167,12 +167,41 @@ static void calm(void) {
   free(src); free(plain); free(a); free(b);
 }
 
+// A fast pan at 30 frames a second that starts and stops within a third of one: the view may lag behind, but never
+// swings back. One reading that is not a number must not spoil what comes after it.
+static void swing(void) {
+  uint8_t *in = calloc(1, W * H * 3 / 2), *out = malloc(OW * OH * 3 / 2);
+  Stab* s = stab_new(W, H, OW, OH, F, BACK, 1.2);
+  const int64_t base = 5000000000000LL;
+  double fed = 0, before = 0, back = 0, last = 0;
+  for (int n = 0; n < 120; n++) {
+    double t = 0.1 + n / 30.0, q[4];
+    for (; fed < t + 0.05; fed += 0.005) {
+      double up = fmin(1, fmax(0, (fed - 1) / 0.3)), down = fmin(1, fmax(0, (fed - 2.5) / 0.3));
+      stab_gyro(s, base + (int64_t)(fed * 1e9), 2.5 * (up - down), 0, 0);
+      if (n == 10) stab_gyro(s, base + (int64_t)(fed * 1e9) + 1000000, NAN, 0, 0);
+    }
+    check(stab_frame(s, in, out, base + (int64_t)(t * 1e9), 0, 0) == 0, "steadied on a fast pan", n);
+    stab_view(s, q);
+    double angle = 2 * atan2(-q[2], q[0]), step = remainder(angle - before, 2 * M_PI);  // turning about the phone's x is about -y of the picture
+    if (n && step < back) back = step;
+    before = angle;
+    last += n ? step : 0;
+  }
+  printf("fast pan: turned by %.2f, back by %.4f rad\n", last, -back);
+  check(fabs(last - 3.75) < 0.1, "the view arrives where the phone does", last);
+  check(back > -0.002, "the view does not swing back", back);
+  stab_free(s);
+  free(in); free(out);
+}
+
 int main(void) {
   // The phone reports the pose of its back camera as this quaternion (x, y, z, w): the same axes.
   double x = -0.707107, y = 0.707107, pose[9] = {1 - 2 * y * y, 2 * x * y, 0, 2 * x * y, 1 - 2 * x * x, 0, 0, 0, 1 - 2 * (x * x + y * y)};
   for (int i = 0; i < 9; i++) check(fabs(pose[i] - BACK[i]) < 1e-3, "axes match the phone's own", i);
 
   calm();
+  swing();
   Run r = run(4, 0, 0, 1, BACK);
   show("shake", r);
   check(r.code == 0, "steadied", r.code);
