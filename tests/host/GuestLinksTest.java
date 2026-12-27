@@ -82,6 +82,52 @@ public final class GuestLinksTest {
                 all.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
             }
         }
+        writes();
         System.out.println("GuestLinksTest passed");
+    }
+
+    private interface Write { void run() throws Exception; }
+
+    private static boolean refused(Write w) throws Exception {
+        try { w.run(); } catch (java.io.IOException e) { return true; }
+        return false;
+    }
+
+    /** What the app writes into iOS's folders must not go through a link iOS left there either. */
+    private static void writes() throws Exception {
+        Path app = Files.createTempDirectory("guest-writes");
+        try {
+            Path storage = app.resolve("files/root/storage"), dir = storage.resolve("Android"), planted = app.resolve("files/planted");
+            Path own = app.resolve("files/own.txt");
+            Files.createDirectories(dir);
+            write(own, SECRET);
+            java.util.function.Supplier<java.io.InputStream> in = () -> new java.io.ByteArrayInputStream("shared".getBytes(StandardCharsets.UTF_8));
+            // A link whose target is not there yet: exists() says no to it, and writing would make the target.
+            Files.createSymbolicLink(dir.resolve("a.txt"), planted);
+            File saved = GuestFile.save(in.get(), storage.toFile(), dir.toFile(), "a.txt", 0);
+            check("a shared file does not go through a link", !Files.exists(planted));
+            check("it takes the next name", saved.getName().equals("a (2).txt")
+                    && new String(Files.readAllBytes(saved.toPath()), StandardCharsets.UTF_8).equals("shared"));
+            check("a second one the one after", GuestFile.save(in.get(), storage.toFile(), dir.toFile(), "a.txt", 0).getName().equals("a (3).txt"));
+            Path outside = app.resolve("shared_prefs");
+            Files.createDirectories(outside);
+            Files.createSymbolicLink(storage.resolve("linked"), outside);
+            check("nor into a linked folder", refused(() ->
+                    GuestFile.save(in.get(), storage.toFile(), storage.resolve("linked").toFile(), "b.txt", 0)) && !Files.exists(outside.resolve("b.txt")));
+            check("nor when the storage would be full", refused(() ->
+                    GuestFile.save(in.get(), storage.toFile(), dir.toFile(), "c.txt", Long.MAX_VALUE)) && !Files.exists(dir.resolve("c.txt")));
+            check("a copy that breaks off is not kept", refused(() -> GuestFile.save(new java.io.InputStream() {
+                @Override public int read() throws java.io.IOException { throw new java.io.IOException("gone"); }
+            }, storage.toFile(), dir.toFile(), "d.txt", 0)) && !Files.exists(dir.resolve("d.txt")));
+
+            Files.createSymbolicLink(dir.resolve("x.plist.new"), own);
+            try (java.io.OutputStream out = GuestFile.fresh(dir.resolve("x.plist.new").toFile())) { out.write('x'); }
+            check("a staging file replaces a link", new String(Files.readAllBytes(own), StandardCharsets.UTF_8).equals(SECRET)
+                    && Files.isRegularFile(dir.resolve("x.plist.new"), java.nio.file.LinkOption.NOFOLLOW_LINKS));
+        } finally {
+            try (java.util.stream.Stream<Path> all = Files.walk(app)) {
+                all.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
+        }
     }
 }

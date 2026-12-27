@@ -246,6 +246,9 @@ jobs:
             app/src/dev/idroid/panel/TouchSlots.java tests/android/TouchSlotsTest.java \
             app/src/dev/idroid/panel/OrientationLockSyncState.java tests/host/OrientationLockSyncTest.java \
             app/src/dev/idroid/panel/IosFileTree.java tests/host/IosFileTreeTest.java \
+            app/src/dev/idroid/panel/GuestFile.java tests/host/GuestLinksTest.java \
+            app/src/dev/idroid/panel/GalleryScan.java tests/host/GalleryScanTest.java \
+            app/src/dev/idroid/panel/IosLogMirror.java tests/host/IosLogMirrorTest.java \
             app/src/dev/idroid/panel/SendToAndroidState.java tests/host/SendToAndroidStateTest.java \
             app/src/dev/idroid/panel/FirmwareStaging.java tests/host/FirmwareStagingTest.java \
             app/src/dev/idroid/panel/AppCrashes.java tests/android/AppCrashesTest.java \
@@ -278,7 +281,7 @@ jobs:
                      FirmwareConnectionsTest IpaSpaceTest IpaPayloadTest \
                      GamepadRumbleTest GamepadTouchTest \
                      InstallJobsTest MotionAxesTest LocationProvidersTest BundleAssetsTest FirmwareRangeTest PanelOutboxTest PanelOutputTest \
-                     VolumeKeysTest RimTouchTest TouchSlotsTest OrientationLockSyncTest IosFileTreeTest SendToAndroidStateTest FirmwareStagingTest \
+                     VolumeKeysTest RimTouchTest TouchSlotsTest OrientationLockSyncTest IosFileTreeTest GuestLinksTest GalleryScanTest IosLogMirrorTest SendToAndroidStateTest FirmwareStagingTest \
                      AppCrashesTest \
                      CameraSelectionTest CameraLensGeometryTest CameraFlashTest \
                      PenStateTest \

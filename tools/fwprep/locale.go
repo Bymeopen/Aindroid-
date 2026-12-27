@@ -376,12 +376,29 @@ func mergePlist(path string, keys map[string]any) error {
 		}
 		return writeFileAtomicWithXattrs(path, data, info.Mode().Perm(), xattrs)
 	}
-	// For new preferences, let writePlist apply the host umask.
+	// For new preferences, the host umask applies.
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	data, err := plist.Marshal(doc, plist.BinaryFormat)
+	if err != nil {
+		return err
+	}
+	// iOS can write in this folder too: never through a link it left at the staging name.
 	tmp := path + ".tmp"
-	if err := writePlist(tmp, doc); err != nil {
+	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(data)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, path)

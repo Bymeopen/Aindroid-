@@ -8,13 +8,12 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 
 /**
@@ -61,7 +60,7 @@ public final class SendActivity extends Activity {
             dir.mkdirs();
             IosFiles.shared(dir);
             int done = 0;
-            for (Uri u : files) if (copy(u, dir)) done++;
+            for (Uri u : files) if (copy(u, storage, dir)) done++;
             int n = done;
             main.post(() -> {
                 Toast.makeText(this, getResources().getQuantityString(R.plurals.send_files_done, n, n, files.size()),
@@ -71,23 +70,20 @@ public final class SendActivity extends Activity {
         }, "send").start();
     }
 
-    private boolean copy(Uri u, File dir) {
+    private static final long SPARE = 200L << 20;  // stays free, as iOS and Android need some to run
+
+    private boolean copy(Uri u, File storage, File dir) {
         String name = Installer.displayName(this, u);
         if (name == null || name.isEmpty()) name = u.getLastPathSegment();
         if (name == null || name.isEmpty()) name = "file";
         name = name.replace('/', '_');
         if (name.startsWith(".")) name = "_" + name;
-        File f = new File(dir, name);
-        for (int k = 2; f.exists(); k++) {
-            int dot = name.lastIndexOf('.');
-            f = new File(dir, (dot > 0 ? name.substring(0, dot) : name) + " (" + k + ")" + (dot > 0 ? name.substring(dot) : ""));
-        }
-        try (InputStream in = getContentResolver().openInputStream(u); OutputStream out = new FileOutputStream(f)) {
+        File f;
+        try (InputStream in = getContentResolver().openInputStream(u)) {
             if (in == null) throw new IOException("no stream");
-            byte[] buf = new byte[1 << 16];
-            for (int r; (r = in.read(buf)) > 0; ) out.write(buf, 0, r);
-        } catch (IOException | SecurityException e) {
-            f.delete();
+            f = GuestFile.save(in, storage, dir, name, SPARE);
+        } catch (IOException | RuntimeException e) {  // the other app's provider can throw anything: iOS must not end with it
+            Log.w("iDroid", "a shared file is not copied", e);
             return false;
         }
         IosFiles.shared(f);

@@ -462,7 +462,7 @@ final class GuestFiles {
                     + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
                     + "<plist version=\"1.0\">\n<dict>\n\t<key>" + key + "</key>\n\t<false/>\n</dict>\n</plist>\n";
             File fresh = new File(f.getPath() + ".new");
-            try (OutputStream out = new FileOutputStream(fresh)) {
+            try (OutputStream out = GuestFile.fresh(fresh)) {  // iOS can write here
                 out.write(plist.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
             fresh.setReadable(true, false);
@@ -609,7 +609,7 @@ final class GuestFiles {
             byte[] infoBytes = infoXml.getBytes(java.nio.charset.StandardCharsets.UTF_8);
             if (!plist.isFile() || plist.length() != infoBytes.length || !Arrays.equals(readAll(plist), infoBytes)) {
                 File tmp = new File(plist.getPath() + ".new");
-                try (OutputStream out = new FileOutputStream(tmp)) {
+                try (OutputStream out = GuestFile.fresh(tmp)) {
                     out.write(infoBytes);
                 }
                 chmod(tmp, 0644);

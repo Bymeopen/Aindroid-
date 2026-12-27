@@ -26,6 +26,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1299,6 +1300,16 @@ static void pin_to_perf_cores(void) {
   if (CPU_COUNT(&eff) > 0) sched_setaffinity(0, sizeof eff, &eff);
 }
 
+// Any app can find an abstract name. The companion channel only carries frames from this
+// application's GPU host; the main one also a system that adb started (IDROID_TARGET=shell), as
+// shell or root.
+static bool peer_allowed(int fd, bool companion) {
+  struct ucred peer;
+  socklen_t len = sizeof peer;
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0 || len != sizeof peer) return false;
+  return peer.uid == getuid() || (!companion && (peer.uid == 0 || peer.uid == 2000));
+}
+
 static void* listen_main(void* arg) {
   const char* name = arg;
   setpriority(PRIO_PROCESS, 0, -8);
@@ -1323,14 +1334,9 @@ static void* listen_main(void* arg) {
       if (errno == EINTR) continue;
       break;
     }
-    // The companion channel only carries frames from this application's GPU host.
-    if (strcmp(name, IDROID_COMPANION_DISPLAY_NAME) == 0) {
-      struct ucred peer;
-      socklen_t len = sizeof peer;
-      if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0 || len != sizeof peer || peer.uid != getuid()) {
-        close(fd);
-        continue;
-      }
+    if (!peer_allowed(fd, strcmp(name, IDROID_COMPANION_DISPLAY_NAME) == 0)) {
+      close(fd);
+      continue;
     }
     serve(fd);
   }

@@ -2,6 +2,8 @@ module idroid/tools/fwprep
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/blacktop/go-apfs v1.0.34
 	github.com/blacktop/go-plist v1.0.2
