@@ -46,6 +46,13 @@ public final class InstallShareTest {
         expect(view);
         expect(view.setData(two), two);
         expect(new Intent(Intent.ACTION_SEND));
+
+        // A path is one of the app's own files, whichever way it is sent.
+        Uri path = Uri.parse("file:///data/data/com.byme.aindroid/shared_prefs/panel.xml");
+        expect(new Intent(Intent.ACTION_VIEW).setData(path));
+        expect(new Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, path));
+        batch.putParcelableArrayListExtra(Intent.EXTRA_STREAM, new ArrayList<>(Arrays.asList(path, one)));
+        expect(batch, one);
         System.out.println("InstallShareTest passed");
     }
 }

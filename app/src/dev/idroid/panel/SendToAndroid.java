@@ -21,7 +21,6 @@ import android.webkit.MimeTypeMap;
 
 import java.io.File;
 import java.io.FileFilter;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -47,7 +46,6 @@ final class SendToAndroid {
     static final String FOLDER = "Send to Android";
     private static final long PERIOD_MS = 3000, SPARE = 200L << 20;
     private static final String CHANNEL = "ios-files";
-    private static final FileFilter REGULAR_FILES = File::isFile;
     private static SendToAndroid instance;
 
     private final Context context;
@@ -60,6 +58,8 @@ final class SendToAndroid {
     private Device lastDownloadsDevice;
     private String sinceKey, doneKey;
     private File lastStorage, sendDir, downloadsDir;
+    // Not a link, whose target is a path of this phone: what is copied is there for other apps.
+    private final FileFilter regularFiles = f -> GuestFile.plain(lastStorage, f);
 
     private SendToAndroid(Context c) {
         context = c.getApplicationContext();
@@ -195,7 +195,7 @@ final class SendToAndroid {
             }
         }
         watch(dir);
-        File[] files = dir.listFiles(REGULAR_FILES);
+        File[] files = dir.listFiles(regularFiles);
         if (files == null) return;
         for (File f : files) {
             if (f.getName().startsWith(".")) continue;
@@ -237,7 +237,7 @@ final class SendToAndroid {
             prefs.edit().putLong(sinceKey, System.currentTimeMillis()).apply();
             return;
         }
-        File[] files = dir != null ? dir.listFiles(REGULAR_FILES) : null;
+        File[] files = dir != null ? dir.listFiles(regularFiles) : null;
         if (files == null) return;
         Set<String> storedDone = prefs.getStringSet(doneKey, Collections.emptySet());
         if (storedDone == null) storedDone = Collections.emptySet();
@@ -300,7 +300,7 @@ final class SendToAndroid {
         try {
             item = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (item == null) return null;
-            try (InputStream in = new FileInputStream(f); OutputStream out = cr.openOutputStream(item)) {
+            try (InputStream in = GuestFile.open(lastStorage, f); OutputStream out = cr.openOutputStream(item)) {
                 if (out == null) throw new IOException("no stream");
                 byte[] buf = new byte[1 << 16];
                 for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);

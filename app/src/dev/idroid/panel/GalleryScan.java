@@ -38,13 +38,14 @@ final class GalleryScan {
     private static final Set<String> BOXED = new HashSet<>(Arrays.asList("mov", "mp4", "m4v", "heic", "heif"));
     private static final Set<String> PICTURES = new HashSet<>(Arrays.asList("jpg", "jpeg", "heic", "heif", "png", "gif", "webp", "dng"));
 
-    private final File dcim, state;
+    private final File root, dcim, state;
     private final Map<String, String> versions = new HashMap<>();  // name: "size time" at the last look
     private final Map<String, Long> retry = new HashMap<>();
     private Set<String> done;  // null: no look yet
     private String rested;  // the folders' times at a look that left nothing to wait for
 
     GalleryScan(File home) {
+        root = new File(home, "root");
         dcim = new File(home, DCIM);
         state = new File(home, STATE);
     }
@@ -90,6 +91,7 @@ final class GalleryScan {
         for (String name : names) {
             if (done.contains(name)) continue;
             File f = new File(dcim, name);
+            if (!GuestFile.plain(root, f)) continue;
             String is = f.length() + " " + f.lastModified();
             if (!is.equals(versions.put(name, is)) || f.length() == 0) continue;  // may still be written
             Long at = retry.get(name);

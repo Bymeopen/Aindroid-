@@ -61,7 +61,7 @@ final class LogShare {
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
             tail(out, PREVIOUS, new File(home, PREVIOUS), PREVIOUS_BYTES);
             logcat(out);
-            for (String d : CRASH_DIRS) crashReports(out, new File(home, d));
+            for (String d : CRASH_DIRS) crashReports(out, new File(home, "root"), new File(home, d));
         });
     }
 
@@ -381,8 +381,8 @@ final class LogShare {
     }
 
     /** The newest of iOS's crash reports in a directory. */
-    private static void crashReports(ZipOutputStream out, File dir) throws IOException {
-        File[] files = dir.listFiles(File::isFile);
+    private static void crashReports(ZipOutputStream out, File root, File dir) throws IOException {
+        File[] files = dir.listFiles(f -> GuestFile.plain(root, f));
         if (files == null || files.length == 0) return;
         Arrays.sort(files, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
         String prefix = "crash/" + dir.getParentFile().getParentFile().getParentFile().getName() + "/";  // mobile/, root/

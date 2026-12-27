@@ -34,7 +34,7 @@ final class IosLogMirror {
     private static final long PER_PASS = 4L << 20;
     private static final long UNKNOWN = -1;  // no check of what was copied
 
-    private final File home;
+    private final File home, root;
     private final Writer out;
     /** A file's path: how far it was copied, and the check (mark) of what is before that. */
     private final Map<String, long[]> offsets = new HashMap<>();
@@ -49,6 +49,7 @@ final class IosLogMirror {
 
     IosLogMirror(File home, Writer out) {
         this.home = home;
+        root = new File(home, "root");
         this.out = out;
         restore();
     }
@@ -124,6 +125,9 @@ final class IosLogMirror {
 
     private void follow(File f) throws IOException {
         String key = f.getPath();
+        // Nothing of the app's own by a link: the copy goes to Download.
+        boolean guest = key.startsWith(root.getPath() + File.separator);
+        if (guest && !GuestFile.plain(root, f)) return;
         long len = f.length();
         long[] known = offsets.get(key);
         String rel = relative(key);
@@ -158,6 +162,7 @@ final class IosLogMirror {
             buf = new byte[(int) Math.min(len - off, PER_PASS)];
             r.seek(off);
             r.readFully(buf);
+            if (guest && !GuestFile.plain(root, f)) return;  // replaced while it was read
             buf = lines(buf);
             if (buf[buf.length - 1] != '\n' && buf.length < PER_PASS) {
                 Long was = cut.put(key, len);

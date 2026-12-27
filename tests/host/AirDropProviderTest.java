@@ -306,6 +306,14 @@ public final class AirDropProviderTest {
         check("writeStrings keeps one line per key and preserves '=' in value",
                 "looking=a b c\nnot_opened=x=y\ncannot_send=z\npartial=p\n".equals(flat));
 
+        // iOS can write in this directory: a link it left at the temporary name is replaced, not written through.
+        File own = new File(cache, "own.xml");
+        Files.write(own.toPath(), new byte[] {7});
+        Files.createSymbolicLink(new File(airDir, ".strings.new").toPath(), own.toPath());
+        GuestAirDrop.writeStrings(airDir, "l", "n", "c", "p");
+        check("writeStrings does not write through a link", own.length() == 1
+                && !Files.isSymbolicLink(stringsFile.toPath()));
+
         // 2) No window -> .failed, cache cleaned.
         MainActivity.current = null;
         File s2 = makeShare(airDir, "send-nowin");
