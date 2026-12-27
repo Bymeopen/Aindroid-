@@ -45,7 +45,7 @@ import java.util.Set;
 final class SendToAndroid {
     private static final String TAG = "iDroid";
     static final String FOLDER = "Send to Android";
-    private static final long PERIOD_MS = 3000;
+    private static final long PERIOD_MS = 3000, SPARE = 200L << 20;
     private static final String CHANNEL = "ios-files";
     private static final FileFilter REGULAR_FILES = File::isFile;
     private static SendToAndroid instance;
@@ -54,6 +54,7 @@ final class SendToAndroid {
     private final Map<String, String> sizes = new HashMap<>();  // path: "size time" at the last look
     private final Runnable lookTask = this::look;
     private Handler handler;
+    private String noRoom;  // the file last left for later, to say it once
     private String roots;  // IosFiles.rootsState at the last look
     private SharedPreferences prefs;
     private Device lastDownloadsDevice;
@@ -283,6 +284,12 @@ final class SendToAndroid {
     }
 
     private Uri export(File f) {
+        // A copy that cannot fit is not begun: it would fill the storage again at every look.
+        if (f.getUsableSpace() < f.length() + SPARE) {
+            if (!f.getPath().equals(noRoom)) Log.w(TAG, "send to Android: no room to copy " + f);
+            noRoom = f.getPath();
+            return null;
+        }
         ContentResolver cr = context.getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
