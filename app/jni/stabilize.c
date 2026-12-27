@@ -33,6 +33,7 @@ struct Stab {
   Sample ring[RING];
   Quat view;
   double rate[3];  // of the imaginary camera
+  double pace[3];  // of the phone, without its shake
   int64_t last;    // middle of the previous frame, 0 before the first
   int64_t shift;
   Fit fit[SHIFTS][2], recent[2];
@@ -187,12 +188,24 @@ static int fits(const Stab* s, Quat view, const Quat edge[3]) {
 }
 
 // Moves the imaginary camera to the middle of this frame, never so far that an edge would show.
-static void spring(Stab* s, Quat now, double dt) {
+static void spring(Stab* s, Quat now, const double turning[3], double dt) {
   double d[3], limit = atan(s->w / 2.0 * (1 - 1 / s->crop) / s->f), size = 0;
   s->view = unit(mul(s->view, turn(s->rate, dt)));
   angles(mul(inv(s->view), now), d);
-  for (int i = 0; i < 3; i++) size += d[i] * d[i];
+  double soon = 0;
+  for (int i = 0; i < 3; i++) {
+    s->pace[i] += (1 - exp(-dt / 0.03)) * (turning[i] - s->pace[i]);
+    double a = d[i] + 0.16 * (s->pace[i] - s->rate[i]);
+    size += d[i] * d[i];
+    soon += a * a;
+  }
   size = fmin(1, sqrt(size) / limit);
+  soon = fmin(1, sqrt(soon) / limit);
+  // A pan has to be joined before the edge: at the edge the picture would jump to the phone's speed in one frame. And one
+  // that stopped has to be left again, or the picture glides on, across all the room there is, into the other edge. Both
+  // show in where the two will be in a moment, at the speeds they have; a hand's shake and most steps stay below that.
+  // What is joined is the whole speed, the spring's own step with it, or the picture would swing back after a stop.
+  double join = 1 - exp(-dt * 45 * pow(soon, 8));
   // A damped spring, slow while there is room and stiffer only near the edge: the steps of someone walking (1 to 2 a
   // second) stay well within it, and a stiffer one would follow them.
   double k = 2 * M_PI * (0.15 + 2.0 * pow(size, 6)) * dt;
@@ -200,7 +213,7 @@ static void spring(Stab* s, Quat now, double dt) {
   double step[3];
   for (int i = 0; i < 3; i++) {
     step[i] = fmin(1, 1.4 * k) * d[i];
-    s->rate[i] += k * k * d[i] / dt;
+    s->rate[i] += k * k * d[i] / dt + join * (s->pace[i] - step[i] / dt - s->rate[i]);
   }
   s->view = unit(mul(s->view, turn(step, 1)));
 }
@@ -211,7 +224,8 @@ static void follow(Stab* s, Quat old, Quat now, const Quat edge[3], double dt) {
   // 30 a second overshoots, and the picture swings back and forth when a fast pan starts or stops.
   int steps = (int)ceil(dt / 0.02);
   angles(mul(inv(old), now), d);
-  for (int i = 1; i <= steps; i++) spring(s, i == steps ? now : mul(old, turn(d, (double)i / steps)), dt / steps);
+  double turning[3] = {d[0] / dt, d[1] / dt, d[2] / dt};
+  for (int i = 1; i <= steps; i++) spring(s, i == steps ? now : mul(old, turn(d, (double)i / steps)), turning, dt / steps);
   if (fits(s, s->view, edge)) return;
   s->st.clamped++;
   angles(mul(inv(now), s->view), d);
@@ -589,6 +603,7 @@ int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int6
   if (!s->last || dt <= 0 || dt > 0.5 || !orientation(s, s->last + s->shift, &old)) {
     s->view = now;
     memset(s->rate, 0, sizeof s->rate);
+    memset(s->pace, 0, sizeof s->pace);
     s->runs = 0;
   } else {
     Quat was = s->view;

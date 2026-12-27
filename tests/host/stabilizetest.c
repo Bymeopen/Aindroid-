@@ -192,6 +192,27 @@ static void swing(void) {
   check(fabs(last - 3.75) < 0.1, "the view arrives where the phone does", last);
   check(back > -0.002, "the view does not swing back", back);
   stab_free(s);
+
+  // An ordinary pan: joined and left before an edge is reached, not from one frame to the next.
+  s = stab_new(W, H, OW, OH, F, BACK, 1.2);
+  double jump = 0, was = 0;
+  fed = before = 0;
+  for (int n = 0; n < 120; n++) {
+    double t = 0.1 + n / 30.0, q[4];
+    for (; fed < t + 0.05; fed += 0.005) {
+      double up = fmin(1, fmax(0, (fed - 1) / 0.25)), down = fmin(1, fmax(0, (fed - 1.7) / 0.1));
+      stab_gyro(s, base + (int64_t)(fed * 1e9), up - down, 0, 0);
+    }
+    stab_frame(s, in, out, base + (int64_t)(t * 1e9), 0, 0);
+    stab_view(s, q);
+    double angle = 2 * atan2(-q[2], q[0]), step = remainder(angle - before, 2 * M_PI);
+    if (n > 1) jump = fmax(jump, fabs(step - was));
+    was = step;
+    before = angle;
+  }
+  printf("ordinary pan: speed changes by %.4f rad a frame at most\n", jump);
+  check(jump < 0.013, "a pan starts and stops smoothly", jump);
+  stab_free(s);
   free(in); free(out);
 }
 
