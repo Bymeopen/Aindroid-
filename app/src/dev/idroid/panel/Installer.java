@@ -130,7 +130,7 @@ final class Installer {
                 Map<InstallJobs.Job, Uri> queue = new LinkedHashMap<>();
                 for (int i = 0; i < clip.getItemCount(); i++) {
                     Uri u = clip.getItemAt(i).getUri();
-                    if (u == null) continue;
+                    if (u == null || !"content".equals(u.getScheme())) continue;  // MainActivity is exported (SharedFiles)
                     String name = displayName(app, u);
                     InstallJobs.Job j = new InstallJobs.Job(InstallJobs.newId(),
                             name != null ? name : String.valueOf(u.getLastPathSegment()));

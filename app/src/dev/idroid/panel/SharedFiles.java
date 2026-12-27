@@ -47,6 +47,8 @@ final class SharedFiles {
                 out.addAll(unique);
             }
         }
+        // Any app can send these. The app has no permission for shared storage: a file: path it can open is its own.
+        out.removeIf(u -> !"content".equals(u.getScheme()));
         return out;
     }
 }
