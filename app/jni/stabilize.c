@@ -206,8 +206,9 @@ static void spring(Stab* s, Quat now, double dt) {
 static void follow(Stab* s, Quat old, Quat now, const Quat edge[3], double dt) {
   double d[3];
   Quat before = s->view;
-  // After a stall, step by step along the way the phone went: one long step would overshoot.
-  int steps = (int)ceil(dt / 0.04);
+  // Step by step along the way the phone went: near the edge, where the spring is stiff, one step as long as a frame at
+  // 30 a second overshoots, and the picture swings back and forth when a fast pan starts or stops.
+  int steps = (int)ceil(dt / 0.02);
   angles(mul(inv(old), now), d);
   for (int i = 1; i <= steps; i++) spring(s, i == steps ? now : mul(old, turn(d, (double)i / steps)), dt / steps);
   if (fits(s, s->view, edge)) return;
