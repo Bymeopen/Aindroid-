@@ -132,7 +132,8 @@ final class FirmwareBackup {
                 if (in == null) throw new IOException("no stream");
                 byte[] buf = new byte[1 << 20];
                 int n = 0;
-                while (!stop.getAsBoolean() && (n = in.read(buf)) > 0) out.write(buf, 0, n);
+                long left = size;  // the folder's app may send more than the size it told
+                while (!stop.getAsBoolean() && (n = in.read(buf)) > 0 && (left -= n) >= 0) out.write(buf, 0, n);
                 whole = n <= 0;
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "firmware restore: " + to.getName(), e);
