@@ -17,6 +17,8 @@ public final class IdroidApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // Known before any of its components are made: the log follows that device's files, not the phone's as well.
+        if (android.os.Build.VERSION.SDK_INT >= 28 && getProcessName().endsWith(":watch")) WatchActivity.companion = true;
         AppLog.start(this);
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             private int shown;
