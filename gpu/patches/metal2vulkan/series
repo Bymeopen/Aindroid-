@@ -98,3 +98,5 @@ Runtime-persist-and-pre-warm-observed-line-and-point.patch
 Runtime-skip-m2v-form-helper-thread-when-pipeline-cr.patch
 Runtime-raise-Private-pool-unit-to-32-MiB-and-widen-.patch
 Runtime-raise-Private-pool-unit-to-64-MiB-keep-2-res.patch
+Runtime-add-bounded-in-memory-cache-for-decoded-tran.patch
+Runtime-persist-hot-render-record-manifest-and-prelo.patch
