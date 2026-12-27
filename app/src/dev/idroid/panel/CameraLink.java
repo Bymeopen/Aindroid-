@@ -297,7 +297,7 @@ final class CameraLink implements Closeable {
                         if (recordings == 1) recordingChanged(true);
                     }
                 }
-                try { VideoEncoderLink.serve(socket, mode, cameraRate); }
+                try { VideoEncoderLink.serve(socket, mode, cameraRate, films); }
                 finally {
                     synchronized (this) {
                         encoders.remove(socket);
@@ -889,11 +889,12 @@ final class CameraLink implements Closeable {
         Rect sensor = info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
         if (sensor == null || sensor.isEmpty()) return;
         boolean swap = copyRotation == 90 || copyRotation == 270;
+        // The guest's crop is in pixels of what it gets; the reader's pictures can be larger (openPreview).
         CameraMetering box = new CameraMetering(sensor.width(), sensor.height(),
-                swap ? reader.getHeight() : reader.getWidth(), swap ? reader.getWidth() : reader.getHeight(),
+                swap ? shown.getHeight() : shown.getWidth(), swap ? shown.getWidth() : shown.getHeight(),
                 client.point.cropWidth, client.point.cropHeight, client.rotation, client.point.command);
         int left = box.left, top = box.top;
-        if (gyroSteady() && recordings > 0) {  // what is shown is the middle of what the camera sees
+        if (steady != null && steady.crops()) {  // what is shown is the middle of what the camera sees
             left = (int) Math.round((sensor.width() - box.size) / 2.0 + (left - (sensor.width() - box.size) / 2.0) / CameraSteady.CROP);
             top = (int) Math.round((sensor.height() - box.size) / 2.0 + (top - (sensor.height() - box.size) / 2.0) / CameraSteady.CROP);
         }
@@ -1207,13 +1208,14 @@ final class CameraLink implements Closeable {
 
     /** The gyroscope steadies a recording, the lens itself everything else. */
     private void recordingChanged(boolean films) {
-        CameraSteady s = steady;
-        if (s != null) s.calm(!films);
         handler.post(() -> {
+            // Here, not on the encoder's thread: openPreview() could undo it in between. Refused, it would only cut the edges off.
+            if (steady != null) steady.calm(recordings == 0 || CameraSteady.refused);
             Client client = current;
             Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")
                     + (targetFpsRange == null ? "" : ", fps " + targetFpsRange) + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", gyro " + gyroSteady());
-            if (client == null || session == null || reader == null || !gyroSteady()) return;
+            // A flash being metered keeps its request; the preview's comes after it, as it is by then.
+            if (client == null || session == null || reader == null || !gyroSteady() || activeFlashCaptureMode != 0) return;
             try { repeatPreview(client, false); }
             catch (CameraAccessException | RuntimeException e) { Log.w("iDroidCamera", "lens stabilization not changed", e); }
         });
@@ -1223,7 +1225,7 @@ final class CameraLink implements Closeable {
     private void gyroRefused() {
         Log.w("iDroidCamera", "gyro stabilization does not match the picture; using the camera's own");
         Client client = current;
-        if (client == null || session == null) return;
+        if (client == null || session == null || reader == null || activeFlashCaptureMode != 0) return;
         try { repeatPreview(client, client.point.hasPoint()); }
         catch (CameraAccessException | RuntimeException e) { Log.w("iDroidCamera", "camera's own stabilization not set", e); }
     }
