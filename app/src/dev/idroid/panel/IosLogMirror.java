@@ -11,9 +11,10 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Follows every text log of the iOS side and writes what is new into one stream (AppLog puts it in
@@ -31,12 +32,16 @@ final class IosLogMirror {
     /** How far the logs inside the iOS root were copied, for the next run: iOS keeps them for days. */
     static final String STATE = "ios-log-offsets";
     private static final long PER_PASS = 4L << 20;
+    private static final long UNKNOWN = -1;  // no check of what was copied
 
     private final File home;
     private final Writer out;
-    private final Map<String, Long> offsets = new HashMap<>();
-    private final Map<String, Long> remembered = new HashMap<>();
-    private boolean moved;
+    /** A file's path: how far it was copied, and the check (mark) of what is before that. */
+    private final Map<String, long[]> offsets = new HashMap<>();
+    private final Map<String, long[]> remembered = new HashMap<>();
+    /** Files whose last line had no end at the last look: how long they were. */
+    private final Map<String, Long> cut = new HashMap<>();
+    private boolean moved, movedInRoot;
     private long wholeTime;
     private String lastSource = "";
     private long bytes;
@@ -52,7 +57,9 @@ final class IosLogMirror {
         try {
             for (String line : java.nio.file.Files.readAllLines(new File(home, STATE).toPath(), StandardCharsets.UTF_8)) {
                 int tab = line.indexOf('\t');
-                if (tab > 0) remembered.put(line.substring(tab + 1), Long.parseLong(line.substring(0, tab)));
+                if (tab <= 0) continue;
+                String[] at = line.substring(0, tab).split(" ");  // earlier versions wrote no check
+                remembered.put(line.substring(tab + 1), new long[] {Long.parseLong(at[0]), at.length > 1 ? Long.parseLong(at[1]) : UNKNOWN});
             }
         } catch (IOException | RuntimeException e) {
             // none yet, or unreadable: the logs are read from their start
@@ -61,9 +68,9 @@ final class IosLogMirror {
 
     private void save() {
         StringBuilder b = new StringBuilder();
-        for (Map.Entry<String, Long> e : offsets.entrySet()) {
+        for (Map.Entry<String, long[]> e : offsets.entrySet()) {
             String rel = relative(e.getKey());
-            if (rel.startsWith("root/")) b.append(e.getValue()).append('\t').append(rel).append('\n');
+            if (rel.startsWith("root/")) b.append(e.getValue()[0]).append(' ').append(e.getValue()[1]).append('\t').append(rel).append('\n');
         }
         File next = new File(home, STATE + ".new");
         try {
@@ -80,7 +87,7 @@ final class IosLogMirror {
 
     /** One look at every file. `scan` also lists the iOS folders for new files (done less often). */
     void pass(boolean scan) throws IOException {
-        List<File> files = new ArrayList<>();
+        Set<File> files = new LinkedHashSet<>();  // crash reports can be thousands
         for (String n : FILES) {
             File f = new File(home, n);
             if (f.isFile()) files.add(f);
@@ -88,22 +95,22 @@ final class IosLogMirror {
         if (scan) for (String d : DIRS) collect(new File(home, d), 3, files);
         else for (String key : new ArrayList<>(offsets.keySet())) {
             File f = new File(key);
-            if (f.isFile() && !files.contains(f)) files.add(f);  // files found by an earlier scan
+            if (f.isFile()) files.add(f);  // files found by an earlier scan
         }
-        moved = false;
+        moved = movedInRoot = false;
         for (File f : files) follow(f);
         if (!moved) return;
         out.flush();
-        save();
+        if (movedInRoot) save();
     }
 
-    private static void collect(File dir, int depth, List<File> into) {
+    private static void collect(File dir, int depth, Set<File> into) {
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
             if (f.isDirectory()) {
                 if (depth > 0) collect(f, depth - 1, into);
-            } else if (wanted(f.getName()) && !into.contains(f)) {
+            } else if (wanted(f.getName())) {
                 into.add(f);
             }
         }
@@ -118,12 +125,12 @@ final class IosLogMirror {
     private void follow(File f) throws IOException {
         String key = f.getPath();
         long len = f.length();
-        Long known = offsets.get(key);
+        long[] known = offsets.get(key);
         String rel = relative(key);
         StringBuilder block = new StringBuilder();
-        Long before = known == null ? remembered.get(rel) : null;
-        if (before != null && before > len) before = null;  // another file by now
-        long off = known != null ? known : before != null ? before : 0;
+        long[] before = known == null ? remembered.get(rel) : null;
+        if (before != null && before[0] > len) before = null;  // another file by now
+        long off = known != null ? known[0] : before != null ? before[0] : 0;
         if (f.getName().equals(WHOLE) && f.lastModified() != wholeTime) {
             wholeTime = f.lastModified();
             off = 0;
@@ -134,25 +141,37 @@ final class IosLogMirror {
             off = 0;
         }
         if (len == off) {
-            offsets.put(key, off);
+            if (known == null || known[0] != off) offsets.put(key, before != null ? before : new long[] {off, UNKNOWN});
             if (block.length() > 0) out.write(block.toString());
             return;
         }
-        long n = Math.min(len - off, PER_PASS);
-        byte[] buf = new byte[(int) n];
+        byte[] buf;
+        long mark;
         try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
+            long[] at = known != null ? known : before;
+            if (off > 0 && at[1] != UNKNOWN && mark(r, off) != at[1]) {
+                // Truncated or replaced, and already longer than it was at the last look.
+                block.append(heading(rel, key)).append("[").append(rel).append(" ditulis ulang atau dipotong; dibaca dari awal]\n");
+                off = 0;
+                before = null;
+            }
+            buf = new byte[(int) Math.min(len - off, PER_PASS)];
             r.seek(off);
             r.readFully(buf);
+            buf = lines(buf);
+            if (buf[buf.length - 1] != '\n' && buf.length < PER_PASS) {
+                Long was = cut.put(key, len);
+                if (was == null || was != len) {  // read when its line is whole, or once it grows no more
+                    if (block.length() > 0) lastSource = "";  // what it was to say comes with the line
+                    return;
+                }
+            }
+            mark = mark(r, off + buf.length);
         } catch (IOException e) {
             return;  // gone or unreadable now; try again next pass
         }
-        // Up to the last whole line: a line, or a character of several bytes, still being written is read next time.
-        for (int i = buf.length - 1; i >= 0; i--) {
-            if (buf[i] != '\n') continue;
-            if (i + 1 < buf.length) buf = java.util.Arrays.copyOf(buf, i + 1);
-            break;
-        }
-        n = buf.length;
+        cut.remove(key);
+        int n = buf.length;
         block.append(heading(rel, key));
         if (before != null && off > 0) block.append("[").append(off).append(" byte pertama ada di log sesi sebelumnya]\n");
         block.append(new String(buf, StandardCharsets.UTF_8));
@@ -160,8 +179,26 @@ final class IosLogMirror {
         out.write(block.toString());  // one write, so a line of another writer cannot land inside it
         if (known == null) files++;
         bytes += n;
-        offsets.put(key, off + n);
+        offsets.put(key, new long[] {off + n, mark});
         moved = true;
+        movedInRoot |= rel.startsWith("root/");
+    }
+
+    /** Up to the last whole line: a line, or a character of several bytes, still being written is read next time. */
+    private static byte[] lines(byte[] buf) {
+        for (int i = buf.length - 1; i >= 0; i--)
+            if (buf[i] == '\n') return i + 1 < buf.length ? java.util.Arrays.copyOf(buf, i + 1) : buf;
+        return buf;
+    }
+
+    /** A check of the bytes just before `off`: whether what was copied is still what the file holds there. */
+    private static long mark(RandomAccessFile r, long off) throws IOException {
+        byte[] b = new byte[(int) Math.min(off, 256)];
+        r.seek(off - b.length);
+        r.readFully(b);
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(b);
+        return crc.getValue();
     }
 
     private String heading(String rel, String key) {
@@ -181,14 +218,14 @@ final class IosLogMirror {
         note.accept("ios log mirror: started");
         try {
             while (true) {
-                pass(i % 5 == 0);
-                if (++i % 60 == 0) note.accept("ios log mirror: " + files + " files, " + bytes + " bytes so far");
                 if (home.getUsableSpace() < minFree) {
                     out.write("\n[penyalinan log iOS dihentikan: ruang kosong hampir habis]\n");
                     out.flush();
                     note.accept("ios log mirror: stopped, free space below the limit");
                     return;
                 }
+                pass(i % 5 == 0);
+                if (++i % 60 == 0) note.accept("ios log mirror: " + files + " files, " + bytes + " bytes so far");
                 Thread.sleep(1000);
             }
         } catch (IOException e) {
