@@ -25,6 +25,51 @@ final class AvcProtocol {
         return requested;
     }
 
+    /**
+     * iOS gives the answer to an encoder's size two seconds for each read, and then records without
+     * a picture. The answer starts with the length of a parameter set, below 65536: its first two
+     * bytes are always 0, and each sent early while the phone's encoder starts gives two seconds more.
+     */
+    static final class EarlyLength implements AutoCloseable {
+        private final java.io.DataOutputStream out;
+        private final Thread thread;
+        private int sent;
+        private boolean done;
+
+        EarlyLength(java.io.DataOutputStream out, long everyMs) {
+            this.out = out;
+            thread = new Thread(() -> {
+                try {
+                    for (int i = 0; i < 2; i++) {
+                        Thread.sleep(everyMs);
+                        synchronized (this) {
+                            if (done) return;
+                            this.out.write(0);
+                            this.out.flush();
+                            sent++;
+                        }
+                    }
+                } catch (InterruptedException | IOException e) {
+                    // answered, or iOS is gone: the answer itself fails then
+                }
+            }, "encoder-starting");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        /** Writes the first length, less the bytes of it that went early. */
+        synchronized void write(int length) throws IOException {
+            if (done || length <= 0 || length > 0xffff) throw new IOException("Invalid parameter set");
+            close();
+            for (int shift = 24 - 8 * sent; shift >= 0; shift -= 8) out.write(length >>> shift);
+        }
+
+        @Override public synchronized void close() {
+            done = true;
+            thread.interrupt();
+        }
+    }
+
     static final int MAX_SAMPLE = 4 * 1024 * 1024;
     private static final int MAX_PENDING = 64;
     private static final byte[] VIDEO_Y = videoLevels(235);

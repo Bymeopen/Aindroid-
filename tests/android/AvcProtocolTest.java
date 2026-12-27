@@ -439,7 +439,27 @@ public final class AvcProtocolTest {
         submit(hstream, 1, hevcSample);
     }
 
+    /** However many bytes of the first length went early, iOS reads the same answer, in time. */
+    private static void earlyLength() throws IOException {
+        for (long after : new long[] {0, 75, 200}) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream out = new java.io.DataOutputStream(bytes);
+            try (AvcProtocol.EarlyLength early = new AvcProtocol.EarlyLength(out, 50)) {
+                try { Thread.sleep(after); } catch (InterruptedException e) { throw new IOException(e); }
+                int sent;
+                synchronized (early) { sent = bytes.size(); }
+                if (after == 0 ? sent != 0 : after == 200 ? sent != 2 : sent < 1) throw new AssertionError(sent + " bytes after " + after + " ms");
+                early.write(0xabcd);
+                out.writeInt(7);
+                try { Thread.sleep(120); } catch (InterruptedException e) { throw new IOException(e); }
+            }
+            if (!Arrays.equals(bytes.toByteArray(), new byte[] {0, 0, (byte) 0xab, (byte) 0xcd, 0, 0, 0, 7}))
+                throw new AssertionError("answer " + Arrays.toString(bytes.toByteArray()));
+        }
+    }
+
     public static void main(String[] args) throws IOException {
+        earlyLength();
         // AVC is independent. Main alone cannot guarantee Main 10 before the SPS arrives.
         int[] masks = {0x80, 0x81, 0x80, 0x81, 0x80, 0x81, 0x82, 0x83};
         for (int i = 0; i < masks.length; i++)

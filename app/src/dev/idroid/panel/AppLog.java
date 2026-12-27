@@ -65,10 +65,10 @@ final class AppLog {
             Context app = c.getApplicationContext();
             // Every copy of a run's log is whole: the app's lines and the iOS side's, whichever file is sent.
             File[] earlier = sessions(dir);
-            Uri[] copy = {null};  // made with the first batch, on that thread: the app's start does not wait for it
-            Batches shared = Build.VERSION.SDK_INT < 29 ? null : new Batches(() -> {
-                if (copy[0] == null) {
-                    copy[0] = newDownload(app, DOWNLOAD_DIR, f.getName(), "text/plain");
+            Uri[] copy = {null};  // the last part; made with the first batch, on that thread: the app's start does not wait for it
+            Batches shared = Build.VERSION.SDK_INT < 29 ? null : new Batches((part, fresh) -> {
+                if (fresh) {
+                    copy[0] = newDownload(app, DOWNLOAD_DIR, partName(f.getName(), part), "text/plain");
                     if (copy[0] == null) throw new IOException("no new file in Download/" + DOWNLOAD_DIR);
                 }
                 return app.getContentResolver().openOutputStream(copy[0], "wa");
@@ -181,16 +181,21 @@ final class AppLog {
     /**
      * The copy in Download, written in batches and closed after each: Android learns a file's size when it is closed, and one
      * that stays open for the whole run cannot be sent from another app while its size is unknown or changes.
+     * A part takes PART bytes, and the next file goes on from there: a chat or mail refuses a file of 30 MB.
      * After a failure it takes no more, or a part would be missing in the middle: complete() goes on from the run's own file.
      */
     static final class Batches extends java.io.Writer {
-        interface Opener { OutputStream open() throws IOException; }
+        /** fresh: the part has nothing yet, and its file is to be made. */
+        interface Opener { OutputStream open(int part, boolean fresh) throws IOException; }
         private static final int MOST = 1 << 20;
         private final Opener opener;
         private final StringBuilder waiting = new StringBuilder();
+        private final long size;
+        private long at;  // bytes in all the parts
         private boolean failed;
 
-        Batches(Opener opener) { this.opener = opener; }
+        Batches(Opener opener) { this(opener, PART); }
+        Batches(Opener opener, long size) { this.opener = opener; this.size = size; }
 
         @Override public void write(char[] b, int off, int len) throws IOException { write(new String(b, off, len)); }
 
@@ -212,14 +217,27 @@ final class AppLog {
             byte[] all = waiting.toString().getBytes(StandardCharsets.UTF_8);
             waiting.setLength(0);
             failed = true;
-            try (OutputStream o = opener.open()) {
-                if (o == null) throw new IOException("not to be opened");
-                o.write(all);
-            } catch (RuntimeException e) {
-                throw new IOException(e);
+            for (int off = 0; off < all.length; ) {
+                int n = (int) Math.min(all.length - off, size - at % size);
+                try (OutputStream o = opener.open((int) (at / size), at % size == 0)) {
+                    if (o == null) throw new IOException("not to be opened");
+                    o.write(all, off, n);
+                } catch (RuntimeException e) {
+                    throw new IOException(e);
+                }
+                off += n;
+                at += n;
             }
             failed = false;
         }
+    }
+
+    /** Of each file of a run's copy in Download. */
+    static final long PART = 20L << 20;
+
+    /** session-X.log, session-X-part2.log, ... */
+    static String partName(String name, int part) {
+        return part == 0 ? name : name.substring(0, name.length() - ".log".length()) + "-part" + (part + 1) + ".log";
     }
 
     private static volatile Batches batches;
@@ -280,32 +298,49 @@ final class AppLog {
         }
     }
 
-    /** A run that was killed leaves its copy in Download without the last lines: both files are alike up to there. False: there is none to complete. */
+    /** A run that was killed leaves its copy in Download without the last lines: both are alike up to there. False: there is none to complete. */
     private static boolean complete(Context c, File last) throws IOException {
         if (Build.VERSION.SDK_INT < 29) return false;  // no MediaStore.Downloads before Android 10
-        Uri uri = null;
-        try (android.database.Cursor q = c.getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, new String[] {MediaStore.MediaColumns._ID},
-                MediaStore.MediaColumns.DISPLAY_NAME + " IN (?, ?)", new String[] {last.getName(), last.getName() + ".txt"}, MediaStore.MediaColumns._ID)) {
-            if (q != null && q.moveToFirst()) uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, q.getLong(0));
+        long length = last.length(), added = 0;
+        boolean goesOn = last.equals(current);  // a part that is missing was not made yet, rather than deleted
+        for (int part = 0; part * PART < length; part++) {
+            String name = partName(last.getName(), part);
+            long want = Math.min(PART, length - part * PART);
+            Uri uri = null;
+            try (android.database.Cursor q = c.getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, new String[] {MediaStore.MediaColumns._ID},
+                    MediaStore.MediaColumns.DISPLAY_NAME + " IN (?, ?)", new String[] {name, name + ".txt"}, MediaStore.MediaColumns._ID)) {
+                if (q != null && q.moveToFirst()) uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, q.getLong(0));
+            }
+            if (uri == null && (part == 0 || !goesOn)) return false;
+            if (last.getUsableSpace() < MIN_FREE) return true;
+            if (uri == null) uri = newDownload(c, DOWNLOAD_DIR, name, "text/plain");
+            if (uri == null) return true;
+            long have;
+            try (android.os.ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(uri, "r")) {
+                have = d == null ? -1 : d.getStatSize();
+            } catch (java.io.FileNotFoundException gone) {
+                // Listed, but the file is no longer there: deleted or moved outside the app. It is not made again.
+                android.util.Log.i("iDroid", "app log: " + name + " is no longer in Download, left as it is");
+                return false;
+            }
+            if (have < 0 || have > PART) return true;  // over: an earlier version's, in one file
+            if (have >= want) continue;
+            try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(last, "r"); OutputStream out = c.getContentResolver().openOutputStream(uri, "wa")) {
+                if (out == null) return true;
+                in.seek(part * PART + have);
+                byte[] buf = new byte[64 << 10];
+                for (long left = want - have; left > 0; ) {
+                    int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+                    if (n <= 0) break;
+                    out.write(buf, 0, n);
+                    left -= n;
+                    added += n;
+                }
+            }
+            goesOn = true;  // the run ended inside this part
         }
-        if (uri == null) return false;
-        long have;
-        try (android.os.ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(uri, "r")) {
-            have = d == null ? -1 : d.getStatSize();
-        } catch (java.io.FileNotFoundException gone) {
-            // Listed, but the file is no longer there: deleted or moved outside the app. It is not made again.
-            android.util.Log.i("iDroid", "app log: " + last.getName() + " is no longer in Download, left as it is");
-            return false;
-        }
-        if (have < 0 || have >= last.length() || last.getUsableSpace() < MIN_FREE) return true;
-        try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(last, "r"); OutputStream out = c.getContentResolver().openOutputStream(uri, "wa")) {
-            if (out == null) return true;
-            in.seek(have);
-            byte[] buf = new byte[64 << 10];
-            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-        }
-        if (!last.equals(current))
-            android.util.Log.i("iDroid", "app log: completed " + last.getName() + " in Download, " + (last.length() - have) + " bytes");
+        if (added > 0 && !last.equals(current))
+            android.util.Log.i("iDroid", "app log: completed " + last.getName() + " in Download, " + added + " bytes");
         return true;
     }
 

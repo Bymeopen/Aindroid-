@@ -44,6 +44,10 @@ final class VideoEncoderLink {
     private final boolean screen;
     private final boolean carplay;
     private final boolean cbr;
+    private final boolean films;
+    // A camera's frame has up to 12.6 million pixels, and iOS waits two seconds for its reply.
+    private final long waitUs;
+    private static final long START_US = 4_000_000;  // with AvcProtocol.EarlyLength
     private final int rate;
     private final int targetBits;
     private final int minBits, maxBits;
@@ -88,6 +92,13 @@ final class VideoEncoderLink {
                 : (carplay ? AvcProtocol.carPlayBitrate(w, h)
                            : (int) Math.min(Integer.MAX_VALUE, (long) w * h * (rate > 30 ? 14L : 9L)));
         if (rate <= 0 || rate > 240 || bits <= 0) return;
+        try (AvcProtocol.EarlyLength early = films ? new AvcProtocol.EarlyLength(out, 1400) : null) {
+            encode(socket, in, out, w, h, rate, bits, screen, carplay, films, early);
+        }
+    }
+
+    private static void encode(LocalSocket socket, DataInputStream in, DataOutputStream out, int w, int h, int rate, int bits,
+                               boolean screen, boolean carplay, boolean films, AvcProtocol.EarlyLength early) throws IOException {
         String mime = screen ? MediaFormat.MIMETYPE_VIDEO_HEVC : MediaFormat.MIMETYPE_VIDEO_AVC;
         MediaCodecInfo[] infos;
         try {
@@ -149,8 +160,8 @@ final class VideoEncoderLink {
             return;
         }
         try {
-            new VideoEncoderLink(codec, w, h, rate, chosenBits, screen, carplay, chosenCbr, minBits, maxBits)
-                    .record(socket, in, out);
+            new VideoEncoderLink(codec, w, h, rate, chosenBits, screen, carplay, chosenCbr, minBits, maxBits, films)
+                    .record(socket, in, out, early);
         } catch (RuntimeException e) {
             Log.w(TAG, "Hardware " + mime + " failed", e);
         } finally {
@@ -203,13 +214,15 @@ final class VideoEncoderLink {
     }
 
     private VideoEncoderLink(MediaCodec codec, int w, int h, int rate, int targetBits,
-                             boolean screen, boolean carplay, boolean cbr, int minBits, int maxBits) throws IOException {
+                             boolean screen, boolean carplay, boolean cbr, int minBits, int maxBits, boolean films) throws IOException {
         this.codec = codec;
         this.rate = rate;
         this.targetBits = targetBits;
         this.screen = screen;
         this.carplay = carplay;
         this.cbr = cbr;
+        this.films = films;
+        waitUs = films ? 1_800_000 : 500_000;
         this.minBits = minBits;
         this.maxBits = maxBits;
         width = w;
@@ -222,18 +235,22 @@ final class VideoEncoderLink {
         pixels = new byte[w * h * 3 / 2];
     }
 
-    private void record(LocalSocket socket, DataInputStream in, DataOutputStream out) throws IOException {
+    private void record(LocalSocket socket, DataInputStream in, DataOutputStream out,
+                        AvcProtocol.EarlyLength early) throws IOException {
         // Admit only a codec that actually returns a frame without looking ahead.
         // The guest can still select its software encoder until it receives SPS/PPS.
         long startMs = SystemClock.elapsedRealtime();
         Arrays.fill(pixels, 0, width * height, (byte) 16);
         Arrays.fill(pixels, width * height, pixels.length, (byte) 128);
-        submit(0);
-        receive(0);
+        submit(0, films ? START_US : waitUs);
+        receive(0, films ? START_US : waitUs);
         MediaFormat output = codec.getOutputFormat();
         byte[][] sets = screen ? parameterSets(output.getByteBuffer("csd-0"), 32, 33, 34)
                 : AvcProtocol.encoderParameterSets(output.getByteBuffer("csd-0"), output.getByteBuffer("csd-1"));
-        for (byte[] set : sets) out.writeInt(set.length);
+        for (int i = 0; i < sets.length; i++) {
+            if (i == 0 && early != null) early.write(sets[i].length);
+            else out.writeInt(sets[i].length);
+        }
         for (byte[] set : sets) out.write(set);
         // CameraLink bounds the handshake. A paused session can be idle for longer.
         socket.setSoTimeout(0);
@@ -242,7 +259,8 @@ final class VideoEncoderLink {
                     + " @" + rate + "fps " + (targetBits / 1000) + "kbps "
                     + (cbr ? "CBR" : "default") + " BT709");
         } else {
-            Log.i(TAG, codec.getName() + " ready " + width + "x" + height + " @" + rate + "fps");
+            Log.i(TAG, codec.getName() + " ready " + width + "x" + height + " @" + rate + "fps in "
+                    + (SystemClock.elapsedRealtime() - startMs) + " ms");
         }
         // Let the next input reach MediaCodec while the previous frame is encoding.
         Thread writer = new Thread(() -> drain(socket, out, startMs), "video-encoder");
@@ -275,7 +293,7 @@ final class VideoEncoderLink {
                 synchronized (submittedPts) {
                     submittedPts.addLast(ptsUs);
                 }
-                submit(ptsUs);
+                submit(ptsUs, waitUs);
                 queued.release();
             }
         } finally {
@@ -299,7 +317,7 @@ final class VideoEncoderLink {
                     if (next == null) throw new IOException("Missing encoder timestamp");
                     ptsUs = next;
                 }
-                receive(ptsUs);
+                receive(ptsUs, waitUs);
                 ++frames;
                 totalBytes += info.size;
                 boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
@@ -327,8 +345,8 @@ final class VideoEncoderLink {
         }
     }
 
-    private void submit(long pts) throws IOException {
-        int index = codec.dequeueInputBuffer(500000);
+    private void submit(long pts, long waitUs) throws IOException {
+        int index = codec.dequeueInputBuffer(waitUs);
         if (index < 0) throw new IOException("Input stalled");
         ByteBuffer buffer = codec.getInputBuffer(index);
         if (stride == width && slice == height) {
@@ -342,9 +360,9 @@ final class VideoEncoderLink {
         codec.queueInputBuffer(index, 0, buffer.position(), pts, 0);
     }
 
-    private void receive(long pts) throws IOException {
+    private void receive(long pts, long waitUs) throws IOException {
         for (;;) {
-            int index = codec.dequeueOutputBuffer(info, 500000);
+            int index = codec.dequeueOutputBuffer(info, waitUs);
             if (index == MediaCodec.INFO_TRY_AGAIN_LATER) throw new IOException("Output stalled");
             if (index < 0) continue;
             try {

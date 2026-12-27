@@ -204,6 +204,15 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 			}
 			return nil, fmt.Errorf("%s has no D27 session presets", name)
 		}
+		if name == ultraWideCamera {
+			// The Apple ISP corrects this lens's distortion; Camera2's frames come corrected, and the
+			// provider's stream has no such output (as the iPad's front camera above).
+			for key := range device {
+				if strings.Contains(strings.ToLower(key), "geometricdistortioncorrection") {
+					delete(device, key)
+				}
+			}
+		}
 		format := fmt.Sprintf("%dx%d", lens.Width, lens.Height)
 		maxFPS := lensMaxFrameRate(lens.MaxFrameRate)
 		video := format

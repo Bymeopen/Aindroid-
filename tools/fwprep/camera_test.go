@@ -206,7 +206,8 @@ func TestCameraUltraWideWithoutPresets(t *testing.T) {
 		if presets {
 			multi["AVCaptureSessionPresets"] = map[string]any{"Common": map[string]any{}, "Photo": map[string]any{}, "High": map[string]any{}}
 		}
-		return map[string]any{"uniqueName": name, "MultiStream": multi}
+		return map[string]any{"uniqueName": name, "MultiStream": multi, "geometricDistortionCorrection": true,
+			"GeometricDistortionCorrectionExpandsImageDimensions": true, "hasFlash": true}
 	}
 	lens := cameraLens{Width: 4080, Height: 3060}
 	three := map[string]cameraLens{"Back Camera": lens, "Front Camera": lens, ultraWideCamera: lens}
@@ -230,7 +231,17 @@ func TestCameraUltraWideWithoutPresets(t *testing.T) {
 		t.Fatalf("%d devices, want 3", len(got))
 	}
 	for _, d := range got {
-		if d["uniqueName"] != "Back Ultra Wide Camera" {
+		// Only the ultra wide lens loses the Apple ISP's distortion correction, and nothing else.
+		wide := d["uniqueName"] == "Back Ultra Wide Camera"
+		for _, key := range []string{"geometricDistortionCorrection", "GeometricDistortionCorrectionExpandsImageDimensions"} {
+			if _, ok := d[key]; ok == wide {
+				t.Errorf("%v: %s present %v", d["uniqueName"], key, ok)
+			}
+		}
+		if d["hasFlash"] != true {
+			t.Errorf("%v lost another key", d["uniqueName"])
+		}
+		if !wide {
 			continue
 		}
 		presets := d["MultiStream"].(map[string]any)["AVCaptureSessionPresets"].(map[string]any)
