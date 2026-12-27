@@ -26,6 +26,15 @@ final class SharedFiles {
     }
 
     static ArrayList<Uri> files(Intent intent) {
+        try {
+            return sent(intent);
+        } catch (RuntimeException e) {  // an extra of a class that only the sender has
+            android.util.Log.w("iDroid", "shared files cannot be read", e);
+            return new ArrayList<>();
+        }
+    }
+
+    private static ArrayList<Uri> sent(Intent intent) {
         ArrayList<Uri> out = new ArrayList<>();
         String action = intent == null ? null : intent.getAction();
         if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {

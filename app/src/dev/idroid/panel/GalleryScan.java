@@ -95,7 +95,7 @@ final class GalleryScan {
             String is = f.length() + " " + f.lastModified();
             if (!is.equals(versions.put(name, is)) || f.length() == 0) continue;  // may still be written
             Long at = retry.get(name);
-            if (at != null && now < at) continue;
+            if (at != null && now < at && at - now <= RETRY_MS) continue;  // further ahead: the clock was set back
             if (BOXED.contains(extension(name)) && !whole(f) && now - f.lastModified() < QUIET_MS) continue;
             if (!sink.copy(f)) {
                 retry.put(name, now + RETRY_MS);

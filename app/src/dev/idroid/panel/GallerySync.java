@@ -83,6 +83,8 @@ final class GallerySync {
             return true;
         }
         long size = f.length(), time = f.lastModified(), began = SystemClock.elapsedRealtime();
+        String key = f.getPath() + " " + size + " " + time;
+        if (FirmwareBackup.published(context, copies(), key) != null) return true;
         if (f.getUsableSpace() < size + SPARE) {
             Log.w(TAG, "gallery: no room to copy " + f.getName());
             return false;
@@ -98,7 +100,7 @@ final class GallerySync {
             item = cr.insert(movie ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
             if (item == null) throw new IOException("no item");
-            copies().edit().putString(FirmwareBackup.UNFINISHED, item.toString()).commit();
+            FirmwareBackup.begun(copies(), key, item);
             long written = 0;
             try (InputStream in = GuestFile.open(new File(home, "root"), f); OutputStream out = cr.openOutputStream(item)) {
                 if (out == null) throw new IOException("no stream");

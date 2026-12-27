@@ -199,7 +199,7 @@ final class CameraLink implements Closeable {
     // Camera handler only. The preview's sensitivity, and how many single JPEGs the still reader has yet to give.
     private Integer lastIso, lastBoost;
     private int singlesOut;
-    private final java.util.HashSet<Long> burstTimes = new java.util.HashSet<>();  // the sensor's, of the last burst
+    private final java.util.HashSet<Long> burstTimes = new java.util.HashSet<>();  // the sensor's, of this session's bursts
     private Night night;  // the burst whose photos are coming, or null
     private boolean hurried;  // shutters pressed during a burst get single photos, or iOS would wait too long
     private Integer steadyLogged;  // the video stabilization the camera last reported
@@ -1489,6 +1489,10 @@ final class CameraLink implements Closeable {
                         if (image == null) return;
                         retries = errors = 0;
                         time = image.getTimestamp();
+                        if (burstTimes.contains(time) && !night.times.contains(time)) {  // of the burst before
+                            handler.post(() -> onImageAvailable(source));
+                            return;
+                        }
                         ByteBuffer buf = image.getPlanes()[0].getBuffer();
                         one = new byte[buf.remaining()];
                         buf.get(one);
@@ -1577,6 +1581,7 @@ final class CameraLink implements Closeable {
         int wanted = CameraNight.PHOTOS, got;
         long time;  // the sensor's, of the first: iOS knows a photo by it
         Runnable late;
+        final java.util.HashSet<Long> times = new java.util.HashSet<>();  // the sensor's, of its photos
         // The JPEG decoder's.
         CameraNight merge;
         byte[] first;
@@ -1625,15 +1630,23 @@ final class CameraLink implements Closeable {
         if (supportsMode(cameraInfo, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, CaptureRequest.EDGE_MODE_FAST))
             shot.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST);
         CameraCaptureSession activeSession = session;
-        burstTimes.clear();
         session.captureBurst(java.util.Collections.nCopies(made.wanted, shot.build()), new CameraCaptureSession.CaptureCallback() {
             @Override public void onCaptureStarted(CameraCaptureSession s, CaptureRequest req, long timestamp, long frameNumber) {
-                if (s == session) burstTimes.add(timestamp);
+                if (s != session) return;
+                burstTimes.add(timestamp);
+                made.times.add(timestamp);
+            }
+            @Override public void onCaptureBufferLost(CameraCaptureSession s, CaptureRequest req, Surface lost, long frameNumber) {
+                oneLess(s, frameNumber, "lost by the camera");
             }
             @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest req, CaptureFailure failure) {
-                if (night != made || s != activeSession) return;
+                oneLess(s, failure.getFrameNumber(), "failed, reason " + failure.getReason());
+            }
+            private final java.util.HashSet<Long> gone = new java.util.HashSet<>();
+            private void oneLess(CameraCaptureSession s, long frame, String why) {
+                if (night != made || s != activeSession || !gone.add(frame)) return;
                 made.wanted--;
-                Log.w("iDroidCamera", "night photo: one of the burst failed, reason " + failure.getReason());
+                Log.w("iDroidCamera", "night photo: one of the burst " + why);
                 if (made.got >= made.wanted) nightOver(made, true);
             }
         }, handler);
@@ -1722,6 +1735,7 @@ final class CameraLink implements Closeable {
         singlesOut = 0;
         burstTimes.clear();
         lastIso = lastBoost = null;
+        lastExposure = 0;
         Night n = night;
         if (n == null) return;
         if (n.got > 0) {
@@ -2053,8 +2067,16 @@ final class CameraLink implements Closeable {
                     if (finishFlash && s == session && s == activeSession)
                         finishFlashCapture(client);
                 }
+                @Override public void onCaptureBufferLost(CameraCaptureSession s, CaptureRequest req,
+                                                          Surface target, long frameNumber) {
+                    Log.w("iDroidCamera", "the camera lost a photo's buffer");
+                    noPhoto(s);
+                }
                 @Override public void onCaptureFailed(CameraCaptureSession s, CaptureRequest req,
                                                       CaptureFailure failure) {
+                    noPhoto(s);
+                }
+                private void noPhoto(CameraCaptureSession s) {
                     if (s != session || s != activeSession || current != client) return;
                     if (singlesOut > 0) singlesOut--;
                     if (previewFlashShot) {

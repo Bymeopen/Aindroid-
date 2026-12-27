@@ -52,6 +52,11 @@ final class FirmwareBackup {
             if (!src.isFile()) continue;
             String name = src.getName();
             if (done.getLong(name, -1) == src.length() && exists(c, done.getString("uri:" + name, null))) continue;
+            String there = published(c, done, key(src));
+            if (there != null) {
+                done.edit().putLong(name, src.length()).putString("uri:" + name, there).apply();
+                continue;
+            }
             long free = c.getFilesDir().getUsableSpace();
             if (!SpaceCheck.fits(free, src.length(), Setup.storageNeededLocal(c))) {
                 Log.w(TAG, "firmware backup: skipped " + name + ", free space would fall below what the install needs");
@@ -97,17 +102,19 @@ final class FirmwareBackup {
         Device device = Device.current(c);
         ContentResolver files = c.getContentResolver();
         java.util.Map<String, java.util.List<Uri>> found = new java.util.HashMap<>();
-        java.util.Map<Uri, Long> sizes = new java.util.HashMap<>();
+        java.util.Map<Uri, Long> sizes = new java.util.HashMap<>(), times = new java.util.HashMap<>();
         try (android.database.Cursor q = files.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree,
                 android.provider.DocumentsContract.getTreeDocumentId(tree)), new String[] {
                 android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                android.provider.DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+                android.provider.DocumentsContract.Document.COLUMN_SIZE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
             while (q != null && q.moveToNext()) {
                 Uri u = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, q.getString(0));
                 // A second copy of a name is stored as "name (1).ext".
                 found.computeIfAbsent(q.getString(1).replaceFirst(" \\(\\d+\\)", ""), k -> new java.util.ArrayList<>()).add(u);
                 sizes.put(u, q.getLong(2));
+                times.put(u, q.getColumnCount() > 3 ? q.getLong(3) : 0);
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "firmware restore: cannot list the folder", e);
@@ -126,7 +133,7 @@ final class FirmwareBackup {
             long size = diskSize(to.getName(), device.sizes[i]);
             Uri from = null;
             for (Uri u : found.getOrDefault(to.getName(), java.util.Collections.emptyList()))
-                if (sizes.get(u) == size && !damaged.contains(u.toString())) from = u;
+                if (sizes.get(u) == size && !damaged.contains(times.get(u) + " " + u)) from = u;
             if (from == null) continue;
             File dir = to.getParentFile(), part = new File(to.getPath() + ".restore");
             if (!dir.isDirectory() && !dir.mkdirs()) break;
@@ -177,6 +184,25 @@ final class FirmwareBackup {
         of.edit().remove(UNFINISHED).apply();
     }
 
+    private static String key(File src) { return src.getPath() + " " + src.length() + " " + src.lastModified(); }
+
+    /** The copy `item` of the file `key` stands for (its name, size and time) is under way. */
+    static void begun(SharedPreferences of, String key, Uri item) {
+        of.edit().putString(UNFINISHED, item.toString()).putString("last", item.toString()).putString("last of", key).commit();
+    }
+
+    /** The last copy made, when it is a complete one of this file: the process was ended before it could be noted as done. */
+    static String published(Context c, SharedPreferences of, String key) {
+        String last = of.getString("last", null);
+        if (last == null || !key.equals(of.getString("last of", null))) return null;
+        try (android.database.Cursor q = c.getContentResolver().query(Uri.parse(last),
+                new String[] {MediaStore.MediaColumns.IS_PENDING}, null, null, null)) {
+            return q != null && q.moveToFirst() && q.getInt(0) == 0 ? last : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     /** Hidden from other apps until complete (IS_PENDING); a copy that fails or is stopped is removed again. */
     private static String copyOne(Context c, File src, String name, BooleanSupplier stop) {
         ContentResolver files = c.getContentResolver();
@@ -190,7 +216,7 @@ final class FirmwareBackup {
             v.put(MediaStore.MediaColumns.IS_PENDING, 1);
             made = files.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (made == null) return null;
-            c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE).edit().putString(UNFINISHED, made.toString()).commit();
+            begun(c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE), key(src), made);
             try (OutputStream out = files.openOutputStream(made); InputStream in = new FileInputStream(src)) {
                 if (out == null) return null;
                 byte[] buf = new byte[1 << 20];
@@ -222,7 +248,8 @@ final class FirmwareBackup {
 
     /**
      * The install found this member damaged: its copy in Download is no good either, and a new one is made. A copy of the
-     * app's own is removed; one that came from the user's folder stays theirs, but is not restored again.
+     * app's own is removed; one that came from the user's folder stays theirs, but is not restored again
+     * until the file there is another one.
      */
     static void forget(Context c, String member) {
         String name = member.substring(member.lastIndexOf('/') + 1);
@@ -237,10 +264,20 @@ final class FirmwareBackup {
             }
         } else if (uri != null) {
             java.util.Set<String> damaged = new java.util.HashSet<>(done.getStringSet(DAMAGED, java.util.Collections.emptySet()));
-            damaged.add(uri);
+            damaged.add(changed(c, Uri.parse(uri)) + " " + uri);
             to.putStringSet(DAMAGED, damaged);
         }
         to.apply();
+    }
+
+    /** When the document was last changed; 0 where that is not told. */
+    private static long changed(Context c, Uri document) {
+        try (android.database.Cursor q = c.getContentResolver().query(document, new String[] {
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
+            return q != null && q.moveToFirst() ? q.getLong(0) : 0;
+        } catch (RuntimeException e) {
+            return 0;
+        }
     }
 
     /** Whether the copy made before is still there: the user may have deleted it. */
