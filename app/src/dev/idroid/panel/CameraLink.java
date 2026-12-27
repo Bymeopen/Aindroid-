@@ -889,8 +889,9 @@ final class CameraLink implements Closeable {
         Rect sensor = info.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
         if (sensor == null || sensor.isEmpty()) return;
         boolean swap = copyRotation == 90 || copyRotation == 270;
+        // The guest's crop is in pixels of what it gets; the reader's pictures can be larger (openPreview).
         CameraMetering box = new CameraMetering(sensor.width(), sensor.height(),
-                swap ? reader.getHeight() : reader.getWidth(), swap ? reader.getWidth() : reader.getHeight(),
+                swap ? shown.getHeight() : shown.getWidth(), swap ? shown.getWidth() : shown.getHeight(),
                 client.point.cropWidth, client.point.cropHeight, client.rotation, client.point.command);
         int left = box.left, top = box.top;
         if (gyroSteady() && recordings > 0) {  // what is shown is the middle of what the camera sees
