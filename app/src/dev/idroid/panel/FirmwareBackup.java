@@ -36,8 +36,10 @@ final class FirmwareBackup {
 
     /** Copies every downloaded member not yet backed up (same name and size). Never throws; returns how many. */
     static int run(Context c, BooleanSupplier stop) {
-        if (android.os.Build.VERSION.SDK_INT < 29 || !enabled(c)) return 0;  // MediaStore.Downloads: Android 10
+        if (android.os.Build.VERSION.SDK_INT < 29) return 0;  // MediaStore.Downloads: Android 10
         SharedPreferences done = c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE);
+        discardUnfinished(c, done);
+        if (!enabled(c)) return 0;
         Device device = Device.current(c);
         int copied = 0;
         for (String member : device.members) {
@@ -150,6 +152,24 @@ final class FirmwareBackup {
         return there;
     }
 
+    static final String UNFINISHED = "unfinished";
+
+    /**
+     * Removes the copy under way when the app's process was ended: gigabytes no app shows, which Android itself would keep
+     * for a week. Only while it is still pending: a complete one stays.
+     */
+    static void discardUnfinished(Context c, SharedPreferences of) {
+        String left = of.getString(UNFINISHED, null);
+        if (left == null) return;
+        try {
+            if (c.getContentResolver().delete(Uri.parse(left), MediaStore.MediaColumns.IS_PENDING + " = 1", null) > 0)
+                Log.i(TAG, "removed an unfinished copy of an earlier run");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot remove an unfinished copy", e);
+        }
+        of.edit().remove(UNFINISHED).apply();
+    }
+
     /** Hidden from other apps until complete (IS_PENDING); a copy that fails or is stopped is removed again. */
     private static String copyOne(Context c, File src, String name, BooleanSupplier stop) {
         ContentResolver files = c.getContentResolver();
@@ -163,6 +183,7 @@ final class FirmwareBackup {
             v.put(MediaStore.MediaColumns.IS_PENDING, 1);
             made = files.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (made == null) return null;
+            c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE).edit().putString(UNFINISHED, made.toString()).commit();
             try (OutputStream out = files.openOutputStream(made); InputStream in = new FileInputStream(src)) {
                 if (out == null) return null;
                 byte[] buf = new byte[1 << 20];
@@ -173,7 +194,7 @@ final class FirmwareBackup {
             }
             ContentValues finished = new ContentValues();
             finished.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            files.update(made, finished, null, null);
+            if (files.update(made, finished, null, null) != 1) throw new IOException("not published");
             complete = true;
             return made.toString();
         } catch (IOException | RuntimeException e) {
