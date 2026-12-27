@@ -892,6 +892,7 @@ public final class SettingsActivity extends Activity {
         else if (titleRes == R.string.settings_camera) summaryRes = R.string.settings_camera_detail;
         else if (titleRes == R.string.camera_wide) summaryRes = R.string.camera_wide_detail;
         else if (titleRes == R.string.camera_gyro) summaryRes = R.string.camera_gyro_detail;
+        else if (titleRes == R.string.camera_night_merge) summaryRes = R.string.camera_night_merge_detail;
         else if (titleRes == R.string.firmware_backup) summaryRes = R.string.firmware_backup_detail;
         else if (titleRes == R.string.gallery_sync) summaryRes = R.string.gallery_sync_detail;
         else if (titleRes == R.string.applog_title) summaryRes = R.string.applog_detail;
@@ -1302,6 +1303,9 @@ public final class SettingsActivity extends Activity {
                 }
                 indexSetting(R.string.camera_gyro,
                         "camera video gyro stabilization shake steady stabil goyang", Page.HARDWARE,
+                        R.drawable.ic_ui_home_hardware, blue);
+                indexSetting(R.string.camera_night_merge,
+                        "camera photo night dark noise merge malam gelap bintik", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
                 indexSetting(R.string.mic_input,
                         "microphone audio input 麦克风 录音 语音", Page.HARDWARE,
@@ -1963,6 +1967,9 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(g, getString(R.string.camera_gyro), getString(R.string.camera_gyro_detail),
                     prefs.getBoolean(CameraSteady.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraSteady.ENABLED, checked).apply());
+            ui.switchRow(g, getString(R.string.camera_night_merge), getString(R.string.camera_night_merge_detail),
+                    prefs.getBoolean(CameraNight.ENABLED, true),
+                    (button, checked) -> prefs.edit().putBoolean(CameraNight.ENABLED, checked).apply());
             boolean optedIn = MicLink.optedIn(this);
             micEnabled = MicLink.enabled(this);
             ui.switchRow(g, getString(R.string.mic_input),

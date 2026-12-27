@@ -477,4 +477,6 @@
     <string name="about_patch">Patch keamanan Android</string>
     <string name="camera_gyro">Stabilisasi video dengan giroskop</string>
     <string name="camera_gyro_detail">Menstabilkan rekaman dengan giroskop ponsel; tepi gambar terpotong selama merekam. Berlaku saat kamera dibuka lagi.</string>
+    <string name="camera_night_merge">Gabungkan foto di tempat gelap</string>
+    <string name="camera_night_merge_detail">Di cahaya redup, satu foto dibuat dari 4 jepretan beruntun agar bintik berkurang dan detail bertambah. Tahan ponsel sebentar setelah menekan rana. Langsung berlaku.</string>
 </resources>
