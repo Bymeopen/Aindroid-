@@ -14,8 +14,8 @@
     <string name="back">Back</string>
     <string name="retry">Check again</string>
 
-    <string name="welcome_title">Welcome to iDroid</string>
-    <string name="welcome_body">iDroid runs iOS, the operating system for iPhone, inside this app.</string>
+    <string name="welcome_title">Welcome to aiDroid</string>
+    <string name="welcome_body">aiDroid runs iOS, the operating system for iPhone, inside this app.</string>
     <string name="welcome_note">The firmware is downloaded from Apple\'s servers and prepared once; you can leave the app meanwhile. It is Apple\'s software: by downloading it you agree to use it under Apple\'s license.</string>
     <string name="welcome_start">Start</string>
     <string name="welcome_choose">Choose what to run. The others can be added later, in Settings.</string>
@@ -88,18 +88,18 @@
     <string name="phantom_adb_xiaomi">On Xiaomi, Redmi and POCO phones first turn on <b>USB debugging (Security settings)</b> in Developer options: without it the last command is refused.</string>
     <string name="phantom_adb_note">The app cannot read the limit ADB sets. A device restart may undo it; if iOS stops after a restart, run the commands again.</string>
     <string name="battery_item">Battery optimization</string>
-    <string name="battery_off">Off for iDroid</string>
+    <string name="battery_off">Off for aiDroid</string>
     <string name="battery_on">On: may cause stuttering, slow resumes, or restart iOS in the background</string>
     <string name="battery_allow">Allow running in the background</string>
     <string name="battery_warn_title">Battery optimization may cause lag</string>
-    <string name="battery_warn_body">Battery optimization is still on for iDroid. Android may throttle performance, cause severe stuttering when you switch back, freeze or restart iOS (losing open apps), or interrupt firmware downloads.</string>
+    <string name="battery_warn_body">Battery optimization is still on for aiDroid. Android may throttle performance, cause severe stuttering when you switch back, freeze or restart iOS (losing open apps), or interrupt firmware downloads.</string>
     <string name="battery_skip_confirm">Continue anyway</string>
     <string name="battery_dont_ask">Don\'t remind me</string>
     <string name="battery_settings_banner_detail">Tap to turn off battery optimization to avoid stuttering, slow resumes, or unexpected iOS restarts.</string>
-    <string name="vendor_hint">On some phones (Xiaomi, Huawei, OPPO, vivo…) also allow iDroid to auto-start and to run in the background in the system\'s app settings.</string>
+    <string name="vendor_hint">On some phones (Xiaomi, Huawei, OPPO, vivo…) also allow aiDroid to auto-start and to run in the background in the system\'s app settings.</string>
 
     <string name="firmware_title">iOS firmware</string>
-    <string name="firmware_body">%5$s %1$s (%2$s) for %3$s, from Apple\'s servers: %4$s to download, only the parts iDroid uses.</string>
+    <string name="firmware_body">%5$s %1$s (%2$s) for %3$s, from Apple\'s servers: %4$s to download, only the parts aiDroid uses.</string>
     <string name="firmware_installed">The firmware is installed.</string>
     <string name="firmware_metered">This is a metered connection (mobile data?). The download is %1$s.</string>
     <string name="firmware_download">Download</string>
@@ -142,8 +142,8 @@
 
 
     <string name="first_boot_title">The first start</string>
-    <string name="first_boot_body">The first start of iOS builds its app registry and Home Screen. That takes <b>about a minute</b>. Later starts are faster.\n\n• Keep iDroid open and the screen on. Do not swipe it away from the recent apps: that may interrupt setup.\n• Better plugged in: it works the processor hard.\n• Android\'s back gesture from the left edge is iOS\'s back. The volume keys are the iPhone\'s.</string>
-    <string name="first_boot_body_mac">The first start of macOS boots to LoginWindow and builds the desktop session. That takes <b>about a minute</b>. Later starts are faster.\n\n• Sign in at LoginWindow with account <b>darwin</b> and initial password <b>darwin</b>.\n• Touch works directly on the screen by default. Pull down (or tap) the small notch tab at the top-center to open the Mac bar and switch live between native touch and <b>Trackpad</b> mode (one finger moves the pointer, tap to click, hold half a second then slide to drag, two fingers to right-click or scroll).\n• Open the Android keyboard and Mac modifier keys from the top bar or the floating <b>⌨</b> button in the bottom-right corner (which can be hidden in Settings).\n• Keep iDroid open and the screen on. Better plugged in: it works the processor hard.</string>
+    <string name="first_boot_body">The first start of iOS builds its app registry and Home Screen. That takes <b>about a minute</b>. Later starts are faster.\n\n• Keep aiDroid open and the screen on. Do not swipe it away from the recent apps: that may interrupt setup.\n• Better plugged in: it works the processor hard.\n• Android\'s back gesture from the left edge is iOS\'s back. The volume keys are the iPhone\'s.</string>
+    <string name="first_boot_body_mac">The first start of macOS boots to LoginWindow and builds the desktop session. That takes <b>about a minute</b>. Later starts are faster.\n\n• Sign in at LoginWindow with account <b>darwin</b> and initial password <b>darwin</b>.\n• Touch works directly on the screen by default. Pull down (or tap) the small notch tab at the top-center to open the Mac bar and switch live between native touch and <b>Trackpad</b> mode (one finger moves the pointer, tap to click, hold half a second then slide to drag, two fingers to right-click or scroll).\n• Open the Android keyboard and Mac modifier keys from the top bar or the floating <b>⌨</b> button in the bottom-right corner (which can be hidden in Settings).\n• Keep aiDroid open and the screen on. Better plugged in: it works the processor hard.</string>
     <string name="first_boot_start">Start iOS</string>
     <string name="first_boot_no_firmware">The firmware is not installed yet.</string>
 
@@ -179,11 +179,11 @@
     <string name="share_failed">Cannot load iDroid Assistant</string>
     <string name="ipa_no_picker">No file picker available.</string>
     <string name="ipa_invalid_selection">Cannot read the selection. Choose a local IPA file.</string>
-    <string name="ipa_target">Install IPA with iDroid</string>
+    <string name="ipa_target">Install IPA with aiDroid</string>
     <string name="ipa_not_ipa">Select an IPA or TIPA file: %1$s</string>
     <string name="ipa_not_zip">%1$s is not an IPA file (not a ZIP archive).</string>
     <string name="ipa_no_payload">%1$s has no app in it (no Payload folder).</string>
-    <string name="ipa_no_ios">Set up iOS in iDroid first.</string>
+    <string name="ipa_no_ios">Set up iOS in aiDroid first.</string>
     <string name="ipa_storage_full">Storage filled up while unpacking the IPA. Free space and try again.</string>
     <string name="ipa_no_space">Not enough storage: %1$s needed, %2$s free.</string>
     <string name="ipa_phone_only">Apps are installed on the iPhone, iPad, or Apple TV: switch to one in Settings first.</string>
@@ -215,7 +215,7 @@
     <string name="settings_language">Language</string>
     <string name="settings_language_app">App language</string>
     <string name="settings_language_system">System default</string>
-    <string name="settings_language_note">The iDroid interface uses this language.</string>
+    <string name="settings_language_note">The aiDroid interface uses this language.</string>
     <string name="settings_language_guest">Guest system language</string>
     <string name="settings_language_guest_system">Follow Android</string>
     <string name="settings_language_guest_note">The guest system uses this language at the next boot.</string>
@@ -258,20 +258,20 @@
     <string name="settings_pin_screen_off">Android system gestures remain active at the top and bottom edges</string>
     <string name="location_access">Android location permission</string>
     <string name="location_allowed">Allowed. Each app also needs permission in the guest.</string>
-    <string name="location_denied">Off. To use your location in Maps, open Permissions → Location and allow access while using iDroid.</string>
+    <string name="location_denied">Off. To use your location in Maps, open Permissions → Location and allow access while using aiDroid.</string>
     <string name="settings_audio_effects">System audio effects</string>
     <string name="settings_audio_effects_on">Route guest audio through the normal mixer so the device can apply system effects (e.g. Dolby Atmos / spatial audio, if supported by your device and headphones), which may improve sound quality. Turn off if you notice haptic-sync issues.</string>
     <string name="settings_audio_effects_off">Low-latency path (default), keeps ringtone and vibration in sync</string>
     <string name="settings_background_audio">Play in the background</string>
-    <string name="settings_background_audio_detail">iOS keeps playing after you leave iDroid or lock the screen, with controls in the notification and on your headset.</string>
+    <string name="settings_background_audio_detail">iOS keeps playing after you leave aiDroid or lock the screen, with controls in the notification and on your headset.</string>
     <string name="media_play">Play</string>
     <string name="media_pause">Pause</string>
     <string name="media_next">Next</string>
     <string name="media_previous">Previous</string>
     <string name="settings_camera">iPhone camera</string>
     <string name="settings_camera_detail">Turn off to reduce memory and GPU use when you don’t need the camera. Takes effect the next time iOS starts.</string>
-    <string name="bluetooth_permission_off">To discover Bluetooth devices in iOS, allow Nearby devices in Android’s app permissions for iDroid, then turn Bluetooth back on in iOS.</string>
-    <string name="camera_permission_off">Allow camera access in iDroid’s Android app settings.</string>
+    <string name="bluetooth_permission_off">To discover Bluetooth devices in iOS, allow Nearby devices in Android’s app permissions for aiDroid, then turn Bluetooth back on in iOS.</string>
+    <string name="camera_permission_off">Allow camera access in aiDroid’s Android app settings.</string>
     <string name="camera_wide">Prefer ultra wide</string>
     <string name="camera_wide_detail">Use the widest view when the iPhone rear camera next opens. The zoom labels in iOS stay the same.</string>
     <string name="settings_pip">Picture-in-picture</string>
@@ -304,9 +304,9 @@
     <string name="settings_delete_system_failed">Not all of the system could be deleted.</string>
     <string name="settings_delete_system_installing">An app is being installed. Try again when it is done.</string>
     <string name="settings_shutdown_all">Shut down all instances</string>
-    <string name="settings_shutdown_all_detail">Stop every running iDroid system and close the app to free its memory</string>
+    <string name="settings_shutdown_all_detail">Stop every running aiDroid system and close the app to free its memory</string>
     <string name="settings_shutdown_all_confirm">Shut down all instances?</string>
-    <string name="settings_shutdown_all_confirm_detail">Every running iDroid system stops and the app closes. Installed apps and data stay.</string>
+    <string name="settings_shutdown_all_confirm_detail">Every running aiDroid system stops and the app closes. Installed apps and data stay.</string>
     <string name="settings_shutdown_all_action">Shut down</string>
     <string name="settings_mac_touch">macOS touch input</string>
     <string name="settings_mac_touchscreen">Native touchscreen</string>
@@ -317,7 +317,7 @@
     <string name="settings_mac_top_handle">Top shortcut pull-down handle</string>
     <string name="settings_mac_top_handle_detail">Show the pull-down shortcut bar handle at the top center of the menu bar. Hiding both this handle and the floating keyboard button requires re-enabling one in Settings to open the on-screen keyboard.</string>
     <string name="settings_mac_capture_keys">Send all keys to macOS</string>
-    <string name="settings_mac_capture_keys_on">While iDroid is in front, a physical keyboard belongs to macOS alone: Win/Command, Ctrl, Alt and their shortcuts (Command-Tab, Control-Space…) reach the Mac instead of Android.</string>
+    <string name="settings_mac_capture_keys_on">While aiDroid is in front, a physical keyboard belongs to macOS alone: Win/Command, Ctrl, Alt and their shortcuts (Command-Tab, Control-Space…) reach the Mac instead of Android.</string>
     <string name="settings_mac_capture_keys_needs_bridge">Needs the privileged bridge (Shizuku or Root) below. Until then Android keeps Win/Command, Alt-Tab, Ctrl-Space and other system shortcuts for itself.</string>
     <string name="settings_mac_capture_keys_off">Off: Android sees the keyboard first and keeps its system shortcuts. Turn on to give macOS Win/Command, Alt-Tab, Ctrl-Space and the rest through the privileged bridge below.</string>
     <string name="mac_bar_handle_desc">Open Mac controls bar</string>
@@ -358,11 +358,11 @@
     <string name="logs_collecting">Collecting the logs…</string>
     <string name="logs_failed">Could not collect the logs: %1$s</string>
     <string name="settings_licenses">Licenses</string>
-    <string name="about_body">iDroid runs the system of an iPhone, iOS, inside an Android app, directly on this device\'s processor.</string>
+    <string name="about_body">aiDroid runs the system of an iPhone, iOS, inside an Android app, directly on this device\'s processor.</string>
     <string name="about_site">Website</string>
     <string name="about_source">Source code</string>
     <string name="about_releases">All releases</string>
-    <string name="about_firmware">The iOS firmware is Apple\'s software, downloaded from Apple\'s servers and used under Apple\'s license; iDroid contains none of it. iDroid is not affiliated with Apple or Google.</string>
+    <string name="about_firmware">The iOS firmware is Apple\'s software, downloaded from Apple\'s servers and used under Apple\'s license; aiDroid contains none of it. aiDroid is not affiliated with Apple or Google.</string>
     <string name="about_trademark">The name iDroid and its picture are the project\'s: the license of the code grants no rights to them (TRADEMARKS.md in the source).</string>
     <string name="licenses_body">iDroid is free software: you can pass it on and change it under the GNU General Public License, version 3 or (at your option) any later version. It comes with no warranty.</string>
     <string name="licenses_gpl">GNU General Public License</string>
@@ -424,21 +424,21 @@
     <string name="settings_sileo_detail">Download and install Procursus CLI tools, dpkg/apt, and Sileo under /var/jb</string>
     <string name="settings_sileo_confirm">Enable Sileo?</string>
     <string name="settings_sileo_enable">Enable</string>
-    <string name="settings_sileo_warning">For educational use only. Sileo is off by default. Sileo and the Procursus bootstrap are not part of iDroid: enabling downloads them (about 23 MB) from their projects (github.com/Sileo and apt.procurs.us), under their own licenses, and the next boot installs them. Re-enabling uses the existing environment without restoring removed packages. Only install trusted packages. They can run scripts and modify guest files.\n\nTweak injection requires its separate opt-in switch and an installed injector. Turning Sileo off keeps installed packages and icons.</string>
+    <string name="settings_sileo_warning">For educational use only. Sileo is off by default. Sileo and the Procursus bootstrap are not part of aiDroid: enabling downloads them (about 23 MB) from their projects (github.com/Sileo and apt.procurs.us), under their own licenses, and the next boot installs them. Re-enabling uses the existing environment without restoring removed packages. Only install trusted packages. They can run scripts and modify guest files.\n\nTweak injection requires its separate opt-in switch and an installed injector. Turning Sileo off keeps installed packages and icons.</string>
     <string name="settings_sileo_downloading">Downloading Sileo and the Procursus bootstrap… %1$d%%</string>
     <string name="settings_sileo_download_failed">Could not download Sileo and the Procursus bootstrap. Sileo stays off.\n\n%1$s</string>
     <string name="settings_tweaks">Enable tweak injection</string>
     <string name="settings_tweaks_detail">Load installed tweaks into SpringBoard, guest apps and the system daemons they name on next boot</string>
     <string name="settings_tweaks_confirm">Enable tweak injection?</string>
     <string name="settings_tweaks_enable">Enable injection</string>
-    <string name="settings_tweaks_warning">Off by default. This setting takes effect on the next boot and only loads tweaks if a compatible injector and tweaks are installed. Tweaks run inside SpringBoard, guest apps and the system daemons they name. They can read or change guest data, cause crashes, or prevent the guest system from starting. Install only tweaks you trust and that support this iOS version.\n\nAfter repeated SpringBoard crashes, iDroid tries to start it without tweaks and shows a safe mode notice; this may not recover every failure. To recover, turn this switch off and restart the guest system, then remove the problem tweak in Sileo. Turning the switch off does not uninstall packages or undo their changes.</string>
+    <string name="settings_tweaks_warning">Off by default. This setting takes effect on the next boot and only loads tweaks if a compatible injector and tweaks are installed. Tweaks run inside SpringBoard, guest apps and the system daemons they name. They can read or change guest data, cause crashes, or prevent the guest system from starting. Install only tweaks you trust and that support this iOS version.\n\nAfter repeated SpringBoard crashes, aiDroid tries to start it without tweaks and shows a safe mode notice; this may not recover every failure. To recover, turn this switch off and restart the guest system, then remove the problem tweak in Sileo. Turning the switch off does not uninstall packages or undo their changes.</string>
     <string name="safemode_channel">Safe mode alerts</string>
     <string name="safemode_title">Booted in Safe Mode</string>
     <string name="safemode_body_culprit">SpringBoard crashed repeatedly with tweaks enabled, so tweaks were temporarily disabled.\n\nSuspected tweak: %1$s\n\nOpen Sileo to remove this tweak.</string>
     <string name="safemode_body_loaded">SpringBoard crashed repeatedly with tweaks enabled, so tweaks were temporarily disabled.\n\nLoaded tweaks: %1$s\n\nOpen Sileo to remove incompatible tweaks.</string>
     <string name="safemode_body_unknown">SpringBoard crashed repeatedly with tweaks enabled, so tweaks were temporarily disabled.\n\nOpen Sileo to remove recently installed tweaks.</string>
     <string name="settings_privilege">Privileged bridge (Shizuku / Root)</string>
-    <string name="settings_privilege_help">Optional backend for unthrottled Wi-Fi scanning and privileged Wi-Fi status queries via Shizuku or Direct Root. Standard Android SDK APIs remain active when turned off or unavailable. On a Mac, it lets iDroid hand the whole physical keyboard to macOS while in front.</string>
+    <string name="settings_privilege_help">Optional backend for unthrottled Wi-Fi scanning and privileged Wi-Fi status queries via Shizuku or Direct Root. Standard Android SDK APIs remain active when turned off or unavailable. On a Mac, it lets aiDroid hand the whole physical keyboard to macOS while in front.</string>
     <string name="settings_priv_mode_off">Off (standard Android SDK)</string>
     <string name="settings_priv_mode_auto">Auto (Shizuku or Direct Root)</string>
     <string name="settings_priv_mode_shizuku">Shizuku only</string>

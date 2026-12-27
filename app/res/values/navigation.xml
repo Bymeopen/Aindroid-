@@ -44,7 +44,7 @@
     <string name="companion_switch">Switching systems will turn off both iPhone and Apple Watch. Save your work on both devices first. A system without firmware will download it.</string>
     <string name="companion_restart">Restart iPhone and turn off Apple Watch? Save your work on both devices first.</string>
     <string name="companion_pip">Float</string>
-    <string name="companion_pip_failed">Picture-in-picture is unavailable. Check the Android permission for iDroid.</string>
+    <string name="companion_pip_failed">Picture-in-picture is unavailable. Check the Android permission for aiDroid.</string>
     <string name="companion_alarms">Sync new Apple Watch alarms</string>
     <string name="companion_alarms_detail">Restart both systems and open both alarm lists. While connected, new one-time alarms sync time, switches and deletions. Stopping one during the first minute can stop both. Snooze stays local. Both may still ring after a disconnect.</string>
 </resources>
