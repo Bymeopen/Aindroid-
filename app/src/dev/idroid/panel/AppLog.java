@@ -66,14 +66,38 @@ final class AppLog {
             // Every copy of a run's log is whole: the app's lines and the iOS side's, whichever file is sent.
             File[] earlier = sessions(dir);
             Uri[] copy = {null};  // the last part; made with the first batch, on that thread: the app's start does not wait for it
-            Batches shared = Build.VERSION.SDK_INT < 29 ? null : new Batches((part, fresh) -> {
-                if (fresh) {
-                    copy[0] = newDownload(app, DOWNLOAD_DIR, partName(f.getName(), part), "text/plain");
-                    if (copy[0] == null) throw new IOException("no new file in Download/" + DOWNLOAD_DIR);
-                }
-                return app.getContentResolver().openOutputStream(copy[0], "wa");
+            java.io.Writer own = writer(new FileOutputStream(f));
+            Batches shared = Build.VERSION.SDK_INT < 29 ? null : new Batches((part, at) -> {
+                if (at > 0) own.flush();  // it may have to give the copy its beginning again
+                return open(new Place() {
+                    @Override public long size() {
+                        return copy[0] == null ? -1 : sizeOf(app, copy[0]);
+                    }
+
+                    @Override public OutputStream add() throws IOException {
+                        if (at == 0) make();
+                        return app.getContentResolver().openOutputStream(copy[0], "wa");
+                    }
+
+                    @Override public OutputStream anew() throws IOException {
+                        android.util.Log.w("iDroid", "app log: the copy in Download lost its beginning, written again from the app's own");
+                        try {
+                            OutputStream o = app.getContentResolver().openOutputStream(copy[0], "wt");
+                            if (o != null) return o;
+                        } catch (IOException | RuntimeException gone) {
+                            // its entry is gone as well
+                        }
+                        make();
+                        return app.getContentResolver().openOutputStream(copy[0], "wt");
+                    }
+
+                    private void make() throws IOException {
+                        copy[0] = newDownload(app, DOWNLOAD_DIR, partName(f.getName(), part), "text/plain");
+                        if (copy[0] == null) throw new IOException("no new file in Download/" + DOWNLOAD_DIR);
+                    }
+                }, f, part * PART, at);
             });
-            Tee both = new Tee(writer(new FileOutputStream(f)), shared);
+            Tee both = new Tee(own, shared);
             both.write(header);
             both.flush();
             android.util.Log.i("iDroid", "app log: " + f.getName() + (shared != null ? ", copy in Download/" + DOWNLOAD_DIR : ""));
@@ -185,8 +209,8 @@ final class AppLog {
      * After a failure it takes no more, or a part would be missing in the middle: complete() goes on from the run's own file.
      */
     static final class Batches extends java.io.Writer {
-        /** fresh: the part has nothing yet, and its file is to be made. */
-        interface Opener { OutputStream open(int part, boolean fresh) throws IOException; }
+        /** at: the bytes the part has already; at none its file is to be made. */
+        interface Opener { OutputStream open(int part, long at) throws IOException; }
         private static final int MOST = 1 << 20;
         private final Opener opener;
         private final StringBuilder waiting = new StringBuilder();
@@ -219,7 +243,7 @@ final class AppLog {
             failed = true;
             for (int off = 0; off < all.length; ) {
                 int n = (int) Math.min(all.length - off, size - at % size);
-                try (OutputStream o = opener.open((int) (at / size), at % size == 0)) {
+                try (OutputStream o = opener.open((int) (at / size), at % size)) {
                     if (o == null) throw new IOException("not to be opened");
                     o.write(all, off, n);
                 } catch (RuntimeException e) {
@@ -229,6 +253,64 @@ final class AppLog {
                 at += n;
             }
             failed = false;
+        }
+    }
+
+    /** Where a part of the copy is. */
+    interface Place {
+        long size();  // -1: not there
+        OutputStream add() throws IOException;
+        OutputStream anew() throws IOException;
+    }
+
+    /**
+     * To write on where a part has `at` bytes. Android makes a file that was moved or deleted meanwhile again, empty, when it is
+     * opened to be added to: the log went on in it without its header and all that was before. It gets that back from the
+     * run's own file, where the part begins at `start`.
+     */
+    static OutputStream open(Place place, File own, long start, long at) throws IOException {
+        if (at == 0 || place.size() == at) return place.add();
+        OutputStream out = place.anew();
+        if (out == null) throw new IOException("not to be opened");
+        try {
+            if (copy(own, start, at, out) != at) throw new IOException("the app's own log is shorter than its copy was");
+        } catch (IOException e) {
+            out.close();
+            throw e;
+        }
+        return out;
+    }
+
+    /** Copies `length` bytes of a file from `start`, or as many as there are: how many. */
+    private static long copy(File from, long start, long length, OutputStream out) throws IOException {
+        long done = 0;
+        try (RandomAccessFile in = new RandomAccessFile(from, "r")) {
+            in.seek(start);
+            byte[] buf = new byte[64 << 10];
+            for (int n; done < length && (n = in.read(buf, 0, (int) Math.min(buf.length, length - done))) > 0; done += n) out.write(buf, 0, n);
+        }
+        return done;
+    }
+
+    /** Whether a copy begins as the run's own file does at `start`; one that lost its beginning does not. */
+    static boolean begins(java.io.InputStream copy, File own, long start) throws IOException {
+        byte[] a = new byte[4096];
+        int n = 0;
+        for (int r; n < a.length && (r = copy.read(a, n, a.length - n)) > 0; ) n += r;
+        byte[] b = new byte[n];
+        try (RandomAccessFile in = new RandomAccessFile(own, "r")) {
+            if (in.length() < start + n) return false;
+            in.seek(start);
+            in.readFully(b);
+        }
+        return Arrays.equals(Arrays.copyOf(a, n), b);
+    }
+
+    private static long sizeOf(Context c, Uri uri) {
+        try (android.os.ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(uri, "r")) {
+            return d == null ? -1 : d.getStatSize();
+        } catch (IOException | RuntimeException e) {
+            return -1;
         }
     }
 
@@ -262,13 +344,14 @@ final class AppLog {
                 android.util.Log.w("iDroid", "app log: the previous run's copy not completed", e);
             }
         }
+        String version = UpdateCheck.currentVersion(c);  // with each of these lines: a log is often seen from its middle
         long told = 0;
         boolean mend = false;
         while (true) {
             long time = android.os.SystemClock.elapsedRealtime();
             if (time - told > 30_000) {
                 told = time;
-                android.util.Log.i("iDroid", "load: " + PhoneLoad.now(c));
+                android.util.Log.i("iDroid", "load: " + PhoneLoad.now(c) + "; aiDroid " + version);
             }
             Batches b = batches;
             try {
@@ -316,26 +399,22 @@ final class AppLog {
             if (uri == null) uri = newDownload(c, DOWNLOAD_DIR, name, "text/plain");
             if (uri == null) return true;
             long have;
+            boolean whole;
             try (android.os.ParcelFileDescriptor d = c.getContentResolver().openFileDescriptor(uri, "r")) {
                 have = d == null ? -1 : d.getStatSize();
+                whole = have <= 0;
+                if (have > 0) try (java.io.InputStream in = new java.io.FileInputStream(d.getFileDescriptor())) { whole = begins(in, last, part * PART); }
             } catch (java.io.FileNotFoundException gone) {
                 // Listed, but the file is no longer there: deleted or moved outside the app. It is not made again.
                 android.util.Log.i("iDroid", "app log: " + name + " is no longer in Download, left as it is");
                 return false;
             }
             if (have < 0 || have > PART) return true;  // over: an earlier version's, in one file
-            if (have >= want) continue;
-            try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(last, "r"); OutputStream out = c.getContentResolver().openOutputStream(uri, "wa")) {
+            if (!whole) have = 0;  // its beginning is missing: written anew
+            if (whole && have >= want) continue;
+            try (OutputStream out = c.getContentResolver().openOutputStream(uri, whole ? "wa" : "wt")) {
                 if (out == null) return true;
-                in.seek(part * PART + have);
-                byte[] buf = new byte[64 << 10];
-                for (long left = want - have; left > 0; ) {
-                    int n = in.read(buf, 0, (int) Math.min(buf.length, left));
-                    if (n <= 0) break;
-                    out.write(buf, 0, n);
-                    left -= n;
-                    added += n;
-                }
+                added += copy(last, part * PART + have, want - have, out);
             }
             goesOn = true;  // the run ended inside this part
         }
