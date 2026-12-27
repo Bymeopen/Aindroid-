@@ -468,5 +468,5 @@
     <string name="about_device">Perangkat</string>
     <string name="about_patch">Patch keamanan Android</string>
     <string name="camera_gyro">Stabilisasi video giroskop</string>
-    <string name="camera_gyro_detail">Menstabilkan kamera dengan giroskop ponsel; tepi gambar terpotong. Berlaku saat kamera dibuka berikutnya.</string>
+    <string name="camera_gyro_detail">Menstabilkan rekaman dengan giroskop ponsel; tepi gambar terpotong selama merekam. Berlaku saat kamera dibuka berikutnya.</string>
 </resources>

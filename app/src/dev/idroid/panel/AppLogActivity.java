@@ -31,19 +31,21 @@ public final class AppLogActivity extends Activity {
     private File[] sessions;
     private File selected;
     private TextView text, info;
+    private ScrollView scroll;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(16 * getResources().getDisplayMetrics().density);
         root.setOnApplyWindowInsetsListener((v, ins) -> {
             if (android.os.Build.VERSION.SDK_INT < 30) {
-                v.setPadding(24 + ins.getSystemWindowInsetLeft(), 24 + ins.getSystemWindowInsetTop(),
-                        24 + ins.getSystemWindowInsetRight(), 24 + ins.getSystemWindowInsetBottom());
+                v.setPadding(pad + ins.getSystemWindowInsetLeft(), pad + ins.getSystemWindowInsetTop(),
+                        pad + ins.getSystemWindowInsetRight(), pad + ins.getSystemWindowInsetBottom());
             } else {
                 Insets i = ins.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                v.setPadding(24 + i.left, 24 + i.top, 24 + i.right, 24 + i.bottom);
+                v.setPadding(pad + i.left, pad + i.top, pad + i.right, pad + i.bottom);
             }
             return android.os.Build.VERSION.SDK_INT < 30 ? ins.consumeSystemWindowInsets() : WindowInsets.CONSUMED;
         });
@@ -57,15 +59,17 @@ public final class AppLogActivity extends Activity {
         row.addView(button(R.string.applog_save, v -> save()));
         row.addView(button(R.string.applog_sessions, v -> pick()));
         root.addView(row);
-        root.addView(button(R.string.applog_cam, v -> exportCamera()));
-        root.addView(button(R.string.applog_full, v -> exportFull()));
+        LinearLayout whole = new LinearLayout(this);  // the buttons share a row's width
+        whole.addView(button(R.string.applog_cam, v -> exportCamera()));
+        whole.addView(button(R.string.applog_full, v -> exportFull()));
+        root.addView(whole);
         text = new TextView(this);
         text.setTypeface(Typeface.MONOSPACE);
         text.setTextSize(11);
         text.setTextIsSelectable(true);
-        ScrollView sv = new ScrollView(this);
-        sv.addView(text);
-        root.addView(sv);
+        scroll = new ScrollView(this);
+        scroll.addView(text);
+        root.addView(scroll);
         setContentView(root);
         sessions = AppLog.sessions(AppLog.dir(this));
         load(AppLog.currentFile() != null ? AppLog.currentFile() : sessions.length > 0 ? sessions[0] : null);
@@ -89,6 +93,7 @@ public final class AppLogActivity extends Activity {
         }
         info.setText(getString(R.string.applog_info, f.getName(), f.length() / 1024));
         text.setText(AppLog.tail(f, SHOWN));
+        scroll.post(() -> scroll.scrollTo(0, text.getBottom()));  // the newest lines
     }
 
     private void copy() {

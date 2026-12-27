@@ -476,5 +476,5 @@
     <string name="about_device">Device</string>
     <string name="about_patch">Android security patch</string>
     <string name="camera_gyro">Gyroscope video stabilization</string>
-    <string name="camera_gyro_detail">Steadies the camera with the phone\'s gyroscope; the edges of the picture are given up. Takes effect when the camera is next opened.</string>
+    <string name="camera_gyro_detail">Steadies recordings with the phone\'s gyroscope; the edges of the picture are given up while recording. Takes effect when the camera is next opened.</string>
 </resources>

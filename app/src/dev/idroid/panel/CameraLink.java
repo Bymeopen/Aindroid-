@@ -294,14 +294,14 @@ final class CameraLink implements Closeable {
                     if (mode != VideoEncoderLink.MODE_CARPLAY_AVC && current != null && current.peerPid == peerPid) {
                         films = true;
                         recordings++;
-                        if (steady != null) steady.calm(false);
+                        if (recordings == 1) recordingChanged(true);
                     }
                 }
                 try { VideoEncoderLink.serve(socket, mode, cameraRate); }
                 finally {
                     synchronized (this) {
                         encoders.remove(socket);
-                        if (films && --recordings == 0 && steady != null) steady.calm(true);
+                        if (films && --recordings == 0) recordingChanged(false);
                     }
                 }
                 return;
@@ -1108,7 +1108,7 @@ final class CameraLink implements Closeable {
         if (supportsMode(cameraInfo, CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,
                 CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
             // Not under the gyroscope's, which cannot see the lens move. A photo has it either way.
-            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, gyroSteady() && template != CameraDevice.TEMPLATE_STILL_CAPTURE
+            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, gyroSteady() && recordings > 0 && template != CameraDevice.TEMPLATE_STILL_CAPTURE
                     ? CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF : CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
         // The phone's own video stabilization, beside the lens's: of the whole stream where it has
         // that (Android 13: preview and film alike), else the older mode.
@@ -1204,6 +1204,20 @@ final class CameraLink implements Closeable {
     }
 
     private boolean gyroSteady() { return steady != null && !CameraSteady.refused; }
+
+    /** The gyroscope steadies a recording, the lens itself everything else. */
+    private void recordingChanged(boolean films) {
+        CameraSteady s = steady;
+        if (s != null) s.calm(!films);
+        handler.post(() -> {
+            Client client = current;
+            Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")
+                    + (targetFpsRange == null ? "" : ", fps " + targetFpsRange) + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", gyro " + gyroSteady());
+            if (client == null || session == null || reader == null || !gyroSteady()) return;
+            try { repeatPreview(client, false); }
+            catch (CameraAccessException | RuntimeException e) { Log.w("iDroidCamera", "lens stabilization not changed", e); }
+        });
+    }
 
     /** The gyroscope does not match the picture: the camera's own stabilization instead. */
     private void gyroRefused() {
@@ -1511,11 +1525,13 @@ final class CameraLink implements Closeable {
                     header.putLong(1, image.getTimestamp());
                     Image.Plane[] planes = image.getPlanes();
                     Image.Plane y = planes[0], u = planes[1], v = planes[2];
-                    yuv.copy(steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0,
+                    // Straight from the camera's planes where they are laid out for it: one copy of a large picture less.
+                    Boolean drawn = steadier == null ? null : steadier.frame(planes, frame, payload, image.getTimestamp());
+                    if (drawn == null) yuv.copy(steadier == null ? frame : steadier.scratch(), steadier == null ? payload : 0,
                             y.getBuffer(), y.getRowStride(), y.getPixelStride(),
                             u.getBuffer(), u.getRowStride(), u.getPixelStride(),
                             v.getBuffer(), v.getRowStride(), v.getPixelStride());
-                    if (steadier != null && !steadier.frame(frame, payload, image.getTimestamp())) handler.post(CameraLink.this::gyroRefused);
+                    if (steadier != null && !(drawn != null ? drawn : steadier.frame(frame, payload, image.getTimestamp()))) handler.post(CameraLink.this::gyroRefused);
                     if (tag == 0) {
                         frame[0] = (byte) (shotAtAcquisition ? 1 : 0);
                     }
