@@ -824,12 +824,12 @@ public final class SetupActivity extends Activity {
             button(body, getString(R.string.local_open), v -> {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
                 pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivityForResult(pick, 42);
+                pick(pick, 42);
             });
             text(body, getString(R.string.local_hint), 14, GREY);
         }
         if (!DownloadService.running() && !FirmwareDownload.downloaded(this) && Setup.storageOk(this)) {
-            button(body, getString(R.string.firmware_restore), v -> startActivityForResult(
+            button(body, getString(R.string.firmware_restore), v -> pick(
                     new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 43));
             text(body, getString(R.string.firmware_restore_hint), 14, GREY);
         }
@@ -908,6 +908,15 @@ public final class SetupActivity extends Activity {
                     render();
                 })
                 .show());
+    }
+
+    /** A phone can have its file picker turned off. */
+    private void pick(Intent picker, int request) {
+        try {
+            startActivityForResult(picker, request);
+        } catch (android.content.ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, R.string.ipa_no_picker, android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
