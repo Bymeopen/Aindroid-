@@ -185,6 +185,10 @@ final class CameraLink implements Closeable {
     private static volatile boolean sourceRefused;
     /** Encoder sessions of the camera's own process: a recording is running while there is one. */
     private volatile int recordings;
+    // Camera handler only. The recording needs the camera held at 30 fps; and how many dark frames in a row it had.
+    private boolean filmHeld;
+    private int darkFrames;
+    private long lastExposure;
     private Integer steadyLogged;  // the video stabilization the camera last reported
     private final CameraCaptureSession.CaptureCallback previewCallback = new CameraCaptureSession.CaptureCallback() {
         @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req, TotalCaptureResult result) {
@@ -197,6 +201,8 @@ final class CameraLink implements Closeable {
             if (mode != null && !mode.equals(steadyLogged))
                 Log.i("iDroidCamera", "video stabilization now " + (steadyLogged = mode) + " (0 off, 1 on, 2 whole stream)");
             if (s != session) return;
+            Long exposed = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+            if (exposed != null) filmExposed(exposed);
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
             if (af != null) {
                 lastAfState = af;
@@ -1038,9 +1044,27 @@ final class CameraLink implements Closeable {
         return idx >= 0 ? ranges[idx] : null;
     }
 
-    /** The frame rates of a recording that did not ask for 60 fps, or null for the preview's. */
+    /** A room that gets dark during a recording: held at 30 fps from here to its end. */
+    private void filmExposed(long exposure) {
+        lastExposure = exposure;
+        darkFrames = recordings > 0 && CameraSelection.slowsFilm(exposure) ? darkFrames + 1 : 0;
+        if (darkFrames < 8 || filmHeld) return;
+        filmHeld = true;
+        Client client = activeClient;
+        android.util.Range<Integer> film = filmFpsRange();
+        if (film == null || client == null || session == null || reader == null || activeFlashCaptureMode != 0) return;
+        Log.i("iDroidCamera", "recording got dark (" + exposure / 1_000_000 + " ms), fps " + film);
+        try { repeatPreview(client, client.scanning); }
+        catch (CameraAccessException | RuntimeException e) { Log.w("iDroidCamera", "recording's frame rate not changed", e); }
+    }
+
+    /**
+     * The frame rates of a recording that did not ask for 60 fps, or null for the preview's. Only
+     * where it is too dark for those: a Xiaomi 17's camera gives no picture for 0.3 to 0.4 s when
+     * the range changes, at the start of every film.
+     */
     private android.util.Range<Integer> filmFpsRange() {
-        if (recordings == 0 || cameraInfo == null || targetFpsRange != null) return null;
+        if (recordings == 0 || !filmHeld || cameraInfo == null || targetFpsRange != null) return null;
         android.util.Range<Integer>[] ranges =
                 cameraInfo.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
         if (ranges == null) return null;
@@ -1231,9 +1255,11 @@ final class CameraLink implements Closeable {
             // Here, not on the encoder's thread: openPreview() could undo it in between. Refused, it would only cut the edges off.
             if (steady != null) steady.calm(recordings == 0 || CameraSteady.refused);
             Client client = current;
+            filmHeld = films && CameraSelection.slowsFilm(lastExposure);
+            darkFrames = 0;
             android.util.Range<Integer> film = filmFpsRange();
             Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")
-                    + (targetFpsRange != null ? ", fps " + targetFpsRange : film != null ? ", fps " + film : "") + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", gyro " + gyroSteady());
+                    + (targetFpsRange != null ? ", fps " + targetFpsRange : film != null ? ", fps " + film : "") + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", exposure " + lastExposure / 1_000_000 + " ms, gyro " + gyroSteady());
             // A flash being metered keeps its request; the preview's comes after it, as it is by then.
             if (client == null || session == null || reader == null || activeFlashCaptureMode != 0) return;
             try { repeatPreview(client, false); }

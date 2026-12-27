@@ -349,6 +349,13 @@ func TestCameraResolutionPresets(t *testing.T) {
 			want := m.AVCaptureDeviceFormats[m.AVCaptureSessionPresets["High"].DeviceFormat]
 			if lens.Width >= width && lens.Height >= width*9/16 {
 				want.Width, want.Height = width, width*9/16
+				if width == 3840 {
+					// Filmed as the 1080p it would be enlarged from; the 4K format itself stays.
+					want.Width, want.Height = 1920, 1080
+					if f := m.AVCaptureDeviceFormats["3840x2160"]; f.Width != 3840 || f.Height != 2160 {
+						t.Fatalf("%s lost its 4K format: %+v", sensor, f)
+					}
+				}
 			}
 			if got != want || got.CaptureStreamFormat != sensor {
 				t.Fatalf("%s %s = %+v, want %+v", sensor, key, got, want)

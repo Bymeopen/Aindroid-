@@ -149,4 +149,7 @@ final class CameraSelection<T> {
                     && (best < 0 || lowers[i] > lowers[best])) best = i;
         return best;
     }
+
+    /** Whether an exposure of so many ns leaves less than 24 pictures a second. */
+    static boolean slowsFilm(long exposure) { return exposure > 1_000_000_000L / 24; }
 }

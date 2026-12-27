@@ -105,6 +105,8 @@ public final class CameraSelectionTest {
         if (CameraSelection.selectFilmRangeIndex(new int[]{15, 24, 60}, new int[]{30, 24, 60}) != -1
                 || CameraSelection.selectFilmRangeIndex(null, null) != -1)
             throw new AssertionError("without a steady 30 fps range the preview's must stay");
+        if (CameraSelection.slowsFilm(20_000_000) || CameraSelection.slowsFilm(40_000_000) || !CameraSelection.slowsFilm(70_000_000))
+            throw new AssertionError("only an exposure that leaves less than 24 fps slows a film");
 
         // Distinct rear camera IDs with different FPS capabilities under Prefer Ultra Wide.
         if (!"wide-30".equals(CameraSelection.rearCapabilitySource(true, "back-60", "wide-30")))

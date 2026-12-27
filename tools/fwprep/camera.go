@@ -239,6 +239,13 @@ func configureCameraProfile(source []byte, lenses map[string]cameraLens, withMic
 					if strings.HasSuffix(p, key) && lens.Width >= w && lens.Height >= h {
 						f = key
 						formats[f] = map[string]any{"Width": w, "Height": h, "CaptureStreamFormat": format, "MaxFrameRateOverride": maxFPS}
+						if w == 3840 {
+							// The provider's stream is 1920x1440: a 4K film is that enlarged in software, with no
+							// more to see, at 8 to 12 pictures a second on a Snapdragon 8 Elite Gen 5. The format
+							// stays for those who look for one.
+							f = "1920x1080"
+							formats[f] = map[string]any{"Width": 1920, "Height": 1080, "CaptureStreamFormat": format, "MaxFrameRateOverride": maxFPS}
+						}
 						break
 					}
 				}
