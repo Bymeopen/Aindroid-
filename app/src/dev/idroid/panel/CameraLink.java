@@ -402,6 +402,7 @@ final class CameraLink implements Closeable {
                 } else if (command == CameraFlash.CMD_TARGET_FPS) {
                     int minFps = commands.readUnsignedByte(), maxFps = commands.readUnsignedByte();
                     active.requestedFps = new FpsRequest(minFps, maxFps);
+                    Log.i("iDroidCamera", "iOS asks for " + minFps + " to " + maxFps + " fps");
                     handler.post(() -> applyTargetFps(active));
                 } else if (command >= 128) {
                     int width = commands.readUnsignedShort(), height = commands.readUnsignedShort();
@@ -1118,7 +1119,7 @@ final class CameraLink implements Closeable {
      * the range changes, at the start of every film.
      */
     private android.util.Range<Integer> filmFpsRange() {
-        if (recordings == 0 || !filmHeld || cameraInfo == null || targetFpsRange != null) return null;
+        if (!filmHeld || cameraInfo == null || targetFpsRange != null) return null;
         android.util.Range<Integer>[] ranges =
                 cameraInfo.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
         if (ranges == null) return null;
@@ -1273,6 +1274,7 @@ final class CameraLink implements Closeable {
     /** The preview stream's reader, larger than what the guest gets where it is steadied and the camera can. */
     private void openPreview(Client client, OutputStream out, Size preview) throws CameraAccessException {
         shown = preview;
+        filmHeld &= recordings > 0;
         if (steady != null) { steady.close(); steady = null; }
         Size source = preview;
         if (activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraSteady.ENABLED, true)) {
@@ -1311,7 +1313,8 @@ final class CameraLink implements Closeable {
             // Here, not on the encoder's thread: openPreview() could undo it in between. Refused, it would only cut the edges off.
             if (steady != null) steady.calm(recordings == 0 || CameraSteady.refused);
             Client client = current;
-            filmHeld = films && CameraSelection.slowsFilm(lastExposure);
+            // Kept after a recording, for the next one of this stream: iOS opens another for photos.
+            filmHeld |= films && CameraSelection.slowsFilm(lastExposure);
             darkFrames = 0;
             android.util.Range<Integer> film = filmFpsRange();
             Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")

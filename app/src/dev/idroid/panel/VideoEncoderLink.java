@@ -267,6 +267,10 @@ final class VideoEncoderLink {
         pixels = new byte[w * h * 3 / 2];
     }
 
+    // For the log: when iOS gave a frame over 60 ms after the one before, the longest such wait, and the codec's for a frame, in ms.
+    private volatile int holes;
+    private volatile long longest, slowest;
+
     private void record(LocalSocket socket, DataInputStream in, DataOutputStream out,
                         AvcProtocol.EarlyLength early) throws IOException {
         // Admit only a codec that actually returns a frame without looking ahead.
@@ -302,6 +306,7 @@ final class VideoEncoderLink {
             long lastPtsUs = 0;
             long lastFrameNs = 0;
             int request;
+            long came = 0;
             while ((request = in.read()) >= 0) {
                 int bits = screen ? in.readInt() : 0;  // a new rate, or 0 for the one it has
                 Bundle change = new Bundle();
@@ -311,6 +316,9 @@ final class VideoEncoderLink {
                             AvcProtocol.clampBitrate(bits, minBits, maxBits));
                 if (!change.isEmpty()) codec.setParameters(change);
                 in.readFully(pixels);
+                long now = SystemClock.elapsedRealtime();
+                if (came != 0 && now - came > 60) { holes++; longest = Math.max(longest, now - came); }
+                came = now;
                 long ptsUs;
                 if (carplay) {
                     long nowNs = System.nanoTime();
@@ -326,6 +334,7 @@ final class VideoEncoderLink {
                     submittedPts.addLast(ptsUs);
                 }
                 submit(ptsUs, waitUs);
+                slowest = Math.max(slowest, SystemClock.elapsedRealtime() - now);
                 queued.release();
             }
         } finally {
@@ -372,7 +381,8 @@ final class VideoEncoderLink {
                         + (elapsedMs / 1000L) + "s avgFps=" + avgFps
                         + " avgKbps=" + avgKbps + " idr=" + idrFrames + ")");
             } else {
-                Log.i(TAG, codec.getName() + " encoded " + frames + " frames");
+                Log.i(TAG, codec.getName() + " encoded " + frames + " frames, " + holes
+                        + " came late (up to " + longest + " ms), taken in " + slowest + " ms at most");
             }
         }
     }

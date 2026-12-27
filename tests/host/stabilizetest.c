@@ -278,8 +278,8 @@ static void lenses(int change) {
       rate(fed, w);
       stab_gyro(s, base + (int64_t)((fed + 0) * 1e9), w[0], w[1], w[2]);
     }
-    stab_zoom(s, F * 2.5, 1.2);
-    lens = 2.5;
+    lens = n < 40 ? 2.5 : n < 50 ? 2.5 + (n - 40) * 0.02 : 2.7;  // zooming while the lens changes
+    stab_zoom(s, F * lens, 1.2);
     aside[0] = change && n > 45 ? 9 : 0;
     aside[1] = !change ? 0 : n > 46 ? -22 : n > 45 ? -13 : 0;
     shoot(in, t, 0.01);

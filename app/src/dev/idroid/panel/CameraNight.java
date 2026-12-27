@@ -11,7 +11,7 @@ final class CameraNight {
     /** Photos in a burst. More of them took over three seconds on a Xiaomi 17. */
     static final int PHOTOS = 4;
     /** From the shutter on, ms: what is there by then is all that is waited for, and from when on nothing is merged. iOS lost a photo that took 4 s. */
-    static final int ENOUGH = 1500, NO_MERGE = 1800;
+    static final int ENOUGH = 1500, NO_MERGE = 2300;
     private final int size, limit;
     private int count;
     private long handle;

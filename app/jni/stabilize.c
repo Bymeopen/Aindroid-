@@ -41,9 +41,9 @@ struct Stab {
   // A camera of several lenses changes them while it zooms, and each looks a little elsewhere: the picture jumps, and no
   // gyroscope feels it. `mount` is how the lens in use points against the phone, found from the picture.
   Quat mount;
-  double base, usual, seen_f;  // focal length unzoomed, how far off the gyroscope a picture is anyway, that of `small[old]`
+  double usual, seen_f;  // how far off the gyroscope a picture is anyway, that of `small[old]`
   uint8_t* small[2];           // the last two pictures, every `less`th pixel
-  int less, sw, sh, small_ok, row;  // row: frames in a row that jumped
+  int less, sw, sh, small_ok, row, watch;  // row: frames in a row that jumped; watch: frames for which one may
   Fit fit[SHIFTS][2], recent[2];
   double gain[2];  // how far the picture moves for what the gyroscope tells
   float *cols, *rows, *old_cols, *old_rows;
@@ -94,7 +94,7 @@ Stab* stab_new(int w, int h, int ow, int oh, double focal, const double axes[9],
       !(focal > 0) || !(crop > 1)) return NULL;
   Stab* s = calloc(1, sizeof *s);
   if (!s) return NULL;
-  s->mount.w = 1; s->base = focal;
+  s->mount.w = 1;
   s->less = w / 320 > 1 ? w / 320 : 1; s->sw = w / s->less; s->sh = h / s->less;
   s->small[0] = malloc(2 * (size_t)s->sw * s->sh);
   if (!s->small[0]) { free(s); return NULL; }
@@ -641,7 +641,24 @@ static void shrink(Stab* s, const uint8_t* src, int row) {
   }
 }
 
-enum { FAR = 15, ACROSS = 72, DOWN = 54 };  // small pixels searched each way, and points compared
+enum { FAR = 20, ACROSS = 72, DOWN = 54 };  // small pixels searched each way, and points compared
+// How alike the small picture is to `was` when moved by (dx, dy): 1 is the same but for its brightness and contrast.
+static float alike(const Stab* s, float was[DOWN][ACROSS], const int* px, const int* py, int dx, int dy, int step) {
+  float a = 0, b = 0, c = 0, d = 0, e = 0;
+  int n = 0;
+  for (int j = 0; j < DOWN; j += step) {
+    const uint8_t* p = s->small[1] + (size_t)(py[j] + dy) * s->sw + dx;
+    for (int i = 0; i < ACROSS; i += step) {
+      float o = was[j][i], v = p[px[i]];
+      if (o < 0) continue;
+      a += v; b += v * v; c += v * o; d += o; e += o * o;
+      n++;
+    }
+  }
+  double x = b - (double)a * a / (n + 1e-9), y = e - (double)d * d / (n + 1e-9);
+  return x > 0 && y > 0 ? (float)((c - (double)a * d / n) / sqrt(x * y)) : 0;
+}
+
 // Whether the picture jumped from the previous one by more than the zoom and the turn from old to now explain: to where, in source pixels.
 static int jumped(Stab* s, Quat old, Quat now, double out[2]) {
   double k = s->f / s->seen_f, g[2];
@@ -663,30 +680,31 @@ static int jumped(Stab* s, Quat old, Quat now, double out[2]) {
   }
   double spread = sq - sum * sum / (n + 1e-9);
   if (n < ACROSS * DOWN / 3 || spread < 60.0 * n) return 0;  // nothing to hold on to
+  // The two lenses do not see the same brightness: only how alike the patterns are counts. First every second place by a
+  // quarter of the points, then all around the best of them.
   int bx = 0, by = 0;
   float best = -1;
-  // The two lenses do not see the same brightness: only how alike the patterns are counts.
-  for (int dy = -FAR; dy <= FAR; dy++) for (int dx = -FAR; dx <= FAR; dx++) {
-    float a = 0, b = 0, c = 0;
-    for (int j = 0; j < DOWN; j++) {
-      const uint8_t* p = s->small[1] + (size_t)(py[j] + dy) * s->sw + dx;
-      for (int i = 0; i < ACROSS; i++) {
-        if (was[j][i] < 0) continue;
-        float v = p[px[i]];
-        a += v; b += v * v; c += v * was[j][i];
-      }
-    }
-    double other = b - (double)a * a / n;
-    cost[dy + FAR][dx + FAR] = other > 0 ? (float)((c - a * sum / n) / sqrt(other * spread)) : 0;
-    if (cost[dy + FAR][dx + FAR] > best) { best = cost[dy + FAR][dx + FAR]; bx = dx; by = dy; }
+  for (int dy = -FAR; dy <= FAR; dy += 2) for (int dx = -FAR; dx <= FAR; dx += 2) {
+    float c = alike(s, was, px, py, dx, dy, 2);
+    if (c > best) { best = c; bx = dx; by = dy; }
   }
+  int mx = bx, my = by;
+  best = -1;
+  for (int dy = my - 2; dy <= my + 2; dy++) for (int dx = mx - 2; dx <= mx + 2; dx++) {
+    if (abs(dx) > FAR || abs(dy) > FAR) continue;
+    float c = cost[dy + FAR][dx + FAR] = alike(s, was, px, py, dx, dy, 1);
+    if (c > best) { best = c; bx = dx; by = dy; }
+  }
+  if (abs(bx - mx) == 2 || abs(by - my) == 2) return 0;  // no clear best
+  float still = alike(s, was, px, py, 0, 0, 1);
   if (abs(bx) == FAR || abs(by) == FAR) return 0;
   const float* m = &cost[by + FAR][bx + FAR];
   double cx = m[-1] - 2 * m[0] + m[1], up = cost[by + FAR - 1][bx + FAR], down = cost[by + FAR + 1][bx + FAR], cy = up - 2 * m[0] + down;
   out[0] = (bx + (cx < 0 ? 0.5 * (m[-1] - m[1]) / cx : 0)) * s->less;
   out[1] = (by + (cy < 0 ? 0.5 * (up - down) / cy : 0)) * s->less;
   double far = hypot(out[0], out[1]), usual = s->usual;
-  int jump = m[0] > 0.8 && 1 - cost[FAR][FAR] > 1.5 * (1 - m[0]) + 0.003 && far > s->w / 360.0 && far > 3 * usual;
+  int jump = m[0] > 0.8 && 1 - still > 1.5 * (1 - m[0]) + 0.003 && far > s->w / 360.0 && far > 3 * usual
+      && far > 0.35 * hypot(g[0], g[1]);  // of a fast turn the gyroscope tells the most, not all
   if (!jump && m[0] > 0.8) s->usual += 0.2 * (far - usual);
   // A change of lenses is over in three frames. What goes on is the phone moving sideways, or what it films.
   s->row = jump ? s->row + 1 : 0;
@@ -707,12 +725,15 @@ int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int6
   if (s->calm && enlarge(s, src, dst)) {
     s->last = 0;
     s->small_ok = 0;
+    s->watch = 30;  // the lens is let go when a recording starts, and falls to its middle
     return 0;
   }
-  // Only where a longer lens can be in use.
-  int zoomed = s->f > 1.8 * s->base && !s->off, compared = zoomed && s->small_ok;
-  if (zoomed) shrink(s, src->y, src->y_row);
-  s->small_ok = zoomed;
+  // The camera changes its lens while it zooms or soon after. At any other time what jumps is what is filmed.
+  if (s->small_ok && fabs(s->f / s->seen_f - 1) > 0.004) s->watch = 20;
+  int compared = s->watch > 0 && s->small_ok && !s->off;
+  if (s->watch > 0) s->watch--;
+  if (!s->off) shrink(s, src->y, src->y_row);
+  s->small_ok = !s->off;
   if (!s->off) profiles(s, src->y, src->y_row);
   int seen = !s->off && orientation(s, middle, &now);
   for (int r = 0; r < 3 && seen; r++) seen = orientation(s, first + skew * r / 2, &edge[r]);
