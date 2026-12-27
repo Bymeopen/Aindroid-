@@ -23,7 +23,7 @@ import java.util.Locale;
  * Not exported: the intent grants the files it names.
  */
 public final class AirDropProvider extends ContentProvider {
-    private static final String AUTHORITY = "dev.idroid.panel.airdrop";
+    private static final String AUTHORITY = "com.byme.aindroid.airdrop";
 
     static File dir(Context c) {
         return new File(c.getCacheDir(), "airdrop");

@@ -361,6 +361,7 @@ final class Ui {
                      CompoundButton.OnCheckedChangeListener changed) {
         Switch toggle = new Switch(a);
         toggle.setChecked(on);
+        toggle.setContentDescription(label);  // it has TalkBack's focus of its own, and would say only on or off
         toggle.setOnCheckedChangeListener(changed);
         controlRow(group, label, detail, toggle, v -> toggle.toggle());
         return toggle;

@@ -37,7 +37,7 @@ public final class AppLogActivity extends Activity {
 
     @Override
     protected void attachBaseContext(android.content.Context base) {
-        super.attachBaseContext(AppLanguage.wrap(base));
+        super.attachBaseContext(AppLanguage.wrap(ThemePrefs.wrap(base)));
     }
 
     @Override
@@ -63,9 +63,11 @@ public final class AppLogActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.addView(button(R.string.applog_refresh, v -> load(selected)));
+        row.addView(button(R.string.applog_sessions, v -> pick()));
+        root.addView(row);
+        row = new LinearLayout(this);  // two a row: four broke their words in a larger font
         row.addView(button(R.string.applog_copy, v -> copy()));
         row.addView(button(R.string.applog_save, v -> save()));
-        row.addView(button(R.string.applog_sessions, v -> pick()));
         root.addView(row);
         LinearLayout whole = new LinearLayout(this);  // the buttons share a row's width
         whole.addView(button(R.string.applog_cam, v -> exportCamera()));
@@ -80,7 +82,16 @@ public final class AppLogActivity extends Activity {
         root.addView(scroll);
         setContentView(root);
         sessions = AppLog.sessions(AppLog.dir(this));
-        load(AppLog.currentFile() != null ? AppLog.currentFile() : sessions.length > 0 ? sessions[0] : null);
+        File shown = AppLog.currentFile() != null ? AppLog.currentFile() : sessions.length > 0 ? sessions[0] : null;
+        String chosen = b == null ? null : b.getString("session");  // turned, or in another theme: the same run
+        for (File f : sessions) if (f.getName().equals(chosen)) shown = f;
+        load(shown);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (selected != null) out.putString("session", selected.getName());
     }
 
     private Button button(int label, android.view.View.OnClickListener l) {

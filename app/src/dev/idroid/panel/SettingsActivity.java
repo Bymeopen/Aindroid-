@@ -1265,7 +1265,7 @@ public final class SettingsActivity extends Activity {
             indexSetting(R.string.ipa_pick,
                     "ipa tipa install package 安装 应用 包", Page.APPS,
                     R.drawable.ic_ui_home_apps, green);
-            if (Build.VERSION.SDK_INT >= 29) {
+            if (Build.VERSION.SDK_INT >= 29 && current.ios()) {
                 indexSetting(R.string.gallery_sync,
                         "gallery photo video copy galeri foto", Page.APPS,
                         R.drawable.ic_ui_home_apps, green);
@@ -1936,7 +1936,7 @@ public final class SettingsActivity extends Activity {
             row(g, getString(R.string.folder_title), getString(R.string.folder_detail),
                     v -> AndroidFolder.choose(this, current));
         }
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
+        if (android.os.Build.VERSION.SDK_INT >= 29 && current.ios()) {  // GallerySync copies nothing of tvOS's
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             ui.switchRow(g, getString(R.string.gallery_sync), getString(R.string.gallery_sync_detail),
                     prefs.getBoolean(GallerySync.ENABLED, true),

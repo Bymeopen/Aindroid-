@@ -116,6 +116,32 @@ public final class RimTouchTest extends RimTouch {
         lift(0);
         expect("d0@77:300,50 u0 ", false);
 
+        // The left edge's strip, iOS's own: a swipe inwards comes in over the edge (back), whose
+        // first contact Android reports further in than the 2 mm ikernel takes for the edge.
+        begin(0, 90, 60, 1500, 0, 1500, 24, true);
+        if (move(0, 80, 1505)) throw new AssertionError("within the slop");
+        expect("", true);
+        if (!move(0, 120, 1510)) throw new AssertionError("past the slop");
+        expect("d0@90:0,1500 ", false);
+        // A scroll that begins there, or a movement outwards, is the content's.
+        begin(0, 91, 60, 1500, 0, 1500, 24, true);
+        if (!move(0, 70, 1400)) throw new AssertionError("past the slop");
+        expect("d0@91:60,1500 ", false);
+        begin(0, 92, 60, 1500, 0, 1500, 24, true);
+        if (!move(0, 20, 1500)) throw new AssertionError("past the slop");
+        expect("d0@92:60,1500 ", false);
+        // A tap and a press there: where the finger is.
+        begin(0, 93, 60, 1500, 0, 1500, 24, true);
+        lift(0);
+        expect("d0@93:60,1500 u0 ", false);
+        begin(0, 94, 60, 1500, 0, 1500, 24, true);
+        timeout();
+        expect("d0@94:60,1500 ", false);
+        // The right edge, where it is iOS's too.
+        begin(0, 95, 1160, 1500, 1220, 1500, 24, true);
+        if (!move(0, 1100, 1500)) throw new AssertionError("past the slop");
+        expect("d0@95:1220,1500 ", false);
+
         // A touch-down sent late says when the finger came down, which ikernel believes of
         // one up to 250 ms old (mach_time_of): the wait leaves the way to iOS 100 ms of that.
         if (HOLD_MS > 150) throw new AssertionError("a held finger's time would be too old: " + HOLD_MS);
