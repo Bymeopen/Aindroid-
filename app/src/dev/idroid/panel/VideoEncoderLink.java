@@ -57,6 +57,11 @@ final class VideoEncoderLink {
     }
 
     static void serve(LocalSocket socket, int mode, int cameraRate) throws IOException {
+        serve(socket, mode, cameraRate, false);
+    }
+
+    /** films: the frames are the camera's, in BT.601, also when they come as HEVC. */
+    static void serve(LocalSocket socket, int mode, int cameraRate, boolean films) throws IOException {
         if (Build.VERSION.SDK_INT < 29) return;
         boolean screen = (mode == MODE_SCREEN_HEVC);
         boolean carplay = (mode == MODE_CARPLAY_AVC);
@@ -110,7 +115,7 @@ final class VideoEncoderLink {
                     int candidateBits = AvcProtocol.clampBitrate(bits, cMin, cMax);
                     if (!allowClamp && candidateBits != bits) continue;
                     if (allowClamp && candidateBits == bits) continue;
-                    MediaFormat format = makeFormat(mime, w, h, rate, candidateBits, screen, carplay);
+                    MediaFormat format = makeFormat(mime, w, h, rate, candidateBits, screen, carplay, films);
                     if (!caps.isFormatSupported(format)) continue;
                     // Real-time screen streams (AirPlay HEVC and CarPlay AVC) use CBR when supported
                     // so rapid map pans or UI animations do not burst past the wireless link budget.
@@ -148,7 +153,7 @@ final class VideoEncoderLink {
     }
 
     private static MediaFormat makeFormat(String mime, int w, int h, int rate, int bits,
-                                          boolean screen, boolean carplay) {
+                                          boolean screen, boolean carplay, boolean films) {
         MediaFormat format = MediaFormat.createVideoFormat(mime, w, h);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT, NV12);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, rate);
@@ -159,7 +164,7 @@ final class VideoEncoderLink {
         format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
         format.setInteger(MediaFormat.KEY_LATENCY, 0);
         format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-        format.setInteger(MediaFormat.KEY_COLOR_STANDARD, (screen || carplay)
+        format.setInteger(MediaFormat.KEY_COLOR_STANDARD, (screen || carplay) && !films
                 ? MediaFormat.COLOR_STANDARD_BT709 : MediaFormat.COLOR_STANDARD_BT601_NTSC);
         format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
         format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);

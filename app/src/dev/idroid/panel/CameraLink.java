@@ -297,7 +297,7 @@ final class CameraLink implements Closeable {
                         if (recordings == 1) recordingChanged(true);
                     }
                 }
-                try { VideoEncoderLink.serve(socket, mode, cameraRate); }
+                try { VideoEncoderLink.serve(socket, mode, cameraRate, films); }
                 finally {
                     synchronized (this) {
                         encoders.remove(socket);
