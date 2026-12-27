@@ -120,6 +120,7 @@ void stab_zoom(Stab* s, double focal, double crop) {
 static const Sample* at(const Stab* s, int back) { return &s->ring[(s->head - 1 - back + RING) % RING]; }
 
 void stab_gyro(Stab* s, int64_t t, double x, double y, double z) {
+  if (!isfinite(x) || !isfinite(y) || !isfinite(z)) return;  // every orientation after it would be none
   Sample n = {t, {0}, {1, 0, 0, 0}};
   for (int i = 0; i < 3; i++) n.v[i] = s->axes[3 * i] * x + s->axes[3 * i + 1] * y + s->axes[3 * i + 2] * z;
   if (s->count) {

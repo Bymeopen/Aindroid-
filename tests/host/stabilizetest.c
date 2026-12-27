@@ -168,7 +168,7 @@ static void calm(void) {
 }
 
 // A fast pan at 30 frames a second that starts and stops within a third of one: the view may lag behind, but never
-// swings back.
+// swings back. One reading that is not a number must not spoil what comes after it.
 static void swing(void) {
   uint8_t *in = calloc(1, W * H * 3 / 2), *out = malloc(OW * OH * 3 / 2);
   Stab* s = stab_new(W, H, OW, OH, F, BACK, 1.2);
@@ -179,6 +179,7 @@ static void swing(void) {
     for (; fed < t + 0.05; fed += 0.005) {
       double up = fmin(1, fmax(0, (fed - 1) / 0.3)), down = fmin(1, fmax(0, (fed - 2.5) / 0.3));
       stab_gyro(s, base + (int64_t)(fed * 1e9), 2.5 * (up - down), 0, 0);
+      if (n == 10) stab_gyro(s, base + (int64_t)(fed * 1e9) + 1000000, NAN, 0, 0);
     }
     check(stab_frame(s, in, out, base + (int64_t)(t * 1e9), 0, 0) == 0, "steadied on a fast pan", n);
     stab_view(s, q);
