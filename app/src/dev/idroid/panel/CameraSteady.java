@@ -188,6 +188,8 @@ final class CameraSteady implements SensorEventListener {
     /** Without a recording the frames are not steadied and nearly the whole picture is shown, as a photo takes it:
      * steadying each one, on six threads, heats the phone until all of iOS is slow. */
     void calm(boolean calm) { this.calm = calm; }
+    /** Whether the edges are given up now, also when the gyroscope was refused meanwhile. */
+    boolean crops() { return !calm; }
     private volatile boolean calm;
     private int calmed;
     /** What the thread that draws was last set up for. */
