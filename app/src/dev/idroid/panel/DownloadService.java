@@ -264,7 +264,7 @@ public final class DownloadService extends Service {
                 .setContentTitle(Device.current(this).words(getString(cleaning || restoring ? R.string.firmware_title
                         : install || localRun ? R.string.notification_title_install : R.string.notification_title)))
                 .setContentText(text)
-                .setProgress(1000, permille, cleaning)
+                .setProgress(1000, permille, cleaning || restoring || !install && backingUp)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open);

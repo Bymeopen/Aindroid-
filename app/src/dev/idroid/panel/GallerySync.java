@@ -47,7 +47,12 @@ final class GallerySync {
         HandlerThread t = new HandlerThread("gallery-sync", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         t.start();
         instance = new GallerySync(c.getApplicationContext(), new Handler(t.getLooper()));
+        instance.handler.post(() -> FirmwareBackup.discardUnfinished(instance.context, instance.copies()));
         instance.handler.post(instance::look);
+    }
+
+    private android.content.SharedPreferences copies() {
+        return context.getSharedPreferences("gallery-sync", Context.MODE_PRIVATE);
     }
 
     private void look() {
@@ -94,6 +99,7 @@ final class GallerySync {
             item = cr.insert(movie ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                     : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
             if (item == null) throw new IOException("no item");
+            copies().edit().putString(FirmwareBackup.UNFINISHED, item.toString()).commit();
             long written = 0;
             try (InputStream in = new FileInputStream(f); OutputStream out = cr.openOutputStream(item)) {
                 if (out == null) throw new IOException("no stream");
