@@ -3,6 +3,7 @@
 package dev.idroid.panel;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +42,7 @@ final class GalleryScan {
     private final Map<String, String> versions = new HashMap<>();  // name: "size time" at the last look
     private final Map<String, Long> retry = new HashMap<>();
     private Set<String> done;  // null: no look yet
+    private String rested;  // the folders' times at a look that left nothing to wait for
 
     GalleryScan(File home) {
         dcim = new File(home, DCIM);
@@ -61,6 +63,7 @@ final class GalleryScan {
     /** The copying is off: once on again, it starts with what is new then. */
     void forget() {
         done = null;
+        rested = null;
         versions.clear();
         retry.clear();
         state.delete();
@@ -68,6 +71,9 @@ final class GalleryScan {
 
     /** One look; returns how many were copied. */
     int look(long now, Sink sink) throws IOException {
+        String folders = folders(now);
+        if (folders != null && folders.equals(rested)) return 0;  // thousands of names need no listing every few seconds
+        rested = null;
         List<String> names = list();
         if (names == null) return 0;
         if (done == null) {
@@ -104,8 +110,26 @@ final class GalleryScan {
         versions.keySet().retainAll(here);
         retry.keySet().retainAll(here);
         if (done.retainAll(here)) save(done);
+        if (versions.isEmpty() && retry.isEmpty()) rested = folders;
         return copied;
     }
+
+    /** The folders with the time each last got or lost a file; null: one did just now, which may hide the next. */
+    private String folders(long now) {
+        String[] folders = dcim.list();
+        if (folders == null) return null;
+        Arrays.sort(folders);
+        StringBuilder b = new StringBuilder();
+        for (String folder : folders) {
+            if (!numbered(folder)) continue;
+            long time = new File(dcim, folder).lastModified();
+            if (Math.abs(now - time) < 2000) return null;
+            b.append(folder).append(' ').append(time).append('\n');
+        }
+        return b.toString();
+    }
+
+    private static boolean numbered(String folder) { return folder.matches("\\d{3}[A-Z0-9_]{5}"); }
 
     /** "100APPLE/IMG_0001.JPG", in order; null: cannot be told now. No DCIM yet is an empty library. */
     private List<String> list() {
@@ -114,7 +138,7 @@ final class GalleryScan {
         if (folders == null) return null;
         List<String> names = new ArrayList<>();
         for (String folder : folders) {
-            if (!folder.matches("\\d{3}[A-Z0-9_]{5}")) continue;
+            if (!numbered(folder)) continue;
             String[] files = new File(dcim, folder).list();
             if (files == null) return null;
             for (String f : files) if (wanted(f) && f.indexOf('\n') < 0) names.add(folder + "/" + f);
@@ -125,7 +149,10 @@ final class GalleryScan {
 
     private void save(Set<String> names) throws IOException {
         File next = new File(state.getPath() + ".new");
-        Files.write(next.toPath(), new TreeSet<>(names), StandardCharsets.UTF_8);
+        try (FileOutputStream out = new FileOutputStream(next)) {
+            out.write((String.join("\n", new TreeSet<>(names)) + (names.isEmpty() ? "" : "\n")).getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();  // a list that a power cut left empty would have every photo copied again
+        }
         Files.move(next.toPath(), state.toPath(), StandardCopyOption.REPLACE_EXISTING);
     }
 
