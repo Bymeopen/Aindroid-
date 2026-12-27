@@ -82,7 +82,7 @@
             android:supportsPictureInPicture="true"
             android:process=":watch"
             android:exported="false"
-            android:taskAffinity="dev.idroid.panel.watch"
+            android:taskAffinity="com.byme.aindroid.watch"
             android:launchMode="singleTask"
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustNothing|stateHidden"
@@ -107,7 +107,7 @@
             android:screenOrientation="portrait" />
         <provider
             android:name=".WatchSettings"
-            android:authorities="dev.idroid.panel.watchsettings"
+            android:authorities="com.byme.aindroid.watchsettings"
             android:exported="false" />
         <!-- The logs' archives, to the app they are shared with (LogShare). -->
         <provider
@@ -118,7 +118,7 @@
         <!-- What iOS's AirDrop shares, to Quick Share (GuestAirDrop). -->
         <provider
             android:name=".AirDropProvider"
-            android:authorities="dev.idroid.panel.airdrop"
+            android:authorities="com.byme.aindroid.airdrop"
             android:exported="false"
             android:grantUriPermissions="true" />
         <provider
