@@ -14,7 +14,6 @@ import android.provider.MediaStore;
 import android.util.Log;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -95,7 +94,7 @@ final class GallerySync {
                     : MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
             if (item == null) throw new IOException("no item");
             long written = 0;
-            try (InputStream in = new FileInputStream(f); OutputStream out = cr.openOutputStream(item)) {
+            try (InputStream in = GuestFile.open(new File(home, "root"), f); OutputStream out = cr.openOutputStream(item)) {
                 if (out == null) throw new IOException("no stream");
                 byte[] buf = new byte[1 << 18];
                 for (int n; (n = in.read(buf)) > 0; written += n) out.write(buf, 0, n);

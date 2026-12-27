@@ -32,7 +32,7 @@ final class IosLogMirror {
     static final String STATE = "ios-log-offsets";
     private static final long PER_PASS = 4L << 20;
 
-    private final File home;
+    private final File home, root;
     private final Writer out;
     private final Map<String, Long> offsets = new HashMap<>();
     private final Map<String, Long> remembered = new HashMap<>();
@@ -44,6 +44,7 @@ final class IosLogMirror {
 
     IosLogMirror(File home, Writer out) {
         this.home = home;
+        root = new File(home, "root");
         this.out = out;
         restore();
     }
@@ -117,6 +118,9 @@ final class IosLogMirror {
 
     private void follow(File f) throws IOException {
         String key = f.getPath();
+        // Nothing of the app's own by a link: the copy goes to Download.
+        boolean guest = key.startsWith(root.getPath() + File.separator);
+        if (guest && !GuestFile.plain(root, f)) return;
         long len = f.length();
         Long known = offsets.get(key);
         String rel = relative(key);
@@ -143,6 +147,7 @@ final class IosLogMirror {
         try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
             r.seek(off);
             r.readFully(buf);
+            if (guest && !GuestFile.plain(root, f)) return;  // replaced while it was read
         } catch (IOException e) {
             return;  // gone or unreadable now; try again next pass
         }
