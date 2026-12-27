@@ -891,6 +891,10 @@ public final class SettingsActivity extends Activity {
         else if (titleRes == R.string.net_check) summaryRes = R.string.net_check_detail;
         else if (titleRes == R.string.settings_camera) summaryRes = R.string.settings_camera_detail;
         else if (titleRes == R.string.camera_wide) summaryRes = R.string.camera_wide_detail;
+        else if (titleRes == R.string.camera_gyro) summaryRes = R.string.camera_gyro_detail;
+        else if (titleRes == R.string.firmware_backup) summaryRes = R.string.firmware_backup_detail;
+        else if (titleRes == R.string.gallery_sync) summaryRes = R.string.gallery_sync_detail;
+        else if (titleRes == R.string.applog_title) summaryRes = R.string.applog_detail;
         else if (titleRes == R.string.settings_beta) summaryRes = R.string.settings_beta_detail;
         else if (titleRes == R.string.settings_performance) summaryRes = R.string.settings_performance_detail;
         else if (titleRes == R.string.settings_feedback) summaryRes = R.string.settings_feedback_detail;
@@ -1261,6 +1265,11 @@ public final class SettingsActivity extends Activity {
             indexSetting(R.string.ipa_pick,
                     "ipa tipa install package 安装 应用 包", Page.APPS,
                     R.drawable.ic_ui_home_apps, green);
+            if (Build.VERSION.SDK_INT >= 29) {
+                indexSetting(R.string.gallery_sync,
+                        "gallery photo video copy galeri foto", Page.APPS,
+                        R.drawable.ic_ui_home_apps, green);
+            }
             indexSetting(R.string.ipa_history,
                     "install history 安装记录 历史", Page.APPS,
                     R.drawable.ic_ui_home_apps, green);
@@ -1291,6 +1300,9 @@ public final class SettingsActivity extends Activity {
                             "wide angle lens ultrawide 广角 超广角 镜头", Page.HARDWARE,
                             R.drawable.ic_ui_home_hardware, blue);
                 }
+                indexSetting(R.string.camera_gyro,
+                        "camera video gyro stabilization shake steady stabil goyang", Page.HARDWARE,
+                        R.drawable.ic_ui_home_hardware, blue);
                 indexSetting(R.string.mic_input,
                         "microphone audio input 麦克风 录音 语音", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
@@ -1319,6 +1331,11 @@ public final class SettingsActivity extends Activity {
             if (Build.VERSION.SDK_INT >= 37) {
                 indexSetting(R.string.net_lan,
                         "local network permission lan 局域网 本地网络 权限", Page.HARDWARE,
+                        R.drawable.ic_ui_home_hardware, blue);
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                indexSetting(R.string.firmware_backup,
+                        "firmware backup copy download cadangan", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
             }
             indexSetting(R.string.battery_item,
@@ -1362,6 +1379,9 @@ public final class SettingsActivity extends Activity {
         indexSetting(R.string.settings_logs,
                 "logs share diagnostic kernel 日志 诊断 导出", Page.SUPPORT,
                 R.drawable.ic_ui_home_diagnostics, cyan);
+        indexSetting(R.string.applog_title,
+                "app log session copy save zip camera", Page.SUPPORT,
+                R.drawable.ic_ui_home_diagnostics, cyan);
         indexSetting(R.string.logs_text,
                 "text logs preview 文本 日志 预览", Page.SUPPORT,
                 R.drawable.ic_ui_home_diagnostics, cyan);
@@ -1386,12 +1406,14 @@ public final class SettingsActivity extends Activity {
         }
 
         // ABOUT
-        indexSetting(R.string.settings_update,
-                "update version release download ota 检查更新 版本 升级 下载", Page.ABOUT,
-                R.drawable.ic_ui_home_update, orange);
-        indexSetting(R.string.settings_beta,
-                "beta test pre release 测试版 预览版", Page.ABOUT,
-                R.drawable.ic_ui_home_update, orange);
+        if (UpdateCheck.ours(this)) {
+            indexSetting(R.string.settings_update,
+                    "update version release download ota 检查更新 版本 升级 下载", Page.ABOUT,
+                    R.drawable.ic_ui_home_update, orange);
+            indexSetting(R.string.settings_beta,
+                    "beta test pre release 测试版 预览版", Page.ABOUT,
+                    R.drawable.ic_ui_home_update, orange);
+        }
         indexSetting(R.string.about_site,
                 "website site web 网站 官网", Page.ABOUT,
                 R.drawable.ic_ui_home_update, orange);
@@ -1924,18 +1946,9 @@ public final class SettingsActivity extends Activity {
 
     private void hardware() {
         title.setText(R.string.settings_cat_hardware);
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            android.content.SharedPreferences panel = getSharedPreferences("panel", MODE_PRIVATE);
-            ui.switchRow(group(null), getString(R.string.firmware_backup), getString(R.string.firmware_backup_detail),
-                    panel.getBoolean(FirmwareBackup.ENABLED, true),
-                    (button, checked) -> panel.edit().putBoolean(FirmwareBackup.ENABLED, checked).apply());
-        }
         Device current = Device.current(this);
         android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
         LinearLayout g = current.ios() ? group(null) : null;
-        if (g != null) ui.switchRow(g, getString(R.string.camera_gyro), getString(R.string.camera_gyro_detail),
-                prefs.getBoolean(CameraSteady.ENABLED, true),
-                (button, checked) -> prefs.edit().putBoolean(CameraSteady.ENABLED, checked).apply());
         if (current == Device.PHONE) {
             ui.switchRow(g, getString(R.string.settings_camera), getString(R.string.settings_camera_detail),
                     prefs.getBoolean(CameraLink.ENABLED, true),
@@ -1944,6 +1957,9 @@ public final class SettingsActivity extends Activity {
                 ui.switchRow(g, getString(R.string.camera_wide), getString(R.string.camera_wide_detail),
                         prefs.getBoolean(CameraLink.PREFER_WIDE, false),
                         (button, checked) -> prefs.edit().putBoolean(CameraLink.PREFER_WIDE, checked).apply());
+            ui.switchRow(g, getString(R.string.camera_gyro), getString(R.string.camera_gyro_detail),
+                    prefs.getBoolean(CameraSteady.ENABLED, true),
+                    (button, checked) -> prefs.edit().putBoolean(CameraSteady.ENABLED, checked).apply());
             boolean optedIn = MicLink.optedIn(this);
             micEnabled = MicLink.enabled(this);
             ui.switchRow(g, getString(R.string.mic_input),
@@ -1996,6 +2012,11 @@ public final class SettingsActivity extends Activity {
         shownBattery = Setup.batteryUnrestricted(this);
         batteryDetail = ui.row(g, getString(R.string.battery_item), batteryDetailText(),
                 R.string.battery_help, v -> Setup.requestBatteryUnrestricted(this));
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            ui.switchRow(group(null), getString(R.string.firmware_backup), getString(R.string.firmware_backup_detail),
+                    prefs.getBoolean(FirmwareBackup.ENABLED, true),
+                    (button, checked) -> prefs.edit().putBoolean(FirmwareBackup.ENABLED, checked).apply());
+        }
     }
 
     private int batterySummary() {
@@ -3382,7 +3403,7 @@ public final class SettingsActivity extends Activity {
         ImageView icon = new ImageView(this);
         icon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
         head.addView(icon, new LinearLayout.LayoutParams(dp(88), dp(88)));
-        TextView name = label(head, "iDroid", 24, WHITE);
+        TextView name = label(head, getApplicationInfo().loadLabel(getPackageManager()).toString(), 24, WHITE);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setPadding(0, dp(10), 0, 0);
         name.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -3390,22 +3411,27 @@ public final class SettingsActivity extends Activity {
         body.addView(head);
 
         LinearLayout g = group(null);
-        updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
-        if (checking || updateFinished) applyUpdateResult(updateDetail);
-        ui.switchRow(g, getString(R.string.settings_beta), getString(R.string.settings_beta_detail), UpdateCheck.beta(this),
-                (button, checked) -> {
-                    UpdateCheck.setBeta(this, checked);
-                    if (checked) {
-                        button.post(this::checkUpdate);  // what turning it on is for
-                    } else {
-                        clearUpdateResult();
-                        if (updateDetail != null) {
-                            updateDetail.setText(getString(R.string.settings_version, version()));
-                            updateDetail.setTextColor(GREY);
+        if (UpdateCheck.ours(this)) {
+            updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
+            if (checking || updateFinished) applyUpdateResult(updateDetail);
+            ui.switchRow(g, getString(R.string.settings_beta), getString(R.string.settings_beta_detail), UpdateCheck.beta(this),
+                    (button, checked) -> {
+                        UpdateCheck.setBeta(this, checked);
+                        if (checked) {
+                            button.post(this::checkUpdate);  // what turning it on is for
+                        } else {
+                            clearUpdateResult();
+                            if (updateDetail != null) {
+                                updateDetail.setText(getString(R.string.settings_version, version()));
+                                updateDetail.setTextColor(GREY);
+                            }
                         }
-                    }
-                });
-        ui.footer(g, getString(R.string.settings_beta_note));
+                    });
+            ui.footer(g, getString(R.string.settings_beta_note));
+        } else {
+            row(g, getString(R.string.about_version), version(), null);
+            ui.footer(g, getString(R.string.about_fork));
+        }
         // The phone iOS runs on.
         g = group(null);
         row(g, getString(R.string.about_android),

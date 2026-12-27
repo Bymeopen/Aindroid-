@@ -464,6 +464,8 @@
     <string name="firmware_restoring">Memulihkan firmware…</string>
     <string name="firmware_restored">Dipulihkan: %1$d dari %2$d berkas. Yang kurang bisa diunduh.</string>
     <string name="firmware_backing_up">Mencadangkan firmware…</string>
+    <string name="about_version">Versi</string>
+    <string name="about_fork">aiDroid adalah aplikasi terpisah yang dibuat dari source iDroid. Versi barunya dipasang sendiri dari berkas APK; rilis iDroid tidak memperbaruinya.</string>
     <string name="about_android">Versi Android</string>
     <string name="about_device">Perangkat</string>
     <string name="about_patch">Patch keamanan Android</string>

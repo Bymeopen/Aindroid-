@@ -32,9 +32,17 @@ public final class AppLogActivity extends Activity {
     private File selected;
     private TextView text, info;
     private ScrollView scroll;
+    /** An export takes a while: a second tap must not start another. */
+    private static boolean working;
+
+    @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
+    }
 
     @Override
     protected void onCreate(Bundle b) {
+        if (ThemePrefs.monet(this)) setTheme(R.style.Theme_Idroid_Monet);
         super.onCreate(b);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -104,18 +112,21 @@ public final class AppLogActivity extends Activity {
     }
 
     private void save() {
-        if (selected == null) return;
+        if (selected == null || working) return;
+        working = true;
         File which = selected;
         Toast.makeText(this, R.string.applog_full_working, Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             boolean saved = AppLog.exportToDownloads(this, which);
-            runOnUiThread(() -> Toast.makeText(this, saved ? getString(R.string.applog_saved)
-                    : getString(R.string.applog_save_failed, ""), Toast.LENGTH_LONG).show());
+            done(saved ? getString(R.string.applog_saved)
+                    : getString(R.string.applog_save_failed, "Download/" + AppLog.DOWNLOAD_DIR));
         }, "applog-save").start();
     }
 
     /** A text report about the camera only, in Download/aindroid. */
     private void exportCamera() {
+        if (working) return;
+        working = true;
         Toast.makeText(this, R.string.applog_full_working, Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String name = "aiDroid-kamera-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT)
@@ -127,18 +138,20 @@ public final class AppLogActivity extends Activity {
                     o.write(CameraReport.build(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
                 msg = AppLog.exportAs(this, tmp, name, "text/plain") ? getString(R.string.applog_full_done, name)
-                        : getString(R.string.applog_save_failed, "");
+                        : getString(R.string.applog_save_failed, "Download/" + AppLog.DOWNLOAD_DIR);
                 tmp.delete();
-            } catch (IOException e) {
-                msg = getString(R.string.applog_save_failed, e.getMessage());
+            } catch (IOException | RuntimeException e) {
+                msg = getString(R.string.applog_save_failed, e.toString());
             }
             final String shown = msg;
-            runOnUiThread(() -> Toast.makeText(this, shown, Toast.LENGTH_LONG).show());
+            done(shown);
         }, "camera-report").start();
     }
 
     /** One ZIP with everything (device, camera dump, iOS and app logs) in Download/aindroid. */
     private void exportFull() {
+        if (working) return;
+        working = true;
         Toast.makeText(this, R.string.applog_full_working, Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String name = "aiDroid-diagnosis-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT)
@@ -147,13 +160,20 @@ public final class AppLogActivity extends Activity {
             try {
                 File zip = LogShare.collect(this);
                 msg = AppLog.exportAs(this, zip, name, "application/zip") ? getString(R.string.applog_full_done, name)
-                        : getString(R.string.applog_save_failed, "");
-            } catch (IOException e) {
-                msg = getString(R.string.applog_save_failed, e.getMessage());
+                        : getString(R.string.applog_save_failed, "Download/" + AppLog.DOWNLOAD_DIR);
+            } catch (IOException | RuntimeException e) {
+                msg = getString(R.string.applog_save_failed, e.toString());
             }
             final String shown = msg;
-            runOnUiThread(() -> Toast.makeText(this, shown, Toast.LENGTH_LONG).show());
+            done(shown);
         }, "diagnosis").start();
+    }
+
+    private void done(String told) {
+        runOnUiThread(() -> {
+            working = false;
+            Toast.makeText(this, told, Toast.LENGTH_LONG).show();
+        });
     }
 
     private void pick() {

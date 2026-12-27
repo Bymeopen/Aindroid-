@@ -59,7 +59,8 @@
         <activity
             android:name=".AppLogActivity"
             android:exported="false"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+            android:label="@string/applog_title"
+            android:theme="@style/Theme.Idroid" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
