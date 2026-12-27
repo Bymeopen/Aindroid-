@@ -63,6 +63,30 @@ final class CameraSelection<T> {
         return Math.max(minZoom, Math.min(maxZoom, target));
     }
 
+    /** How long a photo waits for the camera to change lenses after the zoom changed, ms. */
+    static final int LENS_WAIT = 800;
+
+    /** A lens's zoom ratio beside another's, by their focal lengths and sensor sizes; 1 when either is not told. */
+    static float lensRatio(float focal, float width, float height, float focal0, float width0, float height0) {
+        double r = focal / Math.hypot(width, height) / (focal0 / Math.hypot(width0, height0));
+        return Double.isNaN(r) || Double.isInfinite(r) || r <= 0 ? 1 : (float) r;
+    }
+
+    /**
+     * Whether a photo at this zoom is to wait: a longer lens, `tele` times the main one, sees it with more detail, but the
+     * camera has not changed to it yet. It changes a little above the lens's own ratio, and stays with the main lens where
+     * it finds that better (close things, darkness), so only for a moment after the zoom changed.
+     */
+    static boolean lensComing(Float zoom, float tele, boolean onTele, long sinceZoom) {
+        return zoom != null && tele > 1.2f && zoom >= tele * 1.15f && !onTele && sinceZoom >= 0 && sinceZoom < LENS_WAIT;
+    }
+
+    /** How many times what the lens in use sees is enlarged. */
+    static float enlarged(Float zoom, float tele, boolean onTele) {
+        if (zoom == null) return 1;
+        return Math.max(1, onTele ? zoom / tele : zoom);
+    }
+
     /**
      * Maximum guest zoom factor (relative to the source's baseline ratio) that Camera2 can
      * satisfy optically/in-hardware. Returns 1.0f when Camera2 zoom is unavailable.

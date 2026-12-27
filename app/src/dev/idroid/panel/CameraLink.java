@@ -167,6 +167,10 @@ final class CameraLink implements Closeable {
     private volatile Float pendingGuestZoom;
     private final Runnable applyZoomTask = this::applyPendingZoom;
     private String lastPhysicalId;
+    // Camera handler only. The longest lens of the open logical camera, its ratio to the main one, and when the zoom last changed.
+    private String teleId;
+    private float teleRatio = 1;
+    private long zoomedAt;
     private int activeFlashCaptureMode;
     private boolean waitingForAePrecapture;
     private boolean deferredFocusRelease;
@@ -222,6 +226,14 @@ final class CameraLink implements Closeable {
                 lastAeState = ae;
             }
             maybeSendSceneMeta(result);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                String phys = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+                if (phys != null && !phys.equals(lastPhysicalId)) {
+                    lastPhysicalId = phys;
+                    Log.i("iDroidCamera", "active physical camera -> " + phys
+                            + (zoomRatio == null ? "" : " (zoom " + zoomRatio + ")"));
+                }
+            }
             if (waitingForAePrecapture) {
                 if (precaptureTriggerFrame >= 0 && result.getFrameNumber() >= precaptureTriggerFrame
                         && ae != null && CameraFlash.isAePrecaptureDone(ae)) {
@@ -233,16 +245,8 @@ final class CameraLink implements Closeable {
                 Client active = activeClient;
                 if (active != null && !active.pendingStillShots.isEmpty()
                         && af != CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN
-                        && af != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN) {
+                        && af != CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN && !lensComing()) {
                     firePendingAfCaptures();
-                }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                String phys = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
-                if (phys != null && !phys.equals(lastPhysicalId)) {
-                    lastPhysicalId = phys;
-                    Log.i("iDroidCamera", "active physical camera -> " + phys
-                            + (zoomRatio == null ? "" : " (zoom " + zoomRatio + ")"));
                 }
             }
         }
@@ -518,6 +522,8 @@ final class CameraLink implements Closeable {
                         Float guestZoom = !client.front ? pendingGuestZoom : null;
                         if (guestZoom == null && !client.front) guestZoom = client.userGuestZoom;
                         zoomRatio = resolveZoom(info, baseZoomRatio, guestZoom);
+                        zoomedAt = android.os.SystemClock.uptimeMillis();
+                        findTele(manager, info);
                         if (guestZoom != null && zoomRatio != null) client.userGuestZoom = guestZoom;
                         targetFpsRange = null;
                         copyRotation = softwareRotation;
@@ -980,6 +986,36 @@ final class CameraLink implements Closeable {
         handler.post(applyZoomTask);
     }
 
+    private boolean onTele() { return teleId != null && teleId.equals(lastPhysicalId); }
+
+    private boolean lensComing() {
+        return CameraSelection.lensComing(zoomRatio, teleRatio, onTele(), android.os.SystemClock.uptimeMillis() - zoomedAt);
+    }
+
+    /** Finds the longest lens of a logical camera whose main one is as the camera itself says. */
+    private void findTele(CameraManager manager, CameraCharacteristics info) {
+        teleId = null;
+        teleRatio = 1;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        float[] focal0 = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+        android.util.SizeF size0 = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+        if (focal0 == null || focal0.length == 0 || size0 == null) return;
+        for (String id : info.getPhysicalCameraIds()) {
+            try {
+                CameraCharacteristics lens = manager.getCameraCharacteristics(id);
+                float[] focal = lens.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+                android.util.SizeF size = lens.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                if (focal == null || focal.length == 0 || size == null) continue;
+                float ratio = CameraSelection.lensRatio(focal[0], size.getWidth(), size.getHeight(), focal0[0], size0.getWidth(), size0.getHeight());
+                if (ratio > 1.2f && ratio > teleRatio) {
+                    teleRatio = ratio;
+                    teleId = id;
+                }
+            } catch (CameraAccessException | RuntimeException e) { Log.w("iDroidCamera", "lens " + id + " not read", e); }
+        }
+        if (teleId != null) Log.i("iDroidCamera", "longest lens " + teleId + ", " + teleRatio + "x");
+    }
+
     private void applyPendingZoom() {
         Float requested = pendingGuestZoom;
         Client client = activeClient;
@@ -989,6 +1025,7 @@ final class CameraLink implements Closeable {
         if (target == null) return;
         if (zoomRatio != null && Math.abs(zoomRatio - target) < 0.005f) return;
         zoomRatio = target;
+        zoomedAt = android.os.SystemClock.uptimeMillis();
         if (activeFlashCaptureMode != 0) {
             client.userGuestZoom = requested;
             return;
@@ -1525,6 +1562,7 @@ final class CameraLink implements Closeable {
         final OutputStream out;
         final int flashMode, width, height, rotation;
         final long asked = android.os.SystemClock.uptimeMillis();
+        boolean dark;  // or only enlarged: then its light is left as it is
         int wanted = CameraNight.PHOTOS, got;
         long time;  // the sensor's, of the first: iOS knows a photo by it
         Runnable late;
@@ -1551,7 +1589,8 @@ final class CameraLink implements Closeable {
                 || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraNight.ENABLED, true)) return false;
         android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
         activity.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);
-        return CameraNight.photos(lastIso, lastBoost == null ? 100 : lastBoost, memory.availMem) > 1;
+        return CameraNight.photos(lastIso, lastBoost == null ? 100 : lastBoost, memory.availMem,
+                CameraSelection.enlarged(zoomRatio, teleRatio, onTele())) > 1;
     }
 
     /** False when no burst was taken: a single photo then. */
@@ -1563,6 +1602,7 @@ final class CameraLink implements Closeable {
         try {
             made = new Night(client, client.socket.getOutputStream(), flashMode, swap ? h : w, swap ? w : h, copyRotation);
         } catch (IOException e) { return false; }
+        made.dark = CameraNight.dark(lastIso, lastBoost == null ? 100 : lastBoost);
         CaptureRequest.Builder shot = requestBuilder(CameraDevice.TEMPLATE_STILL_CAPTURE, stillReader.getSurface(),
                 flashMode, CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
         // All alike in brightness and colour. Merging takes the noise away; the camera's own way of it smears detail first.
@@ -1587,7 +1627,7 @@ final class CameraLink implements Closeable {
         }, handler);
         night = made;
         client.inFlightJpegStills++;
-        Log.i("iDroidCamera", "night photo: ISO " + lastIso + ", boost " + lastBoost + ", " + lastExposure / 1_000_000 + " ms, " + made.wanted + " to merge");
+        Log.i("iDroidCamera", "night photo: ISO " + lastIso + ", boost " + lastBoost + ", " + lastExposure / 1_000_000 + " ms, zoom " + zoomRatio + " by lens " + lastPhysicalId + ", " + made.wanted + " to merge");
         // With none there by then, one more wait: a camera that slow gives a single photo late as well.
         made.late = () -> {
             if (night != made) return;
@@ -1628,7 +1668,7 @@ final class CameraLink implements Closeable {
                     else {
                         byte[] made = new byte[frame.length];
                         // Not for a picture the user made darker themselves.
-                        double target = n.client.bias != 0 && n.client.bias < 96 ? -1 : CameraNight.target(CameraNight.mean(frame, 9, n.width * n.height));
+                        double target = !n.dark || n.client.bias != 0 && n.client.bias < 96 ? -1 : CameraNight.target(CameraNight.mean(frame, 9, n.width * n.height));
                         if (n.merge.merge(made, 9, target) != 0) {
                             made[0] = 1;
                             frame = made;
@@ -1856,11 +1896,14 @@ final class CameraLink implements Closeable {
         }
         boolean afScanning = cameraHasAutoFocus && (lastAfState == CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN
                 || lastAfState == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN);
-        if (afTimeoutScheduled || afScanning) {
+        boolean lensComing = lensComing();
+        if (afTimeoutScheduled || afScanning || lensComing) {
             client.pendingStillShots.addLast(flashMode);
             if (!afTimeoutScheduled) {
                 afTimeoutScheduled = true;
-                handler.postDelayed(afCaptureTimeout, 350);
+                if (lensComing) Log.i("iDroidCamera", "photo waits for the longer lens (zoom " + zoomRatio + ", now " + lastPhysicalId + ")");
+                // The new lens may have to focus as well.
+                handler.postDelayed(afCaptureTimeout, lensComing ? CameraSelection.LENS_WAIT : 350);
             }
             return;
         }

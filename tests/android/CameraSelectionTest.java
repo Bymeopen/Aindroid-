@@ -17,7 +17,23 @@ public final class CameraSelectionTest {
         return cameras;
     }
 
+    private static void lenses() {
+        // A Xiaomi 17's main and tele lens, as they say of themselves.
+        float tele = CameraSelection.lensRatio(9f, 5.24288f, 3.93216f, 6.62f, 9.805824f, 7.354368f);
+        if (Math.abs(tele - 2.54f) > 0.01f) throw new AssertionError("ratio of the lenses: " + tele);
+        if (CameraSelection.lensRatio(9f, 5f, 4f, 0f, 9f, 7f) != 1) throw new AssertionError("an unknown lens has no ratio");
+        if (!CameraSelection.lensComing(5f, tele, false, 100)) throw new AssertionError("a photo right after zooming waits for the lens");
+        if (CameraSelection.lensComing(5f, tele, true, 100) || CameraSelection.lensComing(5f, tele, false, CameraSelection.LENS_WAIT)
+                || CameraSelection.lensComing(2.6f, tele, false, 100) || CameraSelection.lensComing(1f, tele, false, 100)
+                || CameraSelection.lensComing(null, tele, false, 100) || CameraSelection.lensComing(5f, 1f, false, 100))
+            throw new AssertionError("no wait on the lens itself, for long, below its range or without one");
+        if (Math.abs(CameraSelection.enlarged(5f, tele, true) - 1.97f) > 0.01f || CameraSelection.enlarged(5f, tele, false) != 5
+                || CameraSelection.enlarged(0.7f, tele, false) != 1 || CameraSelection.enlarged(null, tele, false) != 1)
+            throw new AssertionError("enlargement");
+    }
+
     public static void main(String[] args) {
+        lenses();
         String[] ids = {"back", "front", "wide-unusable", "back2", "wide", "wide2"};
         CameraSelection<String> inventory = scan(Request.INVENTORY, ids);
         if (!"back".equals(inventory.back) || !"front".equals(inventory.front) || !"wide".equals(inventory.wide))

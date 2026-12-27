@@ -16,10 +16,19 @@ final class CameraNight {
     private int count;
     private long handle;
 
-    /** How many photos to take in the light the preview is seen by: 1 unless it is dark. */
-    static int photos(int iso, int boost, long freeMemory) {
-        long all = (long) iso * (boost <= 0 ? 100 : boost) / 100;
-        return all < 1200 || freeMemory < 3L << 29 ? 1 : PHOTOS;
+    private static long light(int iso, int boost) { return (long) iso * (boost <= 0 ? 100 : boost) / 100; }
+
+    /** Whether the preview is seen in the dark. */
+    static boolean dark(int iso, int boost) { return light(iso, boost) >= 1200; }
+
+    /**
+     * How many photos to take in the light the preview is seen by: 1 unless it is dark, or dim and what the lens sees is
+     * `enlarged` that many times: noise is enlarged with it, and taking that away is what makes a zoomed photo look painted.
+     */
+    static int photos(int iso, int boost, long freeMemory, float enlarged) {
+        long all = light(iso, boost);
+        boolean dim = enlarged >= 1.3f && all >= 300 && all * enlarged * enlarged >= 1200;
+        return !dim && !dark(iso, boost) || freeMemory < 3L << 29 ? 1 : PHOTOS;
     }
 
     /** The average brightness a merged photo gets, from that of one of its photos: with less noise in it, the dark can be lifted. */
