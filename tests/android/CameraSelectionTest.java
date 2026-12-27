@@ -32,7 +32,22 @@ public final class CameraSelectionTest {
             throw new AssertionError("enlargement");
     }
 
+    private static void zoomSteps() {
+        for (float[] way : new float[][] {{1, 3}, {3, 1}, {0.7f, 10}}) {
+            float z = way[0];
+            int n = 0;
+            for (; z != way[1] && n < 100; n++) {
+                float next = CameraSelection.zoomStep(z, way[1]);
+                if (next != z && (next > z) != (way[1] > way[0]) || Math.abs(Math.log(next / z)) > 0.101) throw new AssertionError("an even way: " + z + " to " + next);
+                z = next;
+            }
+            if (z != way[1] || n > 40) throw new AssertionError("arrives: " + z + " after " + n);
+        }
+        if (CameraSelection.zoomStep(2, 2) != 2 || CameraSelection.zoomStep(0, 2) != 2) throw new AssertionError("there already, or from nowhere");
+    }
+
     public static void main(String[] args) {
+        zoomSteps();
         lenses();
         String[] ids = {"back", "front", "wide-unusable", "back2", "wide", "wide2"};
         CameraSelection<String> inventory = scan(Request.INVENTORY, ids);

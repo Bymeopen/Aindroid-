@@ -39,6 +39,7 @@ typedef struct {
   double shift_ms;                      // correction found for the clocks
   double shake_in, shake_out;           // mean change of motion between frames, source pixels, before and after
   double ahead_ms;                      // how far ahead the gyroscope was known lately
+  int lenses;                           // jumps of the picture taken up, as when the camera changes its lens
   double gain[2];                       // enlargement of the gyroscope's motion in use
 } StabStats;
 void stab_stats(const Stab* s, StabStats* out);

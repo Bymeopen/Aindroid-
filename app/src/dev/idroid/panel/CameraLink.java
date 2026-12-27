@@ -171,6 +171,7 @@ final class CameraLink implements Closeable {
     private String teleId;
     private float teleRatio = 1;
     private long zoomedAt;
+    private volatile boolean zooming;  // a film's zoom is on its way: a step with every frame
     private int activeFlashCaptureMode;
     private boolean waitingForAePrecapture;
     private boolean deferredFocusRelease;
@@ -213,6 +214,7 @@ final class CameraLink implements Closeable {
             if (mode != null && !mode.equals(steadyLogged))
                 Log.i("iDroidCamera", "video stabilization now " + (steadyLogged = mode) + " (0 off, 1 on, 2 whole stream)");
             if (s != session) return;
+            if (zooming) applyPendingZoom();
             Long exposed = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
             if (exposed != null) filmExposed(exposed);
             lastIso = result.get(CaptureResult.SENSOR_SENSITIVITY);
@@ -981,6 +983,7 @@ final class CameraLink implements Closeable {
         synchronized (this) {
             if (closed || peerEpoch != zoomEpoch) return;
             pendingGuestZoom = targetZoom;
+            if (zooming) return;
         }
         handler.removeCallbacks(applyZoomTask);
         handler.post(applyZoomTask);
@@ -1017,6 +1020,7 @@ final class CameraLink implements Closeable {
     }
 
     private void applyPendingZoom() {
+        zooming = false;
         Float requested = pendingGuestZoom;
         Client client = activeClient;
         if (requested == null || closed || paused || session == null || camera == null
@@ -1024,7 +1028,10 @@ final class CameraLink implements Closeable {
         Float target = resolveZoom(cameraInfo, baseZoomRatio, requested);
         if (target == null) return;
         if (zoomRatio != null && Math.abs(zoomRatio - target) < 0.005f) return;
-        zoomRatio = target;
+        // Frames that come from the camera take the steps; what iOS asks meanwhile only moves their end.
+        float step = recordings == 0 || zoomRatio == null ? target : CameraSelection.zoomStep(zoomRatio, target);
+        zooming = step != target;
+        zoomRatio = step;
         zoomedAt = android.os.SystemClock.uptimeMillis();
         if (activeFlashCaptureMode != 0) {
             client.userGuestZoom = requested;
@@ -1276,6 +1283,7 @@ final class CameraLink implements Closeable {
             else steady.calm(recordings == 0);
         }
         reader = makeReader(client, out, source, 0);
+        VideoEncoderLink.warm();
     }
 
     /** The smallest stream of the same shape that makes up for the edges given up, as fast as the one it replaces. */

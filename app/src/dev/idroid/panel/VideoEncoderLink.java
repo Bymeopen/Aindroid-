@@ -52,6 +52,38 @@ final class VideoEncoderLink {
     private final int targetBits;
     private final int minBits, maxBits;
 
+    private static final java.util.concurrent.atomic.AtomicBoolean warmed = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Opens the phone's encoder once and closes it again. The first in a process takes 0.8 s, later ones 0.2 s, and iOS keeps
+     * no more than 0.4 s of frames meanwhile: the first film had a hole at its start.
+     */
+    static void warm() {
+        if (Build.VERSION.SDK_INT < 29 || !warmed.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            long start = SystemClock.elapsedRealtime();
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            String mime = MediaFormat.MIMETYPE_VIDEO_HEVC;
+            MediaCodec codec = null;
+            try {
+                for (MediaCodecInfo entry : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                    if (!isHardware(entry, mime)) continue;
+                    codec = MediaCodec.createByCodecName(entry.getName());
+                    codec.configure(makeFormat(mime, 1920, 1080, 30, 8_000_000, true, false, true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    codec.start();
+                    codec.stop();
+                    break;
+                }
+                Log.i(TAG, "encoder made ready ahead in " + (SystemClock.elapsedRealtime() - start) + " ms");
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "encoder not made ready ahead", e);
+            } finally {
+                if (codec != null) codec.release();
+            }
+        }, "encoder-warm");
+        t.start();
+    }
+
     static void serve(LocalSocket socket, boolean screen) throws IOException {
         serve(socket, screen ? MODE_SCREEN_HEVC : MODE_CAMERA_AVC, 30);
     }

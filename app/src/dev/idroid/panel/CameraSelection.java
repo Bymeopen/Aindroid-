@@ -81,6 +81,16 @@ final class CameraSelection<T> {
         return zoom != null && tele > 1.2f && zoom >= tele * 1.15f && !onTele && sinceZoom >= 0 && sinceZoom < LENS_WAIT;
     }
 
+    /**
+     * The next frame's zoom on the way to what iOS asks for. iOS asks unevenly, by nothing in one frame and 15 % in the next,
+     * and in a film that is seen as jerks: here each frame has its share, at most a tenth.
+     */
+    static float zoomStep(float now, float target) {
+        double left = Math.log(target / now);
+        if (Double.isNaN(left) || Double.isInfinite(left) || Math.abs(left) < 0.006) return target;
+        return (float) (now * Math.exp(Math.max(-0.1, Math.min(0.1, left * 0.5))));
+    }
+
     /** How many times what the lens in use sees is enlarged. */
     static float enlarged(Float zoom, float tele, boolean onTele) {
         if (zoom == null) return 1;

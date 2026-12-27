@@ -38,6 +38,12 @@ struct Stab {
   int64_t ahead;   // how much later the gyroscope is known than a frame is drawn
   int64_t last;    // middle of the previous frame, 0 before the first
   int64_t shift;
+  // A camera of several lenses changes them while it zooms, and each looks a little elsewhere: the picture jumps, and no
+  // gyroscope feels it. `mount` is how the lens in use points against the phone, found from the picture.
+  Quat mount;
+  double base, usual, seen_f;  // focal length unzoomed, how far off the gyroscope a picture is anyway, that of `small[old]`
+  uint8_t* small[2];           // the last two pictures, every `less`th pixel
+  int less, sw, sh, small_ok, row;  // row: frames in a row that jumped
   Fit fit[SHIFTS][2], recent[2];
   double gain[2];  // how far the picture moves for what the gyroscope tells
   float *cols, *rows, *old_cols, *old_rows;
@@ -88,10 +94,15 @@ Stab* stab_new(int w, int h, int ow, int oh, double focal, const double axes[9],
       !(focal > 0) || !(crop > 1)) return NULL;
   Stab* s = calloc(1, sizeof *s);
   if (!s) return NULL;
+  s->mount.w = 1; s->base = focal;
+  s->less = w / 320 > 1 ? w / 320 : 1; s->sw = w / s->less; s->sh = h / s->less;
+  s->small[0] = malloc(2 * (size_t)s->sw * s->sh);
+  if (!s->small[0]) { free(s); return NULL; }
+  s->small[1] = s->small[0] + (size_t)s->sw * s->sh;
   s->w = w; s->h = h; s->gain[0] = s->gain[1] = 1; s->ow = ow; s->oh = oh; s->f = focal; s->crop = crop;
   memcpy(s->axes, axes, sizeof s->axes);
   s->cols = calloc(2 * (size_t)(w + h), sizeof(float));
-  if (!s->cols) { free(s); return NULL; }
+  if (!s->cols) { free(s->small[0]); free(s); return NULL; }
   pthread_mutex_init(&s->lock, NULL);
   pthread_cond_init(&s->wake, NULL);
   pthread_cond_init(&s->idle, NULL);
@@ -110,6 +121,7 @@ void stab_free(Stab* s) {
   pthread_cond_destroy(&s->wake);
   pthread_cond_destroy(&s->idle);
   free(s->cols < s->old_cols ? s->cols : s->old_cols);
+  free(s->small[0] < s->small[1] ? s->small[0] : s->small[1]);
   free(s);
 }
 
@@ -156,7 +168,7 @@ static int orientation(const Stab* s, int64_t t, Quat* q) {
     double k = (double)(t - a->t) / (double)(b->t - a->t) / 2;
     for (int i = 0; i < 3; i++) v[i] += (b->v[i] - a->v[i]) * k;
   }
-  *q = mul(a->q, turn(v, dt));
+  *q = mul(mul(a->q, turn(v, dt)), s->mount);
   return 1;
 }
 
@@ -619,6 +631,68 @@ static int compare(Stab* s, int64_t before, int64_t now) {
   return strangers < 2;  // one axis alone may be fooled, by a scene of stripes for one
 }
 
+static void shrink(Stab* s, const uint8_t* src, int row) {
+  uint8_t* t = s->small[0]; s->small[0] = s->small[1]; s->small[1] = t;
+  int n = s->less, half = n / 2;
+  for (int y = 0; y < s->sh; y++) {
+    const uint8_t *p = src + (size_t)y * n * row, *q = p + (size_t)half * row;
+    uint8_t* out = s->small[1] + (size_t)y * s->sw;
+    for (int x = 0; x < s->sw; x++) out[x] = (uint8_t)((p[x * n] + p[x * n + half] + q[x * n] + q[x * n + half] + 2) >> 2);
+  }
+}
+
+enum { FAR = 15, ACROSS = 72, DOWN = 54 };  // small pixels searched each way, and points compared
+// Whether the picture jumped from the previous one by more than the zoom and the turn from old to now explain: to where, in source pixels.
+static int jumped(Stab* s, Quat old, Quat now, double out[2]) {
+  double k = s->f / s->seen_f, g[2];
+  if (!(k > 0.6 && k < 1.7)) return 0;
+  moved(s, old, now, g);
+  float was[DOWN][ACROSS], cost[2 * FAR + 1][2 * FAR + 1];
+  int px[ACROSS], py[DOWN], n = 0;
+  double sum = 0, sq = 0;
+  for (int i = 0; i < ACROSS; i++) px[i] = FAR + 1 + i * (s->sw - 2 * FAR - 3) / (ACROSS - 1);
+  for (int j = 0; j < DOWN; j++) py[j] = FAR + 1 + j * (s->sh - 2 * FAR - 3) / (DOWN - 1);
+  for (int j = 0; j < DOWN; j++) for (int i = 0; i < ACROSS; i++) {
+    double x = ((px[i] - s->sw / 2.0) - g[0] / s->less) / k + s->sw / 2.0, y = ((py[j] - s->sh / 2.0) - g[1] / s->less) / k + s->sh / 2.0;
+    was[j][i] = -1;
+    if (x < 0 || y < 0 || x >= s->sw - 1.01 || y >= s->sh - 1.01) continue;
+    const uint8_t* p = s->small[0] + (size_t)(int)y * s->sw + (int)x;
+    double a = x - (int)x, b = y - (int)y;
+    was[j][i] = (float)((p[0] * (1 - a) + p[1] * a) * (1 - b) + (p[s->sw] * (1 - a) + p[s->sw + 1] * a) * b);
+    sum += was[j][i]; sq += was[j][i] * was[j][i]; n++;
+  }
+  double spread = sq - sum * sum / (n + 1e-9);
+  if (n < ACROSS * DOWN / 3 || spread < 60.0 * n) return 0;  // nothing to hold on to
+  int bx = 0, by = 0;
+  float best = -1;
+  // The two lenses do not see the same brightness: only how alike the patterns are counts.
+  for (int dy = -FAR; dy <= FAR; dy++) for (int dx = -FAR; dx <= FAR; dx++) {
+    float a = 0, b = 0, c = 0;
+    for (int j = 0; j < DOWN; j++) {
+      const uint8_t* p = s->small[1] + (size_t)(py[j] + dy) * s->sw + dx;
+      for (int i = 0; i < ACROSS; i++) {
+        if (was[j][i] < 0) continue;
+        float v = p[px[i]];
+        a += v; b += v * v; c += v * was[j][i];
+      }
+    }
+    double other = b - (double)a * a / n;
+    cost[dy + FAR][dx + FAR] = other > 0 ? (float)((c - a * sum / n) / sqrt(other * spread)) : 0;
+    if (cost[dy + FAR][dx + FAR] > best) { best = cost[dy + FAR][dx + FAR]; bx = dx; by = dy; }
+  }
+  if (abs(bx) == FAR || abs(by) == FAR) return 0;
+  const float* m = &cost[by + FAR][bx + FAR];
+  double cx = m[-1] - 2 * m[0] + m[1], up = cost[by + FAR - 1][bx + FAR], down = cost[by + FAR + 1][bx + FAR], cy = up - 2 * m[0] + down;
+  out[0] = (bx + (cx < 0 ? 0.5 * (m[-1] - m[1]) / cx : 0)) * s->less;
+  out[1] = (by + (cy < 0 ? 0.5 * (up - down) / cy : 0)) * s->less;
+  double far = hypot(out[0], out[1]), usual = s->usual;
+  int jump = m[0] > 0.8 && 1 - cost[FAR][FAR] > 1.5 * (1 - m[0]) + 0.003 && far > s->w / 360.0 && far > 3 * usual;
+  if (!jump && m[0] > 0.8) s->usual += 0.2 * (far - usual);
+  // A change of lenses is over in three frames. What goes on is the phone moving sideways, or what it films.
+  s->row = jump ? s->row + 1 : 0;
+  return jump && s->row <= 4;
+}
+
 int stab_frame(Stab* s, const uint8_t* src, uint8_t* dst, int64_t ts, int64_t exposure, int64_t skew) {
   StabPicture p = {src, src + (size_t)s->w * s->h, s->w, s->w, 0};
   return stab_picture(s, &p, dst, ts, exposure, skew);
@@ -632,8 +706,13 @@ int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int6
   s->st.frames++;
   if (s->calm && enlarge(s, src, dst)) {
     s->last = 0;
+    s->small_ok = 0;
     return 0;
   }
+  // Only where a longer lens can be in use.
+  int zoomed = s->f > 1.8 * s->base && !s->off, compared = zoomed && s->small_ok;
+  if (zoomed) shrink(s, src->y, src->y_row);
+  s->small_ok = zoomed;
   if (!s->off) profiles(s, src->y, src->y_row);
   int seen = !s->off && orientation(s, middle, &now);
   for (int r = 0; r < 3 && seen; r++) seen = orientation(s, first + skew * r / 2, &edge[r]);
@@ -662,7 +741,17 @@ int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int6
     s->runs = 0;
   } else {
     Quat was = s->view;
-    double in[2], out[2];
+    double in[2], out[2], jump[2];
+    int changed = compared && jumped(s, old, now, jump);
+    if (changed) {
+      double v[3] = {jump[1] / s->f, -jump[0] / s->f, 0};
+      Quat q = turn(v, 1);
+      s->mount = unit(mul(s->mount, q));
+      old = mul(old, q);
+      now = mul(now, q);
+      for (int r = 0; r < 3; r++) edge[r] = mul(edge[r], q);
+      s->st.lenses++;
+    }
     follow(s, old, now, edge, dt, middle);
     moved(s, old, now, in);
     moved(s, was, s->view, out);
@@ -675,9 +764,10 @@ int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int6
     }
     memcpy(s->was_in, in, sizeof in);
     memcpy(s->was_out, out, sizeof out);
-    fine = s->zoomed || compare(s, s->last, mine);  // two pictures of different size do not compare
+    fine = s->zoomed || changed || compare(s, s->last, mine);  // two pictures of different size do not compare
   }
   s->last = mine;
+  s->seen_f = s->f;
   s->zoomed = 0;
   for (int i = 0; i < NODES; i++) {
     Quat q = now;

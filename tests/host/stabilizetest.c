@@ -34,6 +34,7 @@ static Mat rodrigues(double x, double y, double z) {
 
 // Device turning rate: hand shake, steps, and a pan (from side to side, held sideways). pan in rad/s.
 static double lens = 1;  // the zoom ratio of the camera that films
+static double aside[2];  // where a second lens looks beside the first, in pixels
 static double pan, hand = 1, near = 1;  // near: how much further than turning alone the picture moves
 static void rate(double t, double w[3]) {
   w[0] = 0.10 * sin(2 * M_PI * 1.9 * t) + 0.12 * sin(2 * M_PI * 5.3 * t + 1) + pan;
@@ -66,7 +67,7 @@ static double scene(const Mat* r, double x, double y) {
 static void shoot(uint8_t* out, double start, double skew) {
   for (int y = 0; y < H; y++) {
     const Mat* r = &path[(int)((start + skew * (y + 0.5) / H) * FINE + 0.5)];
-    for (int x = 0; x < W; x++) out[y * W + x] = (uint8_t)(scene(r, x + 0.5 - W / 2, y + 0.5 - H / 2) + 0.5);
+    for (int x = 0; x < W; x++) out[y * W + x] = (uint8_t)(scene(r, x + 0.5 - W / 2 - aside[0], y + 0.5 - H / 2 - aside[1]) + 0.5);
   }
   for (int y = 0; y < H / 2; y++) for (int x = 0; x < W / 2; x++) {
     out[W * H + y * W + 2 * x] = out[2 * y * W + 2 * x];
@@ -262,6 +263,52 @@ static void foreseen(void) {
   }
 }
 
+// A longer lens that takes over in the middle of a film, and one that does not: no jump, and nothing found where nothing is.
+static void lenses(int change) {
+  uint8_t *in = malloc(W * H * 3 / 2), *out = malloc(OW * OH * 3 / 2);
+  Stab* s = stab_new(W, H, OW, OH, F, BACK, 1.2);
+  hand = 0.25;
+  film(4);
+  double fed = 0, worst = 0, far = 0, was[2] = {0};
+  int64_t base = 5000000000000LL;
+  for (int n = 0; n < 90; n++) {
+    double t = 0.1 + n / 30.0, q[4];
+    for (; fed < t + 0.05; fed += 0.005) {
+      double w[3];
+      rate(fed, w);
+      stab_gyro(s, base + (int64_t)((fed + 0) * 1e9), w[0], w[1], w[2]);
+    }
+    stab_zoom(s, F * 2.5, 1.2);
+    lens = 2.5;
+    aside[0] = change && n > 45 ? 9 : 0;
+    aside[1] = !change ? 0 : n > 46 ? -22 : n > 45 ? -13 : 0;
+    shoot(in, t, 0.01);
+    check(stab_frame(s, in, out, base + (int64_t)(t * 1e9), 0, 10000000) == 0, "steadied over a change of lenses", n);
+    stab_view(s, q);
+    if (n > 1) far = fmax(far, hypot(q[1] - was[0], q[2] - was[1]) * 2 * F * 2.5);
+    was[0] = q[1]; was[1] = q[2];
+    if (n % 5 == 4) {
+      double half = acos(fmax(-1, fmin(1, q[0]))), k = half < 1e-9 ? 2 : 2 * half / sin(half), sum = 0;
+      Mat view = rodrigues(q[1] * k, q[2] * k, q[3] * k);
+      int count = 0;
+      for (int y = 4; y < OH - 4; y += 3) for (int x = 4; x < OW - 4; x += 3, count++) {
+        double z = (double)W / OW / 1.2, e = out[y * OW + x] - scene(&view, (x + 0.5 - OW / 2) * z, (y + 0.5 - OH / 2) * z);
+        sum += e * e;
+      }
+      worst = fmax(worst, sqrt(sum / count));
+    }
+  }
+  StabStats st;
+  stab_stats(s, &st);
+  printf("%s: found %d, off by %.1f, view moves %.1f px a frame at most\n", change ? "lens changed" : "one lens", st.lenses, worst, far);
+  check(change ? st.lenses >= 1 && st.lenses <= 2 : st.lenses == 0, "changes of lenses found", st.lenses);
+  check(worst < 5 && far < 6, "the picture does not jump", worst);
+  lens = hand = 1;
+  aside[0] = aside[1] = 0;
+  stab_free(s);
+  free(in); free(out);
+}
+
 int main(void) {
   // The phone reports the pose of its back camera as this quaternion (x, y, z, w): the same axes.
   double x = -0.707107, y = 0.707107, pose[9] = {1 - 2 * y * y, 2 * x * y, 0, 2 * x * y, 1 - 2 * x * x, 0, 0, 0, 1 - 2 * (x * x + y * y)};
@@ -270,6 +317,8 @@ int main(void) {
   calm();
   swing();
   foreseen();
+  lenses(0);
+  lenses(1);
   Run r = run(4, 0, 0, 1, BACK);
   show("shake", r);
   check(r.code == 0, "steadied", r.code);
