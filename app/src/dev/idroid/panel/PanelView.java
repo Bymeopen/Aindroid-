@@ -273,6 +273,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private int exclusionLeftW, exclusionRightW;
     private boolean exclusionRightEdge;
     private float exclusionDensity;
+    private int exclusionTop, exclusionBottom;
     private boolean exclusionActive;   // main thread: whether non-empty exclusion rects are applied
     private final AtomicBoolean controlsRefreshQueued = new AtomicBoolean();
     private final Runnable controlsRefresh = () -> {
@@ -757,6 +758,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         exclusionRightEdge = excludeRight;
         exclusionDensity = density;
         int exclTop = Math.max(0, Math.min(height - exclH, Math.round(height * 0.55f - exclH / 2f)));
+        exclusionTop = exclTop;
+        exclusionBottom = exclTop + exclH;
         java.util.ArrayList<Rect> rects = new java.util.ArrayList<>(excludeRight ? 2 : 1);
         rects.add(new Rect(0, exclTop, leftW, exclTop + exclH));
         if (excludeRight && rightW > 0) rects.add(new Rect(width - rightW, exclTop, width, exclTop + exclH));
@@ -2196,9 +2199,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
      */
     private float atRim(float py) {
         if (mac) return py;
-        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
-        float dpi = m.ydpi >= 100 && m.ydpi <= 1000 ? m.ydpi : m.densityDpi;  // some report no ydpi
-        float band = RIM_MM / 25.4f * dpi;
+        float band = rimBand();
         synchronized (lock) {
             if (nativeSizeLayout) {
                 return PhoneDisplay.snapToHostRim(py, getHeight(), screen.top, screen.bottom, band);
@@ -2211,6 +2212,31 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (bottomRim && py >= screen.bottom - band) return screen.bottom;
             if (topRim && py <= screen.top + band) return screen.top;
             return py;
+        }
+    }
+
+    /** RIM_MM in pixels of this screen. */
+    private float rimBand() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        float dpi = m.ydpi >= 100 && m.ydpi <= 1000 ? m.ydpi : m.densityDpi;  // some report no ydpi
+        return RIM_MM / 25.4f * dpi;
+    }
+
+    /**
+     * As atRim, of a side edge: the edge where the finger came down this close to it in the strip
+     * that Android leaves to iOS (updateGestureExclusion). Above and below, Android's back takes
+     * the swipe from as far in and iOS gets one that begins at the edge (TouchSlots.backStart).
+     * In the strip a swipe begun more than ikernel's 2 mm in was no back for iOS, and none for
+     * Android.
+     */
+    private float atSide(float px, float py) {
+        if (mac || !exclusionActive || py < exclusionTop || py >= exclusionBottom) return px;
+        float band = rimBand();
+        synchronized (lock) {
+            // Only an edge of the panel that is this screen's own, as in atRim.
+            if (screen.left <= band && px <= screen.left + band) return screen.left;
+            if (exclusionRightEdge && screen.right >= getWidth() - band && px >= screen.right - band) return screen.right;
+            return px;
         }
     }
 
@@ -2998,8 +3024,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     sendStylusSample(timeOf(e), PanelLink.STYLUS_DOWN, true, true, e, i, -1);
                 } else {
                     int f = slots.fingerOf(e.getPointerId(i), true);
-                    if (f >= 0) rim.begin(f, timeOf(e), e.getX(i), e.getY(i), atRim(e.getY(i)),
-                            ViewConfiguration.get(getContext()).getScaledTouchSlop(), slots.alone(f));
+                    if (f >= 0) rim.begin(f, timeOf(e), e.getX(i), e.getY(i),
+                            atSide(e.getX(i), e.getY(i)), atRim(e.getY(i)), ViewConfiguration.get(getContext()).getScaledTouchSlop(), slots.alone(f));
                 }
                 break;
             }

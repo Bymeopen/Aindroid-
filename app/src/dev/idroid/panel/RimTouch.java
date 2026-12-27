@@ -11,6 +11,9 @@ package dev.idroid.panel;
  * it comes down at the edge, at the time it came down; lifted, or held still for HOLD_MS, where
  * it is. Only a finger alone on the glass waits: a swipe over an edge has one, and the fingers
  * of a tap or a pinch with two come down in the order they did, each where it is.
+ *
+ * The same goes for a side edge that iOS has to itself (PanelView.atSide): a swipe inwards comes in
+ * over it, iOS's back, and any other movement, a scroll say, began where the finger is.
  */
 abstract class RimTouch implements Runnable {
     /**
@@ -22,7 +25,7 @@ abstract class RimTouch implements Runnable {
 
     private int finger = -1;  // the finger held, -1: none
     private long at;
-    private float x, y, edge, slop;
+    private float x, y, edgeX, edgeY, slop;
 
     /** Sends iOS a finger's touch-down, with the time of its first sample. */
     abstract void down(int finger, long nanos, float x, float y);
@@ -30,14 +33,18 @@ abstract class RimTouch implements Runnable {
     /** Starts (true) or stops (false) the HOLD_MS timer, which calls run(). */
     abstract void delay(boolean start);
 
-    /**
-     * A finger comes down at (x, y), at the time nanos. rimY: the edge it would be taken to,
-     * or y itself where it is not in a rim's band. slop: how far it moves before it moves.
-     * alone: no other finger is down.
-     */
     void begin(int f, long nanos, float x, float y, float rimY, float slop, boolean alone) {
+        begin(f, nanos, x, y, x, rimY, slop, alone);
+    }
+
+    /**
+     * A finger comes down at (x, y), at the time nanos. rimX, rimY: the side edge and the top or
+     * bottom one it would be taken to, or x and y themselves where it is not in a rim's band.
+     * slop: how far it moves before it moves. alone: no other finger is down.
+     */
+    void begin(int f, long nanos, float x, float y, float rimX, float rimY, float slop, boolean alone) {
         others();
-        if (rimY == y || !alone) {
+        if (rimX == x && rimY == y || !alone) {
             down(f, nanos, x, y);
             return;
         }
@@ -45,7 +52,8 @@ abstract class RimTouch implements Runnable {
         at = nanos;
         this.x = x;
         this.y = y;
-        edge = rimY;
+        edgeX = rimX;
+        edgeY = rimY;
         this.slop = slop;
         delay(true);
     }
@@ -55,13 +63,15 @@ abstract class RimTouch implements Runnable {
         if (f != finger) return true;
         float dx = x - this.x, dy = y - this.y;
         if (dx * dx + dy * dy <= slop * slop) return false;
-        release(edge, true);  // a swipe: it came in over the edge
+        // A swipe: it came in over the edge. In a corner it is the top's or the bottom's.
+        boolean inwards = Math.abs(dx) > Math.abs(dy) && (edgeX < this.x ? dx > 0 : dx < 0);
+        release(edgeY == this.y && inwards ? edgeX : this.x, edgeY, true);
         return true;
     }
 
     /** Finger f lifts: held, it was a tap where it came down. */
     void up(int f) {
-        if (f == finger) release(y, true);
+        if (f == finger) release(x, y, true);
     }
 
     /** Finger f's touch is cancelled: true if iOS never heard of it, and has none to cancel. */
@@ -80,18 +90,18 @@ abstract class RimTouch implements Runnable {
 
     /** Another finger comes down: the held one is no swipe over an edge, and comes down where it is. */
     void others() {
-        if (finger >= 0) release(y, true);
+        if (finger >= 0) release(x, y, true);
     }
 
     /** HOLD_MS have passed with the finger still: a press where it is. */
     @Override public void run() {
-        if (finger >= 0) release(y, false);
+        if (finger >= 0) release(x, y, false);
     }
 
-    private void release(float atY, boolean stopTimer) {
+    private void release(float atX, float atY, boolean stopTimer) {
         int f = finger;
         finger = -1;
         if (stopTimer) delay(false);
-        down(f, at, x, atY);
+        down(f, at, atX, atY);
     }
 }
