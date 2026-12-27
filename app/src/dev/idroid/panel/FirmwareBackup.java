@@ -34,11 +34,15 @@ final class FirmwareBackup {
         return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(ENABLED, true);
     }
 
+    /** What there was no room to copy in the last run. */
+    static volatile int skipped;
+
     /** Copies every downloaded member not yet backed up (same name and size). Never throws; returns how many. */
     static int run(Context c, BooleanSupplier stop) {
         if (android.os.Build.VERSION.SDK_INT < 29) return 0;  // MediaStore.Downloads: Android 10
         SharedPreferences done = c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE);
         discardUnfinished(c, done);
+        skipped = 0;
         if (!enabled(c)) return 0;
         Device device = Device.current(c);
         int copied = 0;
@@ -49,8 +53,9 @@ final class FirmwareBackup {
             String name = src.getName();
             if (done.getLong(name, -1) == src.length() && exists(c, done.getString("uri:" + name, null))) continue;
             long free = c.getFilesDir().getUsableSpace();
-            if (!SpaceCheck.fits(free, src.length(), device.storageNeeded)) {
+            if (!SpaceCheck.fits(free, src.length(), Setup.storageNeededLocal(c))) {
                 Log.w(TAG, "firmware backup: skipped " + name + ", free space would fall below what the install needs");
+                skipped++;
                 continue;
             }
             Log.i(TAG, "firmware backup: copying " + name + " (" + (src.length() >> 20) + " MB)");
@@ -109,6 +114,7 @@ final class FirmwareBackup {
             return 0;
         }
         SharedPreferences done = c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE);
+        java.util.Set<String> damaged = done.getStringSet(DAMAGED, java.util.Collections.emptySet());
         int there = 0;
         for (int i = 0; i < device.members.length; i++) {
             if (stop.getAsBoolean()) break;
@@ -120,7 +126,7 @@ final class FirmwareBackup {
             long size = diskSize(to.getName(), device.sizes[i]);
             Uri from = null;
             for (Uri u : found.getOrDefault(to.getName(), java.util.Collections.emptyList()))
-                if (sizes.get(u) == size) from = u;
+                if (sizes.get(u) == size && !damaged.contains(u.toString())) from = u;
             if (from == null) continue;
             File dir = to.getParentFile(), part = new File(to.getPath() + ".restore");
             if (!dir.isDirectory() && !dir.mkdirs()) break;
@@ -212,10 +218,29 @@ final class FirmwareBackup {
         }
     }
 
-    /** The install found this member damaged: its copy in Download is no good either, and a new one is made. */
+    private static final String DAMAGED = "damaged";
+
+    /**
+     * The install found this member damaged: its copy in Download is no good either, and a new one is made. A copy of the
+     * app's own is removed; one that came from the user's folder stays theirs, but is not restored again.
+     */
     static void forget(Context c, String member) {
         String name = member.substring(member.lastIndexOf('/') + 1);
-        c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE).edit().remove(name).remove("uri:" + name).apply();
+        SharedPreferences done = c.getSharedPreferences("firmware-backup", Context.MODE_PRIVATE);
+        String uri = done.getString("uri:" + name, null);
+        SharedPreferences.Editor to = done.edit().remove(name).remove("uri:" + name);
+        if (uri != null && MediaStore.AUTHORITY.equals(Uri.parse(uri).getAuthority())) {
+            try {
+                c.getContentResolver().delete(Uri.parse(uri), null, null);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "firmware backup: cannot remove the damaged copy: " + e);
+            }
+        } else if (uri != null) {
+            java.util.Set<String> damaged = new java.util.HashSet<>(done.getStringSet(DAMAGED, java.util.Collections.emptySet()));
+            damaged.add(uri);
+            to.putStringSet(DAMAGED, damaged);
+        }
+        to.apply();
     }
 
     /** Whether the copy made before is still there: the user may have deleted it. */

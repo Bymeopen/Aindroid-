@@ -1596,6 +1596,7 @@ final class CameraLink implements Closeable {
 
     private boolean nightFits(Client client, int flashMode) {
         if (hurried || flashMode != CameraFlash.CMD_STILL_FLASH_OFF || torchOn || recordings > 0 || !stillReaderIsJpeg || lastIso == null
+                || !CameraNight.fits(stillReader.getWidth(), stillReader.getHeight())
                 || singlesOut > 0 || client.inFlightJpegStills > 0 || !client.pendingStillShots.isEmpty()
                 || !activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraNight.ENABLED, true)) return false;
         android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();

@@ -898,7 +898,7 @@ public final class SettingsActivity extends Activity {
         else if (titleRes == R.string.applog_title) summaryRes = R.string.applog_detail;
         else if (titleRes == R.string.settings_beta) summaryRes = R.string.settings_beta_detail;
         else if (titleRes == R.string.settings_performance) summaryRes = R.string.settings_performance_detail;
-        else if (titleRes == R.string.settings_feedback) summaryRes = R.string.settings_feedback_detail;
+        else if (titleRes == R.string.settings_feedback) summaryRes = feedbackDetail();
         else if (titleRes == R.string.settings_logs) summaryRes = R.string.settings_logs_detail;
         else if (titleRes == R.string.logs_text) summaryRes = R.string.logs_text_detail;
         else if (titleRes == R.string.exit_title) summaryRes = R.string.exit_detail;
@@ -2051,7 +2051,7 @@ public final class SettingsActivity extends Activity {
         title.setText(R.string.settings_cat_support);
         Device current = Device.current(this);
         LinearLayout g = group(null);
-        row(g, getString(R.string.settings_feedback), getString(R.string.settings_feedback_detail), v -> feedback());
+        row(g, getString(R.string.settings_feedback), getString(feedbackDetail()), v -> feedback());
         logsDetail = ui.row(g, getString(R.string.settings_logs), getString(R.string.settings_logs_detail),
                 R.string.settings_logs_help, v -> shareLogs());
         row(g, getString(R.string.logs_text), getString(R.string.logs_text_detail), v -> previewLogs());
@@ -3719,6 +3719,11 @@ public final class SettingsActivity extends Activity {
         detail.setText(logsFinishOk ? getString(R.string.settings_logs_detail)
                 : getString(R.string.logs_failed, logsFinishError));
         detail.setTextColor(logsFinishOk ? GREY : RED);
+    }
+
+    /** SOURCE is iDroid's, also in an app made from it. */
+    private int feedbackDetail() {
+        return UpdateCheck.ours(this) ? R.string.settings_feedback_detail : R.string.settings_feedback_detail_fork;
     }
 
     private void feedback() {

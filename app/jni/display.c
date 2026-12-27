@@ -1322,8 +1322,13 @@ static void* listen_main(void* arg) {
   const size_t n = strlen(name);
   memcpy(sa.sun_path + 1, name, n);
   int ls = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
-  if (ls < 0 || bind(ls, (struct sockaddr*)&sa, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n)) != 0 ||
-      listen(ls, 1) != 0) {
+  // iDroid beside this app, or this app's process before it, can still have the name: it is free once that one ends.
+  for (int tries = 0; ls >= 0 && bind(ls, (struct sockaddr*)&sa, (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n)) != 0; tries++) {
+    if (errno != EADDRINUSE) break;
+    if (tries == 0) LOGI("display link: the name is taken, waiting for it");
+    sleep(1);
+  }
+  if (ls < 0 || listen(ls, 1) != 0) {
     LOGI("display link: cannot listen: %s", strerror(errno));
     if (ls >= 0) close(ls);
     return NULL;

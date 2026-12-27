@@ -109,6 +109,17 @@ public class AppLogWritersTest {
         check(AppLog.running(new File("session-20261227-010203-" + pid + ".log"), self), "this run");
         check(!AppLog.running(new File("session-20261227-010203-" + pid + ".log"), self + ".other"), "another app's");
         check(!AppLog.running(new File("session-20261227-010203-99999999.log"), self), "a run that ended");
+        // Only the newest are kept, and the log of a run that goes on however old.
+        File dir = Files.createTempDirectory("applog").toFile();
+        File old = new File(dir, "session-20200101-000000-" + pid + ".log");
+        Files.write(old.toPath(), new byte[] {'x'});
+        for (int i = 0; i < 6; i++) Files.write(new File(dir, "session-2026122" + i + "-000000-99999999.log").toPath(), new byte[] {'x'});
+        AppLog.prune(dir, 3, self);
+        check(old.isFile() && AppLog.sessions(dir).length == 4, "pruned to " + java.util.Arrays.toString(dir.list()));
+        AppLog.prune(dir, 3, self + ".other");
+        check(!old.isFile() && AppLog.sessions(dir).length == 3, "a run that ended is pruned");
+        for (File f : dir.listFiles()) f.delete();
+        dir.delete();
         System.out.println("AppLogWritersTest passed");
     }
 }

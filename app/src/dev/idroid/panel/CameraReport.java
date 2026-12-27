@@ -46,7 +46,7 @@ final class CameraReport {
     }
 
     static String build(Context c) {
-        File home = c.getFilesDir();
+        File home = c.getFilesDir(), root = new File(home, "root");  // iOS writes under root, links as well
         StringBuilder s = new StringBuilder("aiDroid camera report ").append(new Date()).append("\n")
                 .append(UpdateCheck.currentVersion(c)).append(" | ").append(android.os.Build.MANUFACTURER).append(' ')
                 .append(android.os.Build.MODEL).append(" | Android ").append(android.os.Build.VERSION.RELEASE).append('\n');
@@ -60,12 +60,12 @@ final class CameraReport {
         }
         for (String rel : new String[] {"ikernel.log", "root/private/var/log/com.apple.xpc.launchd/launchd.log", "gpu-host.log"}) {
             File f = new File(home, rel);
-            if (!f.isFile()) continue;
+            if (rel.startsWith("root/") ? !GuestFile.plain(root, f) : !f.isFile()) continue;
             s.append("\n## iOS side, camera lines: ").append(rel).append('\n')
                     .append(filter(f)).append('\n');
         }
         File crashes = new File(home, "root/private/var/mobile/Library/Logs/CrashReporter");
-        File[] list = crashes.listFiles((d, n) -> n.toLowerCase(java.util.Locale.ROOT).contains("camera"));
+        File[] list = crashes.listFiles(f -> f.getName().toLowerCase(java.util.Locale.ROOT).contains("camera") && GuestFile.plain(root, f));
         if (list != null) for (int i = 0; i < Math.min(3, list.length); i++)
             s.append("\n## iOS crash report: ").append(list[i].getName()).append('\n').append(AppLog.tail(list[i], 64 << 10)).append('\n');
         return s.toString();

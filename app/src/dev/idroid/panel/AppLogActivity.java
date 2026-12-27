@@ -67,12 +67,13 @@ public final class AppLogActivity extends Activity {
         root.addView(row);
         row = new LinearLayout(this);  // two a row: four broke their words in a larger font
         row.addView(button(R.string.applog_copy, v -> copy()));
-        row.addView(button(R.string.applog_save, v -> save()));
+        boolean saves = android.os.Build.VERSION.SDK_INT >= 29;  // AppLog.newDownload
+        if (saves) row.addView(button(R.string.applog_save, v -> save()));
         root.addView(row);
         LinearLayout whole = new LinearLayout(this);  // the buttons share a row's width
         whole.addView(button(R.string.applog_cam, v -> exportCamera()));
         whole.addView(button(R.string.applog_full, v -> exportFull()));
-        root.addView(whole);
+        if (saves) root.addView(whole);
         text = new TextView(this);
         text.setTypeface(Typeface.MONOSPACE);
         text.setTextSize(11);

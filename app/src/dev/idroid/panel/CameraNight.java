@@ -31,6 +31,9 @@ final class CameraNight {
         return !dim && !dark(iso, boost) || freeMemory < 3L << 29 ? 1 : PHOTOS;
     }
 
+    /** Whether photos of this size can be merged (night_new); of others a burst would only give a grainy one. */
+    static boolean fits(int w, int h) { return w >= 512 && h >= 512 && w <= 8192 && h <= 8192 && w % 16 == 0 && h % 16 == 0; }
+
     /** The average brightness a merged photo gets, from that of one of its photos: with less noise in it, the dark can be lifted. */
     static double target(double mean) { return mean >= 110 ? 0 : Math.min(mean * 1.25, 110); }
 

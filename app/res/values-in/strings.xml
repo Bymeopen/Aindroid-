@@ -343,6 +343,7 @@
     <string name="settings_performance_detail">Frame rate yang ditampilkan, kecepatan refresh layar, dan target sistem tamu</string>
     <string name="settings_feedback">Laporkan masalah</string>
     <string name="settings_feedback_detail">Di GitHub: laporan bug, pertanyaan, atau saran</string>
+    <string name="settings_feedback_detail_fork">Di halaman GitHub iDroid, aplikasi asal aiDroid. Sebutkan di sana bahwa Anda memakai aiDroid.</string>
     <string name="feedback_prefill">Buka laporan bug dengan info berikut</string>
     <string name="feedback_chooser">Pilih di GitHub tanpa membagikan info perangkat</string>
     <string name="settings_logs">Bagikan log</string>
@@ -443,6 +444,10 @@
     <string name="settings_priv_status_shizuku_root">Aktif (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Aktif (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Ketuk untuk menghubungkan atau mengubah mode</string>
+    <string name="settings_mac_capture_keys">Kirim semua tombol ke macOS</string>
+    <string name="settings_mac_capture_keys_on">Selama aiDroid tampil di depan, keyboard fisik hanya dipakai macOS: Win/Command, Ctrl, Alt, dan pintasannya (Command-Tab, Control-Spasi…) masuk ke Mac, bukan ke Android.</string>
+    <string name="settings_mac_capture_keys_needs_bridge">Memerlukan bridge akses khusus (Shizuku atau Root) di bawah. Sebelum itu, Android tetap memakai Win/Command, Alt-Tab, Ctrl-Spasi, dan pintasan sistem lainnya.</string>
+    <string name="settings_mac_capture_keys_off">Nonaktif: Android menerima tombol lebih dulu dan tetap memakai pintasan sistemnya. Aktifkan agar Win/Command, Alt-Tab, Ctrl-Spasi, dan lainnya masuk ke macOS lewat bridge akses khusus di bawah.</string>
     <string name="settings_mac_orientation">Orientasi layar</string>
     <string name="settings_mac_orientation_landscape">Lanskap</string>
     <string name="settings_mac_orientation_portrait">Potret</string>
@@ -465,6 +470,7 @@
     <string name="gallery_sync_detail">Foto, video, dan tangkapan layar baru di iOS langsung disalin ke album aiDroid di galeri Android dengan kualitas asli. Salinan tetap ada walau aslinya dihapus di iOS, dan memakai ruang penyimpanan sendiri. Aktif secara bawaan.</string>
     <string name="firmware_backup">Cadangkan firmware yang diunduh</string>
     <string name="firmware_backup_detail">Setelah firmware diunduh, salinannya disimpan di Download/aindroid/firmware agar instal ulang tidak perlu mengunduh lagi. Perlu ruang kosong untuk salinan sekaligus proses instal.</string>
+    <string name="firmware_backup_skipped">Ruang kosong kurang: cadangan firmware di Download/aindroid/firmware tidak lengkap.</string>
     <string name="firmware_restore">Pulihkan firmware dari folder cadangan</string>
     <string name="firmware_restore_hint">Jika firmware pernah dicadangkan, pilih folder Download/aindroid/firmware agar tidak perlu mengunduh lagi.</string>
     <string name="firmware_restoring">Memulihkan firmware…</string>

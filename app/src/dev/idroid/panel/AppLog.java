@@ -52,7 +52,7 @@ final class AppLog {
         try {
             File dir = dir(c);
             if (!dir.isDirectory() && !dir.mkdirs()) return;
-            prune(dir, KEEP - 1);
+            prune(dir, KEEP - 1, c.getPackageName());
             String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
             File f = new File(dir, "session-" + stamp + "-" + Process.myPid() + ".log");
             current = f;
@@ -527,12 +527,13 @@ final class AppLog {
     static final long KEEP_BYTES = 400L << 20;
 
     /** Deletes the oldest session files so that at most `keep` remain (names sort by time), and of those but the newest no more than KEEP_BYTES. */
-    static void prune(File dir, int keep) {
+    static void prune(File dir, int keep, String app) {
         File[] files = sessions(dir);
         long bytes = 0;
         for (int i = 0; i < files.length; i++) {
             bytes += files[i].length();
-            if (i >= keep || i > 0 && bytes > KEEP_BYTES) files[i].delete();
+            // The watch has a process of its own: its start must not take the log of a run that goes on.
+            if ((i >= keep || i > 0 && bytes > KEEP_BYTES) && !running(files[i], app)) files[i].delete();
         }
     }
 

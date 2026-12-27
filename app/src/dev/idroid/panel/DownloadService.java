@@ -159,6 +159,8 @@ public final class DownloadService extends Service {
                         // A copy for later reinstalls, before the install uses the files (FirmwareBackup).
                         backingUp = true;
                         if (!cancelled) FirmwareBackup.run(this, () -> cancelled);
+                        if (!cancelled && FirmwareBackup.skipped > 0)
+                            main.post(() -> Toast.makeText(this, R.string.firmware_backup_skipped, Toast.LENGTH_LONG).show());
                         backingUp = false;
                         installing = new FirmwareInstall(this);
                         if (!cancelled) installing.run();

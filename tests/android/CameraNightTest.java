@@ -20,6 +20,7 @@ public final class CameraNightTest {
         byte[] picture = new byte[9 + 1000];
         java.util.Arrays.fill(picture, 9, picture.length, (byte) 200);
         check(CameraNight.mean(picture, 9, 1000) == 200 && CameraNight.mean(picture, 9, 0) == 0, "brightness is counted without a sign");
+        check(CameraNight.fits(4096, 3072) && !CameraNight.fits(4080, 3060) && !CameraNight.fits(4000, 3000), "a burst only of what can be merged");
         check(CameraNight.ENOUGH < CameraNight.NO_MERGE, "what came in time is merged");
         System.out.println("CameraNightTest ok");
     }

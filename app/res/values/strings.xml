@@ -349,6 +349,7 @@
     <string name="settings_performance_detail">Delivered frame rate, screen refresh and guest target</string>
     <string name="settings_feedback">Report a problem</string>
     <string name="settings_feedback_detail">On GitHub: a bug report, a question or an idea</string>
+    <string name="settings_feedback_detail_fork">On the GitHub page of iDroid, which aiDroid is made from. Say there that you use aiDroid.</string>
     <string name="feedback_prefill">Open bug report with these details</string>
     <string name="feedback_chooser">Choose on GitHub without sharing details</string>
     <string name="settings_logs">Share logs</string>
@@ -468,6 +469,7 @@
     <string name="gallery_sync_detail">New photos, videos and screenshots in iOS are copied at once to the aiDroid album of Android\'s gallery, in full quality. Copies stay when you delete the originals in iOS, and take storage of their own. On by default.</string>
     <string name="firmware_backup">Back up downloaded firmware</string>
     <string name="firmware_backup_detail">Right after a firmware download, copies it to Download/aindroid/firmware so a reinstall needs no new download. Needs free space for the copy plus the installation.</string>
+    <string name="firmware_backup_skipped">Not enough free space: the firmware backup in Download/aindroid/firmware is incomplete.</string>
     <string name="firmware_restore">Restore firmware from a backup folder</string>
     <string name="firmware_restore_hint">If you backed up the firmware before, choose the Download/aindroid/firmware folder instead of downloading again.</string>
     <string name="firmware_restoring">Restoring the firmware…</string>
