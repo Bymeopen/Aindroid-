@@ -351,6 +351,26 @@ var codePatches = []codePatch{
 	// Forcing just the Espresso engine later fails during upsampling.
 	{addr: 0x1A5F10D10, phone: true, sum: "d03414dba7970e7ba2c1f5520768ee55f916496a57c2b2baeaf3aa2f2b51cbe6",
 		words: []uint32{branch(0x1A5F10D10, 0x1A5EA3D14) | 0x80000000}},
+	// Camera with Formats > High Efficiency on. A HEIC photo is HEVC tiles from Apple's encoder
+	// (-12908, then -12782 from the tile session and -17102 from CMPhoto), so every photo was
+	// taken and then lost. Films are HEVC through the phone's MediaCodec and stay so: only the
+	// photos go the way of Most Compatible, as JPEG.
+	// AVFCapture (24B156): -[AVCapturePhotoOutput _HEVCAndHEIFAreAvailableForSourceDevice:]
+	// always takes its exit for a device without HEIF, so no app is offered hvc1 or HEIC.
+	{addr: 0x1ADCFA4EC, phone: true, sum: "6fd5ec24bf07b909d6653a4787c7c31c8d4cb70dd07e2bb12a55d8f87b62f8fa",
+		words: []uint32{branch(0x1ADCFA4EC, 0x1ADCFA55C)}},
+	// CameraUI (24B156): -[CAMUserPreferences photoEncodingBehavior] always takes its exit for a
+	// device without HEVC. videoEncodingBehavior... reads the preference by itself.
+	{addr: 0x1BF2119A0, phone: true, sum: "6172a103526e9f4ecdf171f9efac711439b305df8ee69ee1288228eb865fdc64",
+		words: []uint32{branch(0x1BF2119A0, 0x1BF2119B4)}},
+	// AVFCapture (24B156): the size of a film made from Photo mode (QuickTake) is the Live
+	// Photo's, and -[AVCapturePhotoOutput _updateLivePhotoMovieDimensionsForSourceDevice:]
+	// makes that 0x0 for a format without Live Photos. CMCapture then scales each frame up to
+	// the photo format's 4096x3072 and the film has 3 pictures a second. Skip the two questions
+	// about Live Photos, which stay off: the size is the format's, up to 1920x1440, as an
+	// iPhone's. cbz x21 (no format), to the 0x0 exit; b to the size.
+	{addr: 0x1ADCE6298, phone: true, sum: "bbdca8931693ab9ad2b422e7cfc7357431464b0dc25e8d4a9edb410e49654439",
+		words: []uint32{cbz64(0x1ADCE6298, 21, 0x1ADCE62C8), branch(0x1ADCE629C, 0x1ADCE62AC)}},
 }
 
 const fullScreenPC = 0x226A19290
@@ -1588,8 +1608,8 @@ func patchCache(dir string) error {
 // (`fwprep job`): the cache's files are patched in place, as `cache -patch-only` does, once for
 // each version of the list (a patch already made is left). The Data volume is not touched.
 const (
-	watchCachePatchVersion = "2\n"        // 1: the empty face gallery; 2: appsRestoreFile
-	phoneCachePatchVersion = "phone-15\n" // 1: display gamut; 2: display query retry budget (also iPad); 3: ChronoServices PNG icons; 4: snapshots' gamut; 5: also iPad; 6: SpringBoard snapshot; 7: App Library search; 8: Clock and Calendar bases; 9: skip cameracaptured ISP shader prewarm; 10: AirPlay real-time PTP clock on host time; 11: HEVC streams past the rate control that needs Apple's encoder; 12: apps fill a screen of a size no iPhone has; 13: missing poster staging URL; 14: Vision subject masks on CPU; 15: H.264 export frame rate hint
+	watchCachePatchVersion = "2\n"                   // 1: the empty face gallery; 2: appsRestoreFile
+	phoneCachePatchVersion = "phone-15-aindroid-1\n" // 1: display gamut; 2: display query retry budget (also iPad); 3: ChronoServices PNG icons; 4: snapshots' gamut; 5: also iPad; 6: SpringBoard snapshot; 7: App Library search; 8: Clock and Calendar bases; 9: skip cameracaptured ISP shader prewarm; 10: AirPlay real-time PTP clock on host time; 11: HEVC streams past the rate control that needs Apple's encoder; 12: apps fill a screen of a size no iPhone has; 13: missing poster staging URL; 14: Vision subject masks on CPU; 15: H.264 export frame rate hint; aindroid-1: Camera photos as JPEG, QuickTake at 1920x1440 (a name of its own, so that upstream's 16 is applied too)
 )
 
 func refreshCachePatches(root string) error {

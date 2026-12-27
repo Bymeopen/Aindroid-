@@ -1038,6 +1038,22 @@ final class CameraLink implements Closeable {
         return idx >= 0 ? ranges[idx] : null;
     }
 
+    /** The frame rates of a recording that did not ask for 60 fps, or null for the preview's. */
+    private android.util.Range<Integer> filmFpsRange() {
+        if (recordings == 0 || cameraInfo == null || targetFpsRange != null) return null;
+        android.util.Range<Integer>[] ranges =
+                cameraInfo.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+        if (ranges == null) return null;
+        int[] lowers = new int[ranges.length];
+        int[] uppers = new int[ranges.length];
+        for (int i = 0; i < ranges.length; i++) {
+            lowers[i] = ranges[i].getLower();
+            uppers[i] = ranges[i].getUpper();
+        }
+        int idx = CameraSelection.selectFilmRangeIndex(lowers, uppers);
+        return idx >= 0 ? ranges[idx] : null;
+    }
+
     private void applyTargetFps(Client client) {
         if (closed || current != client || activeClient != client || paused
                 || session == null || camera == null || reader == null)
@@ -1087,6 +1103,9 @@ final class CameraLink implements Closeable {
                 && targetFpsRange != null && targetFpsRange.getUpper() > 30;
         if (highFps) {
             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange);
+        } else if (template == CameraDevice.TEMPLATE_PREVIEW) {
+            android.util.Range<Integer> film = filmFpsRange();
+            if (film != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, film);
         }
         if (highFps && supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES,
                 CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO))
@@ -1212,12 +1231,13 @@ final class CameraLink implements Closeable {
             // Here, not on the encoder's thread: openPreview() could undo it in between. Refused, it would only cut the edges off.
             if (steady != null) steady.calm(recordings == 0 || CameraSteady.refused);
             Client client = current;
+            android.util.Range<Integer> film = filmFpsRange();
             Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")
-                    + (targetFpsRange == null ? "" : ", fps " + targetFpsRange) + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", gyro " + gyroSteady());
+                    + (targetFpsRange != null ? ", fps " + targetFpsRange : film != null ? ", fps " + film : "") + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", gyro " + gyroSteady());
             // A flash being metered keeps its request; the preview's comes after it, as it is by then.
-            if (client == null || session == null || reader == null || !gyroSteady() || activeFlashCaptureMode != 0) return;
+            if (client == null || session == null || reader == null || activeFlashCaptureMode != 0) return;
             try { repeatPreview(client, false); }
-            catch (CameraAccessException | RuntimeException e) { Log.w("iDroidCamera", "lens stabilization not changed", e); }
+            catch (CameraAccessException | RuntimeException e) { Log.w("iDroidCamera", "recording's frame rate and lens stabilization not changed", e); }
         });
     }
 

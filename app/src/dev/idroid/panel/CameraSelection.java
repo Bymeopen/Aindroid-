@@ -134,4 +134,19 @@ final class CameraSelection<T> {
         }
         return best;
     }
+
+    /**
+     * The AE target FPS range for a recording at up to 30 fps: the one that ends at 30 and lets
+     * the rate fall least. The preview's own reaches down to 5 or 10 fps, and in a dim room the
+     * camera then exposes for 70 ms: 14 pictures a second in the film. Returns -1 where no range
+     * keeps 24 fps, and the preview's stays.
+     */
+    static int selectFilmRangeIndex(int[] lowers, int[] uppers) {
+        if (lowers == null || uppers == null || lowers.length != uppers.length) return -1;
+        int best = -1;
+        for (int i = 0; i < lowers.length; i++)
+            if (uppers[i] == 30 && lowers[i] >= 24 && lowers[i] <= 30
+                    && (best < 0 || lowers[i] > lowers[best])) best = i;
+        return best;
+    }
 }

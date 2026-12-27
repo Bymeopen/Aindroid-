@@ -95,6 +95,17 @@ public final class CameraSelectionTest {
         if (CameraSelection.selectFpsRangeIndex(lo120, hi120, 60, 60) != -1)
             throw new AssertionError("120 fps only range must not be selected for 60 fps");
 
+        // A Xiaomi 17's main and front cameras: a film keeps 30 fps where the preview may fall to 5.
+        if (CameraSelection.selectFilmRangeIndex(
+                new int[]{5, 5, 10, 5, 15, 5, 24, 5, 7, 30, 5, 60},
+                new int[]{7, 10, 10, 15, 15, 20, 24, 30, 30, 30, 60, 60}) != 9
+                || CameraSelection.selectFilmRangeIndex(new int[]{30, 24}, new int[]{30, 30}) != 0
+                || CameraSelection.selectFilmRangeIndex(new int[]{15, 24}, new int[]{30, 30}) != 1)
+            throw new AssertionError("a film must take the steadiest range that ends at 30 fps");
+        if (CameraSelection.selectFilmRangeIndex(new int[]{15, 24, 60}, new int[]{30, 24, 60}) != -1
+                || CameraSelection.selectFilmRangeIndex(null, null) != -1)
+            throw new AssertionError("without a steady 30 fps range the preview's must stay");
+
         // Distinct rear camera IDs with different FPS capabilities under Prefer Ultra Wide.
         if (!"wide-30".equals(CameraSelection.rearCapabilitySource(true, "back-60", "wide-30")))
             throw new AssertionError("Prefer Ultra Wide must use wide source for Back Camera FPS capability");
