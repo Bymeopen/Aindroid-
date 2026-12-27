@@ -25,6 +25,26 @@ final class CameraSteady implements SensorEventListener {
     /** Settings switch, on by default; with it off the camera's own stabilization is asked for. */
     static final String ENABLED = "camera_stabilize_gyro";
     static final double CROP = 1.2;
+    /**
+     * How long a recording's frames are held back at most, for their view to be planned by what the phone does next. Each keeps
+     * the time it was taken, which is what iOS sets it to the sound by; only the viewfinder is that much later.
+     */
+    static final long AHEAD_NS = 200_000_000;
+    /** The most frames held back for that, at 30 a second. */
+    static final int HELD = 8;
+    /**
+     * iOS's viewfinder leaves out every other frame that comes over 100 ms later than the stream's first one did
+     * (guest/camera/preview-layer.m). Frames wait no longer than that allows.
+     */
+    private static final long LATE_NS = 90_000_000, FRAME_NS = 34_000_000;
+
+    /**
+     * Whether the oldest frame held is to be drawn now and not when the next one comes. age: ns since it was taken; first: the
+     * same for the stream's first frame, when it was sent; span: ns to the newest frame held.
+     */
+    static boolean due(long age, long first, long span, int held) {
+        return held >= HELD || span >= AHEAD_NS || age + FRAME_NS > first + LATE_NS;
+    }
     /** The gyroscope did not match the picture on this phone: not used again until the app restarts. */
     static volatile boolean refused;
     // Right, down and forward of an upright phone's picture as the sensor reads it (a quarter turn),
@@ -190,6 +210,10 @@ final class CameraSteady implements SensorEventListener {
     void calm(boolean calm) { this.calm = calm; }
     /** Whether the edges are given up now, also when the gyroscope was refused meanwhile. */
     boolean crops() { return !calm; }
+    /** Whether frames are to be held back now. More than 30 a second would take twice the memory. */
+    boolean looksAhead() { return !calm && !refused && !fast; }
+    void fast(boolean fast) { this.fast = fast; }
+    private volatile boolean fast;
     private volatile boolean calm;
     private int calmed;
     /** What the thread that draws was last set up for. */
@@ -206,6 +230,7 @@ final class CameraSteady implements SensorEventListener {
             hinted = false;
         }
         calm(handle, calm);
+        ahead(handle, looksAhead() ? AHEAD_NS : 0);
         if (calm) calmed++;
         // The camera zooms by itself; the edges given up stay the same share of its picture.
         double ratio = drawn = ratio(timestamp);
@@ -235,11 +260,11 @@ final class CameraSteady implements SensorEventListener {
     }
 
     private void log() {
-        double[] v = new double[13];
+        double[] v = new double[14];
         stats(handle, v);
         Log.i("iDroidCamera", String.format(Locale.ROOT, "gyro stabilization: %.0f frames (%.0f without gyro, %.0f at the edge), shake %.2f -> %.2f px,"
-                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame (lately %.1f), exposure %.1f skew %.1f ms, zoom %.2f by camera %.2f (asked %.2f), %d late, %s copy, %d only enlarged",
-                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), recent / 1e6 / Math.max(1, frames - logged), exposure / 1e6, skew / 1e6, base, drawn, asked, gaps, scratch == null ? "no" : "with", calmed)
+                + " picture/gyro x %.2f y %.2f (match %.2f %.2f, %.0f samples), clock %+.0f ms, gain %.2f %.2f, %.1f ms a frame (lately %.1f), exposure %.1f skew %.1f ms, zoom %.2f by camera %.2f (asked %.2f), %d late, %s copy, %d only enlarged, looked %.0f ms ahead",
+                v[0], v[1], v[2], v[9], v[10], v[4], v[5], v[6], v[7], v[3], v[8], v[11], v[12], spent / 1e6 / Math.max(1, frames), recent / 1e6 / Math.max(1, frames - logged), exposure / 1e6, skew / 1e6, base, drawn, asked, gaps, scratch == null ? "no" : "with", calmed, v[13])
                 + "; " + PhoneLoad.now(context));
         recent = 0;
         logged = frames;
@@ -272,6 +297,7 @@ final class CameraSteady implements SensorEventListener {
     private static native void destroy(long handle);
     private static native void gyro(long handle, long t, float x, float y, float z);
     private static native void calm(long handle, boolean calm);
+    private static native void ahead(long handle, long ns);
     private static native void zoom(long handle, double focal, double crop);
     private static native int frame(long handle, byte[] src, byte[] dst, int at, long timestamp, long exposure, long skew);
     private static native int picture(long handle, int w, int h, java.nio.ByteBuffer y, int yRow, java.nio.ByteBuffer u, java.nio.ByteBuffer v, int uvRow,

@@ -216,6 +216,52 @@ static void swing(void) {
   free(in); free(out);
 }
 
+// Someone turning, or walking, with a hand's shake, and a gyroscope that is known unevenly far ahead: the most and the usual change of the view's speed, in rad a frame.
+static void moving(int64_t ahead, double speed, double stride, double* most, double* usual, int* clamped, double* arrived) {
+  uint8_t *in = calloc(1, W * H * 3 / 2), *out = malloc(OW * OH * 3 / 2);
+  Stab* s = stab_new(W, H, OW, OH, F, BACK, 1.2);
+  stab_ahead(s, ahead ? 200000000 : 0);
+  double fed = 0, before = 0, was = 0, sum = 0, all = 0;
+  *most = 0;
+  for (int n = 0; n < 150; n++) {
+    double t = 0.1 + n / 30.0, q[4];
+    for (; fed < t + 0.015 + ahead * 1e-9 + 0.03 * (n % 2); fed += 0.005) {
+      double up = fmin(1, fmax(0, (fed - 1) / 0.25)), down = fmin(1, fmax(0, (fed - 2.2) / 0.12));
+      double w = speed * (up - down) + stride * 2 * M_PI * 0.95 * cos(2 * M_PI * 0.95 * fed) + 0.05 * sin(2 * M_PI * 5.3 * fed);
+      stab_gyro(s, 5000000000000LL + (int64_t)(fed * 1e9), w, 0.05 * sin(2 * M_PI * 6.1 * fed), 0);
+    }
+    check(stab_frame(s, in, out, 5000000000000LL + (int64_t)(t * 1e9), 0, 0) == 0, "steadied while moving", n);
+    stab_view(s, q);
+    double angle = 2 * atan2(-q[2], q[0]), step = remainder(angle - before, 2 * M_PI);
+    if (n > 5) { *most = fmax(*most, fabs(step - was)); sum += (step - was) * (step - was); }
+    was = step;
+    before = angle;
+    if (n) all += step;
+  }
+  StabStats st;
+  stab_stats(s, &st);
+  *usual = sqrt(sum / 144);
+  *clamped = st.clamped;
+  *arrived = all;
+  stab_free(s);
+  free(in); free(out);
+}
+// With frames held back the view knows of a turn before it comes.
+static void foreseen(void) {
+  const struct { int64_t ahead; double speed, stride, share; } how[] = {
+      {200000000, 0.5, 0, 0.5}, {200000000, 1.5, 0, 0.4}, {100000000, 1, 0, 0.8}, {100000000, 1.5, 0, 0.7}, {200000000, 0, 0.035, 0.9}};
+  for (int i = 0; i < 5; i++) {
+    double most[2], usual[2], arrived[2];
+    int clamped[2];
+    for (int k = 0; k < 2; k++) moving(k ? how[i].ahead : 0, how[i].speed, how[i].stride, &most[k], &usual[k], &clamped[k], &arrived[k]);
+    printf("%d ms ahead, turn %.1f rad/s, stride %.3f: speed changes by %.4f -> %.4f at most, %.4f -> %.4f usually, at the edge %d -> %d\n", (int)(how[i].ahead / 1000000), how[i].speed, how[i].stride,
+           most[0], most[1], usual[0], usual[1], clamped[0], clamped[1]);
+    check(most[1] < how[i].share * most[0], "looking ahead smooths starts, stops and steps", most[1] / most[0]);
+    check(clamped[1] == 0, "looking ahead keeps off the edge", clamped[1]);
+    check(fabs(arrived[1] - how[i].speed * (1.2 - 0.125 + 0.06)) < 0.1, "the view arrives where the phone does", arrived[1]);
+  }
+}
+
 int main(void) {
   // The phone reports the pose of its back camera as this quaternion (x, y, z, w): the same axes.
   double x = -0.707107, y = 0.707107, pose[9] = {1 - 2 * y * y, 2 * x * y, 0, 2 * x * y, 1 - 2 * x * x, 0, 0, 0, 1 - 2 * (x * x + y * y)};
@@ -223,6 +269,7 @@ int main(void) {
 
   calm();
   swing();
+  foreseen();
   Run r = run(4, 0, 0, 1, BACK);
   show("shake", r);
   check(r.code == 0, "steadied", r.code);

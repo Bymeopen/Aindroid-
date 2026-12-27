@@ -34,6 +34,8 @@ struct Stab {
   Quat view;
   double rate[3];  // of the imaginary camera
   double pace[3];  // of the phone, without its shake
+  double push[3];  // the acceleration in use while looking ahead
+  int64_t ahead;   // how much later the gyroscope is known than a frame is drawn
   int64_t last;    // middle of the previous frame, 0 before the first
   int64_t shift;
   Fit fit[SHIFTS][2], recent[2];
@@ -217,15 +219,60 @@ static void spring(Stab* s, Quat now, const double turning[3], double dt) {
   }
   s->view = unit(mul(s->view, turn(step, 1)));
 }
-static void follow(Stab* s, Quat old, Quat now, const Quat edge[3], double dt) {
-  double d[3];
+static const double ROOM = 0.9;
+enum { LOOKS = 24 };  // points looked at ahead
+// Moves the imaginary camera by dt to time t, knowing where the phone will be until t + reach: with the smallest steady
+// acceleration that keeps every point of that way within the room there is, and otherwise slowly back to the middle.
+static void foresee(Stab* s, int64_t t, double reach, double dt) {
+  // How far a turn may go until the picture's own edge shows. Less than all of it, for a roll takes from both.
+  double X = s->w / 2.0 / s->f / s->gain[0], Y = s->h / 2.0 / s->f / s->gain[1];
+  double room[3] = {ROOM * (atan(Y) - atan(Y / s->crop)), ROOM * (atan(X) - atan(X / s->crop)), 0.15 * (1 - 1 / s->crop)};
+  double lo[3], hi[3], here[3], there[3] = {0};
+  Quat q, back = inv(s->view);
+  if (!orientation(s, t, &q)) return;
+  angles(mul(back, q), here);
+  for (int i = 0; i < 3; i++) { lo[i] = -1e9; hi[i] = 1e9; }
+  for (int n = 1; n <= LOOKS; n++) {
+    double h = reach * n / LOOKS, half = h * h / 2;
+    if (!orientation(s, t + (int64_t)(h * 1e9), &q)) return;
+    angles(mul(back, q), there);
+    for (int i = 0; i < 3; i++) {
+      double d = there[i] - s->rate[i] * h;
+      lo[i] = fmax(lo[i], (d - room[i]) / half);
+      hi[i] = fmin(hi[i], (d + room[i]) / half);
+    }
+  }
+  const double w = 2 * M_PI * 0.15;
+  for (int i = 0; i < 3; i++) {
+    double a = w * w * here[i] + 1.4 * w * ((there[i] - here[i]) / reach - s->rate[i]);
+    a = lo[i] > hi[i] ? (lo[i] + hi[i]) / 2 : fmin(hi[i], fmax(lo[i], a));
+    s->push[i] += (1 - exp(-dt / 0.015)) * (a - s->push[i]);
+    s->rate[i] += s->push[i] * dt;
+  }
+  s->view = unit(mul(s->view, turn(s->rate, dt)));
+}
+
+// How far ahead of t the gyroscope is known, in seconds, or 0 when not far enough to go by.
+static double reach(const Stab* s, int64_t t) {
+  if (!s->ahead || !s->count) return 0;
+  int64_t known = at(s, 0)->t - t;
+  if (known > s->ahead) known = s->ahead;
+  return known < 60000000 ? 0 : known * 1e-9;
+}
+
+static void follow(Stab* s, Quat old, Quat now, const Quat edge[3], double dt, int64_t t) {
+  double d[3], known = reach(s, t);
   Quat before = s->view;
   // Step by step along the way the phone went: near the edge, where the spring is stiff, one step as long as a frame at
   // 30 a second overshoots, and the picture swings back and forth when a fast pan starts or stops.
   int steps = (int)ceil(dt / 0.02);
   angles(mul(inv(old), now), d);
   double turning[3] = {d[0] / dt, d[1] / dt, d[2] / dt};
-  for (int i = 1; i <= steps; i++) spring(s, i == steps ? now : mul(old, turn(d, (double)i / steps)), turning, dt / steps);
+  s->st.ahead_ms += (known * 1e3 - s->st.ahead_ms) * 0.1;
+  if (known > 0) {
+    int n = (int)ceil(dt / 0.0085);
+    for (int i = 1; i <= n; i++) foresee(s, t - (int64_t)(dt * 1e9 * (n - i + 1) / n), known, dt / n);
+  } else for (int i = 1; i <= steps; i++) spring(s, i == steps ? now : mul(old, turn(d, (double)i / steps)), turning, dt / steps);
   if (fits(s, s->view, edge)) return;
   s->st.clamped++;
   angles(mul(inv(now), s->view), d);
@@ -426,6 +473,7 @@ static int enlarge(const Stab* s, const StabPicture* src, uint8_t* dst) {
 }
 
 void stab_calm(Stab* s, int calm) { s->calm = calm; }
+void stab_ahead(Stab* s, int64_t ns) { s->ahead = ns > 0 ? ns : 0; }
 
 static void* worker(void* arg) {
   Stab* s = arg;
@@ -604,11 +652,18 @@ int stab_picture(Stab* s, const StabPicture* src, uint8_t* dst, int64_t ts, int6
     s->view = now;
     memset(s->rate, 0, sizeof s->rate);
     memset(s->pace, 0, sizeof s->pace);
+    memset(s->push, 0, sizeof s->push);
+    double known = reach(s, middle);
+    Quat then;
+    if (known > 0 && orientation(s, middle + (int64_t)(known * 1e9), &then)) {  // a film that starts within a turn
+      angles(mul(inv(now), then), s->rate);
+      for (int i = 0; i < 3; i++) s->rate[i] /= known;
+    }
     s->runs = 0;
   } else {
     Quat was = s->view;
     double in[2], out[2];
-    follow(s, old, now, edge, dt);
+    follow(s, old, now, edge, dt, middle);
     moved(s, old, now, in);
     moved(s, was, s->view, out);
     for (int i = 0; i < 2; i++) { in[i] /= 30 * dt; out[i] /= 30 * dt; }  // a dropped frame is not a shake

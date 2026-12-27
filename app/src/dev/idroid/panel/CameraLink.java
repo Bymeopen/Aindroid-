@@ -72,6 +72,8 @@ final class CameraLink implements Closeable {
         final boolean front;
         /** The back camera at its widest zoom ratio, the guest's "Back Ultra Wide Camera". */
         final boolean wide;
+        /** Camera handler only. How long after it was taken the first frame was sent, in ns: iOS counts how late others are from there. */
+        long firstAge = -1;
         // Camera handler only. Each shutter byte needs its own frame on a preview-only stream.
         final CameraMetering.Point point = new CameraMetering.Point();
         int bias;
@@ -1088,6 +1090,7 @@ final class CameraLink implements Closeable {
         android.util.Range<Integer> resolved = resolveFpsRange(cameraInfo, preview, still, stillReaderIsJpeg, req);
         if (resolved == null ? targetFpsRange == null : resolved.equals(targetFpsRange)) return;
         targetFpsRange = resolved;
+        if (steady != null) steady.fast(resolved != null && resolved.getUpper() > 30);
         Log.i("iDroidCamera", "Camera2 target FPS -> "
                 + (resolved == null ? "default (<=30)" : resolved)
                 + (req == null ? "" : " (requested " + req.min + "-" + req.max + ")"));
@@ -1320,6 +1323,7 @@ final class CameraLink implements Closeable {
                             activity, cameraInfo, previewSize, pairedStill, stillReaderIsJpeg) >= 60;
                     targetFpsRange = resolveFpsRange(
                             cameraInfo, previewSize, pairedStill, stillReaderIsJpeg, client.requestedFps);
+                    if (steady != null) steady.fast(targetFpsRange != null && targetFpsRange.getUpper() > 30);
                     Size still = stillReader != null ? new Size(stillReader.getWidth(), stillReader.getHeight()) : shown;
                     boolean swap = copyRotation == 90 || copyRotation == 270;
                     ByteBuffer dimensions = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
@@ -1513,7 +1517,7 @@ final class CameraLink implements Closeable {
         ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
         final int readerGen = tag == 0 ? client.previewShots.readerGeneration() : 0;
         // acquireLatestImage needs two free slots in addition to the waiting preview.
-        int maxImages = tag == 1 ? 2 : 3;
+        int maxImages = tag == 1 ? 2 : steadier == null ? 3 : 3 + CameraSteady.HELD;
         ImageReader images = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, maxImages);
         images.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
             private final Runnable drain = () -> onImageAvailable(images);
@@ -1521,6 +1525,22 @@ final class CameraLink implements Closeable {
             private Image pending;
             private boolean shotAtAcquisition;
             private boolean pendingIsShot;
+            /** Pictures of a recording, oldest first, until the gyroscope has told what comes after them. */
+            private final java.util.ArrayDeque<Image> held = new java.util.ArrayDeque<>();
+
+            /** The next picture whose turn it is, or null. After a recording those still held go first. */
+            private Image nextHeld(ImageReader source) {
+                while (held.size() < CameraSteady.HELD) {
+                    Image next = source.acquireNextImage();
+                    if (next == null) break;
+                    held.addLast(next);
+                }
+                if (sending || held.isEmpty()) return null;
+                long oldest = held.getFirst().getTimestamp();
+                boolean due = !steadier.looksAhead() || CameraSteady.due(android.os.SystemClock.elapsedRealtimeNanos() - oldest,
+                        client.firstAge, held.getLast().getTimestamp() - oldest, held.size());
+                return due ? held.pollFirst() : null;
+            }
 
             @Override public void onImageAvailable(ImageReader source) {
                 if (current != client || (source != reader && source != stillReader)) return;
@@ -1537,7 +1557,8 @@ final class CameraLink implements Closeable {
                 if (client.previewShots.deferUntilFlashTimestamp(drain)) return;
                 boolean ordered = client.previewShots.awaitingFlash();
                 for (;;) {
-                    Image next = ordered ? source.acquireNextImage() : source.acquireLatestImage();
+                    Image next = steadier != null && (steadier.looksAhead() || !held.isEmpty()) ? nextHeld(source)
+                            : ordered ? source.acquireNextImage() : source.acquireLatestImage();
                     if (next == null) return;
                     int action = client.previewShots.onFrameAcquired(next.getTimestamp(), sending);
                     if (ordered && !client.previewShots.awaitingFlash()) {
@@ -1571,6 +1592,7 @@ final class CameraLink implements Closeable {
                 try (Image image = next) {
                     retries = errors = 0;
                     header.putLong(1, image.getTimestamp());
+                    if (client.firstAge < 0) client.firstAge = Math.max(0, android.os.SystemClock.elapsedRealtimeNanos() - image.getTimestamp());
                     Image.Plane[] planes = image.getPlanes();
                     Image.Plane y = planes[0], u = planes[1], v = planes[2];
                     // Straight from the camera's planes where they are laid out for it: one copy of a large picture less.
@@ -1604,7 +1626,7 @@ final class CameraLink implements Closeable {
                                         && !client.previewShots.isBusyForNextFlash())
                                     drainDeferredStillShots(client);
                             } else latest.close();
-                        } else if (current == client && source == reader && client.previewShots.awaitingFlash()) {
+                        } else if (current == client && source == reader && (!held.isEmpty() || client.previewShots.awaitingFlash())) {
                             onImageAvailable(source);
                         }
                     });

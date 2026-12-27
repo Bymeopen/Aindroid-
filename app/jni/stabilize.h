@@ -16,6 +16,9 @@ void stab_zoom(Stab* s, double focal, double crop);
 // calm: frames are only enlarged, by the caller alone and at a fraction of the work, until it is taken back; steadying then starts anew
 // from where the phone points, so that the picture does not jump.
 void stab_calm(Stab* s, int calm);
+// The caller holds frames back until the gyroscope has told this many ns more: a turn is then joined and left over all that time
+// instead of at the edge. 0: not at all. Frames for which the gyroscope is not that far are steadied as without.
+void stab_ahead(Stab* s, int64_t ns);
 // Turning rate in rad/s about the device's axes; ns on the clock the frames have.
 void stab_gyro(Stab* s, int64_t t, double x, double y, double z);
 // ts: start of the first row's exposure. skew: from the first row to the last, negative when the
@@ -35,6 +38,7 @@ typedef struct {
   double slope[2], corr[2];             // picture's motion against the gyroscope's, x and y (1 is perfect)
   double shift_ms;                      // correction found for the clocks
   double shake_in, shake_out;           // mean change of motion between frames, source pixels, before and after
+  double ahead_ms;                      // how far ahead the gyroscope was known lately
   double gain[2];                       // enlargement of the gyroscope's motion in use
 } StabStats;
 void stab_stats(const Stab* s, StabStats* out);
