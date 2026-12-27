@@ -78,7 +78,10 @@ final class VideoEncoderLink {
         try { w = in.readInt(); }
         catch (EOFException e) { return; }  // a session that had no frame
         int h = in.readInt();
-        if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || ((w | h) & 1) != 0) return;
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || ((w | h) & 1) != 0) {
+            Log.w(TAG, "Size " + w + "x" + h + " refused");
+            return;
+        }
         int defaultRate = (cameraRate > 30 && cameraRate <= 240) ? cameraRate : 30;
         int rate = screen ? in.readInt() : (carplay ? CARPLAY_FPS : defaultRate);
         int bits = screen ? in.readInt()
@@ -141,7 +144,10 @@ final class VideoEncoderLink {
                 }
             }
         }
-        if (codec == null) return;
+        if (codec == null) {
+            Log.w(TAG, "No hardware " + mime + " for " + w + "x" + h + " @" + rate + "fps " + (bits / 1000) + "kbps");
+            return;
+        }
         try {
             new VideoEncoderLink(codec, w, h, rate, chosenBits, screen, carplay, chosenCbr, minBits, maxBits)
                     .record(socket, in, out);
