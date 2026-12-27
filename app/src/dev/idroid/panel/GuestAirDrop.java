@@ -15,11 +15,11 @@ import android.os.Looper;
 import android.util.Log;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 
@@ -103,7 +103,8 @@ final class GuestAirDrop {
                 + "partial=" + oneLine(partial) + "\n";
         File target = new File(dir, STRINGS_FILE);
         File tmp = new File(dir, STRINGS_FILE + ".new");
-        try (OutputStream out = new FileOutputStream(tmp)) {
+        Files.deleteIfExists(tmp.toPath());  // iOS can write here: never through a link it left
+        try (OutputStream out = Files.newOutputStream(tmp.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
             out.write(body.getBytes(StandardCharsets.UTF_8));
         }
         if (!tmp.renameTo(target)) {
