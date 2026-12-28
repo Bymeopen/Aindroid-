@@ -3012,6 +3012,16 @@ int main() {
     const bool bytes_ok = memcmp(src_m, dst_m, kLen) == 0;
     check(kr == 0 && bytes_ok && prepare_hits.load(std::memory_order_relaxed) >= 1,
           "large aligned vm_copy into watch-protected Shared mapping prepares write and succeeds");
+    // A read's EFAULT whose page another thread has made writable since: nothing changes here,
+    // but the caller must still be told to try again.
+    gpu::g_prepare_write_hook = [](uint64_t, uint64_t) -> bool { return false; };
+    gpu::g_is_watched_writable_hook = [](uint64_t lo, uint64_t hi) -> bool {
+      return lo >= watched_lo && hi <= watched_hi;
+    };
+    check(memobj::prepare_write(kDst, 64), "a page another writer restored is worth a retry");
+    check(!memobj::prepare_write(kDst + kLen, 64), "an unwatched page is not");
+    gpu::g_is_watched_writable_hook = nullptr;
+    gpu::g_prepare_write_hook = nullptr;
     // Also verify concurrent reprotection between initial prepare_write and classify_copy_target:
     // on call 1 (vm_copy's pre-classify prepare_write), simulate a concurrent Doorbell reprotecting
     // dst back to PROT_READ; classify_copy_target must still accept via gpu::is_watched_writable,

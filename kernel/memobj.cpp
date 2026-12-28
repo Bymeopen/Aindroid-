@@ -1970,9 +1970,12 @@ bool handle_write_fault(int sig, int si_code, uint64_t pc, uint64_t addr) {
 bool prepare_write(uint64_t addr, uint64_t len) {
   if (!len) return false;
   bool changed = gpu::prepare_write(addr, len);
-  if (g_cow_count.load(std::memory_order_relaxed) == 0) return changed;
   uint64_t hi = addr + len;
   if (hi < addr) return changed;
+  // Another thread's write may have made a watched page writable between this caller's EFAULT
+  // and now. Nothing is left to change then, but the caller's one retry succeeds.
+  const bool writable = !changed && gpu::is_watched_writable(addr, hi);
+  if (g_cow_count.load(std::memory_order_relaxed) == 0) return changed || writable;
   LocalGuard lg;
   for (int i = g_local_used - 1; i >= 0; --i) {
     LocalMap& m = g_local[i];
@@ -1986,7 +1989,7 @@ bool prepare_write(uint64_t addr, uint64_t len) {
     }
   }
   if (changed) bump_maps_gen();
-  return changed;
+  return changed || writable;
 }
 
 void note_region(uint64_t addr, uint64_t len) { g_regions.add(addr, addr + vm::round_up(len)); }
