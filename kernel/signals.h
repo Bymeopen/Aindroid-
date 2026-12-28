@@ -45,7 +45,7 @@ struct ThreadHost {
   uint64_t tmp_x16;     // +72: fast-svc scratch for guest x16 (entry.S / trampoline)
   uint32_t pending_sigs;   // +80: per-thread pending Darwin signals (checked in entry.S)
   uint32_t guest_sigmask;  // +84: per-thread blocked Darwin signals (checked in entry.S)
-  int32_t suspend_count;   // +88: Mach thread_suspend outstanding count (checked in entry.S)
+  int32_t suspend_count;   // +88: the guest's thread_suspends and ikernel's holds (checked in entry.S)
   uint32_t traps;          // +92: how many it has made (trap.cpp: when to look at the quiescent counter)
   alignas(16) uint64_t fast_q[64];  // +96: saved guest q0..q31 (512 bytes)
   alignas(16) ucontext_t fast_uc;   // +608: guest register frame for userspace fast svc
@@ -99,6 +99,9 @@ struct ThreadHost {
   // Per-thread POSIX cancellation flags (XNU bsd/sys/user.h uthread.uu_flag:
   // UT_NOTCANCELPT, UT_CANCEL, UT_CANCELED, UT_CANCELDISABLE). Atomic accesses.
   uint32_t cancel_flags;
+  // How many of suspend_count are ikernel's own holds (thread_get_state, thread_terminate, exec);
+  // the others are the guest's thread_suspends. Under RetiredHold.
+  int32_t suspend_holds;
 };
 static_assert(__builtin_offsetof(ThreadHost, host_x18) == 8);
 static_assert(__builtin_offsetof(ThreadHost, host_tpidr) == 48);

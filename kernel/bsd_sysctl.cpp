@@ -291,6 +291,7 @@ const Entry kEntries[] = {
     {"security.mac.amfi.developer_mode_status", {0}, [] { return i32(1); }},
     // The package tree survives turning the package manager off. Only the boot option authorizes its service.
     {"kern.idroid.packages", {0}, [] { return i32(proc::g_packages_enabled); }},
+    {"kern.idroid.tweaks", {0}, [] { return i32(proc::g_tweaks_enabled && !proc::safe_mode_active()); }},
     {"kern.idroid.bluetooth", {0}, [] { return i32(bluetooth::socket_path != nullptr); }},
     {"security.mac.sandbox.sentinel", {0}, [] { return str(".sb-00000000"); }},
 };

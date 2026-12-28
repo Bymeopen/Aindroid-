@@ -8,6 +8,9 @@
 // sets it on its panel layer and says when it is off the screen; then the image goes back to
 // the queue. Nothing reads or copies a pixel here.
 //
+// Where the driver can, and it is not PanVK (presents_ring), the library draws into a ring of
+// its own buffers instead and hands them to `present_ahb`, past the reader and its queue.
+//
 // The app listens on a socket this process (adb's shell user) may not connect to, so a relay
 // run as the app's user carries the packets: `relay` is its command line, to which the number
 // of the inherited socket is appended.
@@ -79,7 +82,8 @@ class DisplayOut {
         : (AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
            AHARDWAREBUFFER_USAGE_COMPOSER_OVERLAY);
     sink.max_images = static_cast<uint32_t>(kImages);
-    sink.present = &DisplayOut::present_ahb_trampoline;
+    // Without `present` the library draws into the reader's window.
+    sink.present = presents_ring() ? &DisplayOut::present_ahb_trampoline : nullptr;
     sink.retire_ring = &DisplayOut::retire_ahb_ring_trampoline;
     return sink;
   }
@@ -181,6 +185,18 @@ class DisplayOut {
   }
 
  private:
+  // Whether the library presents its own buffers. Not with PanVK: a frame's fence is waited for
+  // on the CPU there (poll_panvk_fence_locked), and for the ring that is on the window's render
+  // thread, which then draws nothing until the GPU has finished the frame. On Malis with
+  // two queues the driver waits as well, before it gives the fence out, so polling elsewhere
+  // would not free the thread. The reader waits on its own thread. IDROID_PRESENT_RING=1 or 0
+  // takes the ring or the reader regardless.
+  bool presents_ring() const {
+    const char* asked = getenv("IDROID_PRESENT_RING");
+    if (asked && *asked) return strcmp(asked, "0") != 0;
+    return !panvk_;
+  }
+
   // 120 Hz presentation with async release-fence feedback can legitimately keep 5-6 images
   // in flight at once (app/jni/display.c caches up to kBuffers = 16).
   static constexpr int32_t kImages = 8;

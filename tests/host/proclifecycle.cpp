@@ -70,6 +70,7 @@ void note_region(uint64_t, uint64_t) { fatal("unexpected memory region"); }
 // The dyld test calls task_info directly and never queries audit or VM statistics.
 namespace trap {
 AuditIdentity audit_identity_of_pid(int32_t) { fatal("unexpected audit query"); }
+uint32_t received_persona(uint32_t sent) { return sent; }
 void task_counters(int, uint8_t (&)[96], bool) { fatal("unexpected task statistics"); }
 }
 namespace vm { uint64_t mapped_bytes() { fatal("unexpected VM query"); } }

@@ -183,6 +183,7 @@ struct DirtyState {
   bool by_self;         // dirty, as the process itself says
   bool by_other;        // and as another one said of it (launchd, shutting down)
   int64_t clean_at_ns;  // when it last went clean, or began to be tracked
+  int64_t tracked_at_ns;  // when it began to be tracked: soon after it started
 
   bool dirty() const { return by_self || by_other; }
   // In the middle of its work, or so shortly after it that more may follow: a daemon goes
@@ -225,6 +226,7 @@ struct MemoryStatus {
   static constexpr uint32_t kPriorityAssertion = 1u << 2;  // P_MEMSTAT_PRIORITY_ASSERTION
   static constexpr uint32_t kElevatedInactive = 1u << 3;   // P_MEMSTAT_USE_ELEVATED_INACTIVE_BAND
   static constexpr uint32_t kEffectiveInit = 1u << 4;      // effective_priority initialized
+  static constexpr uint32_t kMemlimitSet = 1u << 5;        // explicit memlimit_active set
 
   // posix_spawnattr psa_jetsam_flags bits (XNU bsd/sys/spawn_internal.h).
   static constexpr uint16_t kSpawnJetsamSet = 0x8000;
@@ -238,6 +240,7 @@ struct MemoryStatus {
   static constexpr uint32_t kCmdGetPriorityList = 1;
   static constexpr uint32_t kCmdSetPriorityProperties = 2;
   static constexpr uint32_t kCmdGetJetsamSnapshot = 3;
+  static constexpr uint32_t kCmdSetMemlimitProperties = 7;
   static constexpr uint32_t kCmdElevatedInactiveEnable = 14;
   static constexpr uint32_t kCmdElevatedInactiveDisable = 15;
   static constexpr uint32_t kCmdSetProcessIsManaged = 16;
@@ -249,6 +252,8 @@ struct MemoryStatus {
   int32_t requested_priority;
   int32_t effective_priority;
   int32_t assertion_priority;
+  int32_t memlimit_active;    // MB (-1 = system default / unlimited)
+  int32_t memlimit_inactive;  // MB (-1 = system default / unlimited)
   int64_t idle_since_ns;  // steady_clock ns when effective_priority last entered kPrioIdle
   uint64_t user_data;
   uint32_t state;
@@ -427,7 +432,9 @@ bool is_reapable_idle_managed_appex(const char* path, const DirtyState& dirty,
 class IdleExitHistory {
  public:
   static constexpr int64_t kFastRespawnNs = 300000000000LL;  // 5 minutes
-  bool may_reap(const char* path, int64_t clean_at_ns);
+  // back_ns: when the process was first seen again, on reaped()'s clock. Idle-exit gives when it
+  // last went idle, a swap shed when it began to be tracked, however long it worked after that.
+  bool may_reap(const char* path, int64_t back_ns);
   void reaped(const char* path, int64_t now_ns);
 
  private:
@@ -630,6 +637,7 @@ extern const char* g_p_core_programs;
 extern const char* g_e_core_programs;
 extern bool g_packages_enabled;  // read-only boot decision for the installer
 extern bool g_tweaks_enabled;
+bool safe_mode_active();         // true after SpringBoard crashes twice with tweaks
 // --refresh HZ, as the variable Core Animation reads its display's beat from (null: none):
 // added to the environment of every program.
 extern const char* g_panel_env;
@@ -641,6 +649,9 @@ extern const char* g_panel_env;
 inline constexpr uint32_t kNoPersona = 0xffffffffu;
 inline constexpr uint32_t kSystemPersona = 99;  // PERSONA_SYSTEM_UID
 uint32_t persona_of_pid(int32_t pid);
+// The calling process's, without the process table's lock: it is set before the process runs
+// and never changes after that (posix_spawn takes no persona with POSIX_SPAWN_SETEXEC).
+uint32_t self_persona();
 // The audit session id (au_asid_t) of this process or another (default 100000).
 int32_t asid();
 void set_asid(int32_t id);

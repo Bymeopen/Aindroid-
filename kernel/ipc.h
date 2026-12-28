@@ -79,6 +79,10 @@ int exception_ports_set(ExcTarget target, uint64_t target_id, int32_t expected_p
 int exception_ports_swap(ExcTarget target, uint64_t target_id, int32_t expected_pid, uint32_t mask,
                          uint32_t new_port_name, int32_t behavior, int32_t flavor,
                          ExceptionPorts* out);
+// Lightweight corpse exception delivery (host_exc[EXC_CORPSE_NOTIFY] with
+// MACH_EXCEPTION_BACKTRACE_PREFERRED -> mach_exception_raise_backtrace).
+bool has_corpse_backtrace_handler();
+bool deliver_corpse_backtrace(uint64_t kcdata_slot, int64_t code0, int64_t code1);
 
 // Per-thread adopted Mach voucher (bsdthread_ctl SET_SELF, workqueue return,
 // thread_{get,set}_mach_voucher, and persona GET/INFO).

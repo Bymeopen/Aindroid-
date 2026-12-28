@@ -172,7 +172,7 @@ final class Kernel {
         // Before the options below are taken out: any kernel option makes this a custom boot.
         boolean customArgs = !extra.isEmpty();
         BootStats.CarPlayMode carPlay = BootStats.takeCarPlay(extra);
-        if (device != Device.PHONE) extra = BootStats.withoutPhonePackageFlags(extra);
+        if (!device.ios() && !device.tvos()) extra = BootStats.withoutPhonePackageFlags(extra);
         java.util.List<String> decoders = takeDecoderOptions(extra, device == Device.MAC);
         String customSerial = serial(c);
         String bootSerial = resolveBootSerial(defaultSerial(c), customSerial, extra);
@@ -221,8 +221,11 @@ final class Kernel {
         File root = new File(home, "root");
         android.content.SharedPreferences panelPrefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
         boolean camera = device != Device.PHONE || !safe && panelPrefs.getBoolean(CameraLink.ENABLED, true);
-        boolean packagesSetting = !safe && device == Device.PHONE
-                && panelPrefs.getBoolean(PackageBootstrap.ENABLED + device.model, false);
+        // Keep --packages enabled on non-safe iOS/tvOS boots so first-time online bootstrap
+        // installation (postinst /bin/sh scripts and in-session terminal spawns) works without
+        // a reboot; all --packages paths are no-ops when no bootstrap root exists, and --tweaks
+        // stays gated separately below on an installed bootstrap + explicit opt-in.
+        boolean packages = !safe && (device.ios() || device == Device.TV);
         PhoneDisplay display = null, lighter = null;
         String macPanelSpec = null;
         if (device == Device.PHONE) {
@@ -257,7 +260,7 @@ final class Kernel {
             // passcode the user may not be able to type.
             boolean lockScreen = device == Device.PHONE && !safe
                     && panelPrefs.getBoolean(LockScreen.LOCK_PREF, false);
-            GuestFiles.install(c, root, camera, packagesSetting, islandFill, lockScreen);
+            GuestFiles.install(c, root, camera, packages, islandFill, lockScreen);
             syncAppliedSerial(home, bootSerial);
             if (device.ios()) Locales.apply(c, root);  // Android's languages, region, clock format
         };
@@ -279,8 +282,9 @@ final class Kernel {
         boolean displayReady = CarPlay.enabled(c);
         boolean enableIap = regularPhone && (carPlay == BootStats.CarPlayMode.BLUETOOTH || displayReady);
         if (enableIap) cmd.add(displayReady ? "--carplay" : "--carplay-bluetooth");
-        boolean packages = packagesSetting && PackageBootstrap.isInstalled(root);
-        boolean tweaks = packages && panelPrefs.getBoolean(PackageBootstrap.TWEAKS_ENABLED + device.model, false);
+        boolean tweaks = packages
+                && panelPrefs.getBoolean(DaemonClient.TWEAKS_ENABLED + device.model, false)
+                && DaemonClient.readLocalBootstrap(root) != null;
         if (packages && !extra.contains("--packages")) cmd.add("--packages");
         if (tweaks && !extra.contains("--tweaks")) cmd.add("--tweaks");
         if (device == Device.MAC) {
@@ -618,6 +622,84 @@ final class Kernel {
         // one's panel link is gone (its own socket), not beside the old one's last moments.
         awaitPanelGone(c);
         Device.select(c, d);
+    }
+
+    interface OfflineTask<T> {
+        T run() throws IOException, InterruptedException;
+    }
+
+    /**
+     * Stops the guest for {@code d}, verifies that no {@code libikernel.so} process remains
+     * alive under this app UID, and runs {@code task} while holding both the Kernel monitor
+     * and the WatchActivity lock so no concurrent boot or device switch can race with offline
+     * root maintenance.
+     */
+    static synchronized <T> T runOfflineMaintenance(Context c, Device d, OfflineTask<T> task)
+            throws IOException, InterruptedException {
+        final Object[] result = new Object[1];
+        final IOException[] ioErr = new IOException[1];
+        final InterruptedException[] intErr = new InterruptedException[1];
+        WatchActivity.locked(c, () -> {
+            // Only refuse repair for a pending guest IPA transaction while the guest is
+            // actually alive; a stale BootStats left by a failed boot or unexpected exit
+            // must not block recovery when the guest is no longer running.
+            final boolean running = d == Device.current(c)
+                    && ((process != null && process.isAlive()) || panelAnswers(c));
+            if (running && new InstallJobs(d.home(c)).guestBusy()) {
+                ioErr[0] = new IOException(c.getString(R.string.settings_delete_system_installing));
+                return null;
+            }
+            if (d == Device.current(c)) {
+                switchLocked(c, d);
+            } else if (d == Device.WATCH && Device.current(c) == Device.PHONE) {
+                WatchActivity.retire(c);
+                killAll(false, true);
+            }
+            if (panelAnswers(c)) {
+                ioErr[0] = new IOException(d.system + " is still running");
+                return null;
+            }
+            boolean stillAlive = true;
+            for (int i = 0; i < 30; ++i) {
+                File[] all = new File("/proc").listFiles();
+                if (all == null) {
+                    ioErr[0] = new IOException("Cannot check guest processes");
+                    return null;
+                }
+                boolean alive = false;
+                for (File f : all) {
+                    try {
+                        if (Os.stat(f.getPath()).st_uid == android.os.Process.myUid()
+                                && exePath(Os.readlink(f + "/exe")).endsWith("/libikernel.so")) {
+                            alive = true;
+                            break;
+                        }
+                    } catch (ErrnoException ignored) { }
+                }
+                if (!alive) {
+                    stillAlive = false;
+                    break;
+                }
+                android.os.SystemClock.sleep(100);
+            }
+            if (stillAlive) {
+                ioErr[0] = new IOException("Guest processes are still running");
+                return null;
+            }
+            try {
+                result[0] = task.run();
+            } catch (IOException e) {
+                ioErr[0] = e;
+            } catch (InterruptedException e) {
+                intErr[0] = e;
+            }
+            return null;
+        });
+        if (ioErr[0] != null) throw ioErr[0];
+        if (intErr[0] != null) throw intErr[0];
+        @SuppressWarnings("unchecked")
+        T typed = (T) result[0];
+        return typed;
     }
 
     static synchronized void offline(Context c) throws IOException {

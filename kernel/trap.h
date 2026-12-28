@@ -256,6 +256,10 @@ void event_created(const char* host);
 // The audit user id (auid) for an audit session id (bsd_misc.cpp), or -1 (AU_DEFAUDITID).
 int32_t audit_auid_of(int32_t asid);
 
+// The persona a voucher received in a message has for this process (bsd_misc.cpp), given
+// the one it was sent with.
+uint32_t received_persona(uint32_t sent);
+
 // Snapshot membership and metadata across session adoption/reclamation. Call outside
 // the IPC lock; message construction already pins its lookup with that lock.
 struct AuditIdentity { int32_t asid, auid; };
@@ -277,5 +281,7 @@ Sys fsetattrlist_fd(int fd, uint64_t alist, uint64_t buf, size_t size, uint64_t 
 
 const char* bsd_name(int num);
 const char* mach_name(int num);
+bool is_internal_exec_fd(int fd);
+void reset_darwin_proc_prio();
 
 }  // namespace idroid::trap

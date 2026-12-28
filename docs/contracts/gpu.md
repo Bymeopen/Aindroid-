@@ -32,10 +32,10 @@ is built and is tested: [gpu/README.md](../../gpu/README.md).
 - **G2. The GPU link is the stage boundary.** `SOCK_SEQPACKET` connections carrying
   requests and replies (or one-way `kMethodNoReply` packets on the client's ordered
   connection when `kOpen` advertises `kOpenOneWay`, optionally upgraded via
-  `kAttachShmRpc` to a shared-memory SPSC RPC ring in `kernel/gpu_shm_rpc.h` when
-  `kOpen` advertises `kOpenShmRpc`), magic `IGLK`, operations 1 to 22
-  (`kernel/gpu_link.h`). `gpu_link.h` and `gpu_shm_rpc.h` include no `ikernel` header, so
-  a host builds against them alone.
+  `kAttachShmRpc` [v1] or `kAttachShmRpcWatch` [v2] to a shared-memory SPSC RPC ring in
+  `kernel/gpu_shm_rpc.h` when `kOpen` advertises `kOpenShmRpc` / `kOpenShmRpcWatch`),
+  magic `IGLK`, operations 1 to 23 (`kernel/gpu_link.h`). `gpu_link.h` and `gpu_shm_rpc.h`
+  include no `ikernel` header, so a host builds against them alone.
 
   When `kOpen` returns `kOpenOneWay` in `out[0]`, the client keeps a dedicated ordered
   connection and may send `kMethodNoReply` (op 21) without waiting for a reply packet for
@@ -70,9 +70,14 @@ is built and is tested: [gpu/README.md](../../gpu/README.md).
     passes a `dma-buf` fd via `SCM_RIGHTS` alongside a descriptor-relative `map_offset` and
     `map_size` so `ikernel` maps coherent GPU memory directly into the guest process and
     unmaps it before `PoolGive` (selector `17`) or client close;
-  - optionally, a per-client shared-memory SPSC RPC ring (`kAttachShmRpc`, when `kOpen`
-    advertises `kOpenShmRpc`) carrying ordered `kMethod` and `kMethodNoReply` calls
-    (`kernel/gpu_shm_rpc.h`).
+  - optionally, a per-client shared-memory SPSC RPC ring (`kAttachShmRpc` when `kOpen`
+    advertises `kOpenShmRpc`, or `kAttachShmRpcWatch` when `kOpen` also advertises
+    `kOpenShmRpcWatch`) carrying ordered `kMethod` and `kMethodNoReply` calls; the v2
+    watch extension (`ShmRpcWatch` in `kernel/gpu_shm_rpc.h`) appends per-4 KiB-page Shared
+    pool write-protection watch bitmaps (`pool_prot`/`pool_dirty`) so `gpu-host` can
+    announce dirty or unprotected copied-over texture pages to the translator before commit
+    instead of re-copying static Shared pool textures on every submission, while mixed-version
+    peers continue to negotiate v1 via `kAttachShmRpc`.
 
   The GPU host and the guest processes must therefore be able to map the same memory.
 - **G5. Presentation has two paths.** With a presenter (`kPresent`, `kSwap`), the swap's

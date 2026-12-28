@@ -55,3 +55,5 @@ graphics-the-precompile-replay-s-marker-covers-its-l.patch
 guest-reclaim-idle-queue-buffers-on-region-exhaustio.patch
 Android-present-directly-via-AHardwareBuffer-and-SYN.patch
 pool-support-mapping-Shared-pool-pieces-via-exported.patch
+cmdbuf-deal-buffers-with-leading-waits-and-trailing-.patch
+pool-support-guest-write-protection-watch-sync-for-S.patch

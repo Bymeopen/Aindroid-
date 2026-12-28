@@ -43,6 +43,7 @@
 #include "threads.h"
 #include "tcp_endpoints.h"
 #include "ipc.h"
+#include "kcdata.h"
 #include "iokit.h"
 #include "sandbox.h"
 #include "shm.h"
@@ -262,7 +263,6 @@ int main(int argc, char** argv) {
   if (packages_enabled) {
     envs[0] = "PATH=/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:/usr/bin:/bin:/usr/sbin:/sbin";
   }
-  envs[nenv] = nullptr;
   const char* program = argv[i];
   snprintf(g_exe_path, sizeof g_exe_path, "%s", program);
 
@@ -394,6 +394,7 @@ int main(int argc, char** argv) {
   fsevents::init();
   if (darwin::g_macos_ssv) tcp_endpoints::init();
   memobj::init();
+  kcdata::init();
   if (first_pid == 1) memobj::start_collector();
   iosurface::init();
   iokit::init_input();
@@ -415,6 +416,32 @@ int main(int argc, char** argv) {
   umask(0022);
   install_signal_handlers();
   install_seccomp();
+  // Load launchdhook-idroid.dylib into PID 1 (/sbin/launchd) on iOS/tvOS when present,
+  // aligning with vphone-cli's LaunchHook -> SystemHook injection chain.
+  static std::string launchd_insert_env;
+  if (first_pid == 1 && !identity::mac()) {
+    char hook_host[path::kMax];
+    if (path::resolve("/usr/lib/launchdhook-idroid.dylib", true, hook_host) == 0 &&
+        access(hook_host, R_OK) == 0) {
+      int insert_idx = -1;
+      for (int e = 0; e < nenv; ++e) {
+        if (envs[e] && strncmp(envs[e], "DYLD_INSERT_LIBRARIES=", 22) == 0) {
+          insert_idx = e;
+          break;
+        }
+      }
+      if (insert_idx >= 0) {
+        if (strstr(envs[insert_idx] + 22, "/usr/lib/launchdhook-idroid.dylib") == nullptr) {
+          launchd_insert_env = std::string("DYLD_INSERT_LIBRARIES=/usr/lib/launchdhook-idroid.dylib:") +
+                               (envs[insert_idx] + 22);
+          envs[insert_idx] = launchd_insert_env.c_str();
+        }
+      } else if (nenv < 31) {
+        envs[nenv++] = "DYLD_INSERT_LIBRARIES=/usr/lib/launchdhook-idroid.dylib";
+      }
+    }
+  }
+  envs[nenv] = nullptr;
   char* gargv[64];
   int gargc = 0;
   for (int k = i; k < argc && gargc < 63; ++k) gargv[gargc++] = argv[k];
