@@ -200,6 +200,9 @@ final class CameraLink implements Closeable {
     private static volatile boolean sourceRefused;
     /** Encoder sessions of the camera's own process: a recording is running while there is one. */
     private volatile int recordings;
+    /** Camera handler only. A recording's frames so far, and how long iOS took to accept them, in ns. */
+    private int written;
+    private long writing, longestWrite;
     // Camera handler only. The recording needs the camera held at 30 fps; and how many dark frames in a row it had.
     private boolean filmHeld;
     private int darkFrames;
@@ -1416,7 +1419,10 @@ final class CameraLink implements Closeable {
             darkFrames = 0;
             android.util.Range<Integer> film = filmFpsRange();
             Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")
-                    + (targetFpsRange != null ? ", fps " + targetFpsRange : film != null ? ", fps " + film : "") + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", exposure " + lastExposure / 1_000_000 + " ms, gyro " + gyroSteady());
+                    + (targetFpsRange != null ? ", fps " + targetFpsRange : film != null ? ", fps " + film : "") + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", exposure " + lastExposure / 1_000_000 + " ms, gyro " + gyroSteady()
+                    + (films || written == 0 ? "" : ", " + written + " frames sent, " + writing / written / 1_000_000 + " ms each and " + longestWrite / 1_000_000 + " at most"));
+            written = 0;
+            writing = longestWrite = 0;
             // A flash being metered keeps its request; the preview's comes after it, as it is by then.
             if (client == null || session == null || reader == null || activeFlashCaptureMode != 0) return;
             try { repeatPreview(client, false); }
@@ -1867,10 +1873,9 @@ final class CameraLink implements Closeable {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
         int payload = 1 + Long.BYTES;
         CameraSteady steadier = tag == 0 ? steady : null;
-        byte[] frame = new byte[payload + (steadier == null ? width * height : shown.getWidth() * shown.getHeight()) * 3 / 2];
+        byte[] firstFrame = new byte[payload + (steadier == null ? width * height : shown.getWidth() * shown.getHeight()) * 3 / 2];
         CameraYuv yuv = new CameraYuv(width, height, rotation);
-        frame[0] = (byte) tag;
-        ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
+        firstFrame[0] = (byte) tag;
         final int readerGen = tag == 0 ? client.previewShots.readerGeneration() : 0;
         // acquireLatestImage needs two free slots in addition to the waiting preview.
         int maxImages = tag == 1 ? 2 : steadier == null ? 3 : 3 + CameraSteady.HELD;
@@ -1883,6 +1888,10 @@ final class CameraLink implements Closeable {
             private boolean pendingIsShot;
             /** Pictures of a recording, oldest first, until the gyroscope has told what comes after them. */
             private final java.util.ArrayDeque<Image> held = new java.util.ArrayDeque<>();
+            /** Drawn here next. While a recording's frame is on its way to iOS the one after it is drawn into the other. */
+            private byte[] frame = firstFrame, other;
+            /** Drawn, and sent as soon as the one before it is. */
+            private byte[] ready;
 
             /** The next picture whose turn it is, or null. After a recording those still held go first. */
             private Image nextHeld(ImageReader source) {
@@ -1891,11 +1900,15 @@ final class CameraLink implements Closeable {
                     if (next == null) break;
                     held.addLast(next);
                 }
-                if (sending || held.isEmpty()) return null;
+                if (sending && !drawsAhead() || held.isEmpty()) return null;
                 long oldest = held.getFirst().getTimestamp();
                 boolean due = !steadier.looksAhead() || CameraSteady.due(android.os.SystemClock.elapsedRealtimeNanos() - oldest,
                         client.firstAge, held.getLast().getTimestamp() - oldest, held.size());
                 return due ? held.pollFirst() : null;
+            }
+
+            private boolean drawsAhead() {
+                return tag == 0 && ready == null && steadier.looksAhead() && pending == null && !client.previewShots.isBusyForNextFlash();
             }
 
             @Override public void onImageAvailable(ImageReader source) {
@@ -1916,6 +1929,18 @@ final class CameraLink implements Closeable {
                     Image next = steadier != null && (steadier.looksAhead() || !held.isEmpty()) ? nextHeld(source)
                             : ordered ? source.acquireNextImage() : source.acquireLatestImage();
                     if (next == null) return;
+                    if (sending && steadier != null && drawsAhead()) {
+                        if (other == null) {  // the only one there was is on its way
+                            other = frame;
+                            frame = new byte[other.length];
+                        }
+                        shotAtAcquisition = false;
+                        draw(next);
+                        ready = frame;
+                        frame = other;
+                        other = ready;
+                        return;
+                    }
                     int action = client.previewShots.onFrameAcquired(next.getTimestamp(), sending);
                     if (ordered && !client.previewShots.awaitingFlash()) {
                         handler.removeCallbacks(previewFlashTimeout);
@@ -1944,10 +1969,10 @@ final class CameraLink implements Closeable {
                 }
             }
 
-            private void send(ImageReader source, Image next) {
+            private void draw(Image next) {
                 try (Image image = next) {
                     retries = errors = 0;
-                    header.putLong(1, image.getTimestamp());
+                    ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).putLong(1, image.getTimestamp());
                     if (client.firstAge < 0) client.firstAge = Math.max(0, android.os.SystemClock.elapsedRealtimeNanos() - image.getTimestamp());
                     Image.Plane[] planes = image.getPlanes();
                     Image.Plane y = planes[0], u = planes[1], v = planes[2];
@@ -1962,12 +1987,41 @@ final class CameraLink implements Closeable {
                         frame[0] = (byte) (shotAtAcquisition ? 1 : 0);
                     }
                 }
+            }
+
+            private void send(ImageReader source, Image next) {
+                draw(next);
+                byte[] drawn = frame;
+                if (other != null) {
+                    frame = other;
+                    other = drawn;
+                }
+                write(source, drawn);
+            }
+
+            private void write(ImageReader source, byte[] drawn) {
                 sending = true;
                 sender.post(() -> {
-                    try { out.write(frame); }
+                    long start = System.nanoTime();
+                    try { out.write(drawn); }
                     catch (IOException e) { disconnect(client.socket); }
+                    long took = System.nanoTime() - start;
                     handler.post(() -> {
                         sending = false;
+                        if (tag == 0 && recordings > 0) {
+                            written++;
+                            writing += took;
+                            longestWrite = Math.max(longestWrite, took);
+                        }
+                        if (ready != null) {
+                            byte[] turn = ready;
+                            ready = null;
+                            if (current == client && source == reader) {
+                                write(source, turn);
+                                onImageAvailable(source);
+                            }
+                            return;
+                        }
                         if (tag == 1) onImageAvailable(source);
                         else if (pending != null) {
                             Image latest = pending;

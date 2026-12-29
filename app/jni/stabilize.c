@@ -312,6 +312,51 @@ static inline uint8_t blend(int p00, int p01, int p10, int p11, int fx, int fy) 
   return (uint8_t)(((a << 8) + fy * (b - a) + 32768) >> 16);
 }
 
+#ifdef __ARM_NEON
+// blend() for eight bytes at a time, to the same result: brightness, or four pairs of colours (n 2; `swap`: Cr lies first). Those
+// that do not all come from sixteen bytes of the same two rows go one by one.
+static int eights(const uint8_t* src, int row, uint8_t* out, int x, int to, int32_t* X, int32_t* Y, int32_t dx, int32_t dy, int n, int swap, int pw) {
+  const int each = 8 / n;
+  if (dx < 0) return x;
+  static const int32_t STEPS[2][8] = {{0, 1, 2, 3, 4, 5, 6, 7}, {0, 0, 1, 1, 2, 2, 3, 3}};
+  const int32x4_t s0 = vmulq_n_s32(vld1q_s32(STEPS[n - 1]), dx), s1 = vmulq_n_s32(vld1q_s32(STEPS[n - 1] + 4), dx);
+  const int32x4_t t0 = vmulq_n_s32(vld1q_s32(STEPS[n - 1]), dy), t1 = vmulq_n_s32(vld1q_s32(STEPS[n - 1] + 4), dy);
+  const uint8x8_t kind = n == 1 ? vdup_n_u8(0) : vreinterpret_u8_u16(vdup_n_u16(swap ? 0x0001 : 0x0100)), next = vdup_n_u8((uint8_t)n);
+  for (; x + each <= to; x += each, *X += each * dx, *Y += each * dy) {
+    int first = *X >> 16, last = (*X + (each - 1) * dx) >> 16, y = *Y >> 16;
+    if ((*Y + (each - 1) * dy) >> 16 != y || (last - first + 2) * n > 16 || first * n + 16 >= pw * n) {
+      // One by one, as the caller does it.
+      int32_t px = *X, py = *Y;
+      for (int k = 0; k < each; k++, px += dx, py += dy) {
+        const uint8_t *p = src + (size_t)(py >> 16) * row + (px >> 16) * n, *q = p + row;
+        for (int c = 0; c < n; c++) {
+          int b = c ^ swap;
+          out[n * (x + k) + c] = blend(p[b], p[b + n], q[b], q[b + n], px >> 8 & 255, py >> 8 & 255);
+        }
+      }
+      continue;
+    }
+    const uint8_t* p = src + (size_t)y * row + first * n;
+    uint8x16_t up = vld1q_u8(p), down = vld1q_u8(p + row);
+    int32x4_t base = vdupq_n_s32(*X), high = vdupq_n_s32(*Y);
+    int32x4_t xa = vaddq_s32(base, s0), xb = vaddq_s32(base, s1), ya = vaddq_s32(high, t0), yb = vaddq_s32(high, t1);
+    uint8x8_t fx = vmovn_u16(vcombine_u16(vreinterpret_u16_s16(vshrn_n_s32(xa, 8)), vreinterpret_u16_s16(vshrn_n_s32(xb, 8))));
+    uint16x8_t fy = vandq_u16(vcombine_u16(vreinterpret_u16_s16(vshrn_n_s32(ya, 8)), vreinterpret_u16_s16(vshrn_n_s32(yb, 8))), vdupq_n_u16(255));
+    int32x4_t from = vdupq_n_s32(first);
+    uint8x8_t at = vmovn_u16(vcombine_u16(vreinterpret_u16_s16(vmovn_s32(vsubq_s32(vshrq_n_s32(xa, 16), from))),
+                                          vreinterpret_u16_s16(vmovn_s32(vsubq_s32(vshrq_n_s32(xb, 16), from)))));
+    at = vadd_u8(vmul_u8(at, next), kind);
+    uint8x8_t a = vqtbl1_u8(up, at), b = vqtbl1_u8(up, vadd_u8(at, next)), c = vqtbl1_u8(down, at), d = vqtbl1_u8(down, vadd_u8(at, next));
+    uint16x8_t top = vmlsl_u8(vmlal_u8(vshll_n_u8(a, 8), b, fx), a, fx), low = vmlsl_u8(vmlal_u8(vshll_n_u8(c, 8), d, fx), c, fx);
+    uint32x4_t l = vshll_n_u16(vget_low_u16(top), 8), h = vshll_n_u16(vget_high_u16(top), 8);
+    l = vmlsl_u16(vmlal_u16(l, vget_low_u16(low), vget_low_u16(fy)), vget_low_u16(top), vget_low_u16(fy));
+    h = vmlsl_u16(vmlal_u16(h, vget_high_u16(low), vget_high_u16(fy)), vget_high_u16(top), vget_high_u16(fy));
+    vst1_u8(out + n * x, vmovn_u16(vcombine_u16(vrshrn_n_u32(l, 16), vrshrn_n_u32(h, 16))));
+  }
+  return x;
+}
+#endif
+
 // A pixel drawn between four others is softer than they are, the more so the less the picture is made smaller: some of what
 // sets it off from its neighbours is given back, in 256ths, but not what is as small as noise.
 static void crisp(const uint8_t* restrict up, const uint8_t* restrict p, const uint8_t* restrict down, uint8_t* restrict out, int w, int amount) {
@@ -366,7 +411,11 @@ static void* warp_band(void* arg) {
         if (g) {
           int32_t dx = (x1 - x0) / SEG, dy = (y1 - y0) / SEG, X = x0, Y = y0;
           int from = (g - 1) * SEG, to = g * SEG < qw ? g * SEG : qw;
-          for (int x = from; x < to; x++, X += dx, Y += dy) {
+          int x = from;
+#ifdef __ARM_NEON
+          x = eights(uv ? suv : src, uv ? uvrow : row, out, x, to, &X, &Y, dx, dy, uv ? 2 : 1, uv ? u : 0, pw);
+#endif
+          for (; x < to; x++, X += dx, Y += dy) {
             int fx = X >> 8 & 255, fy = Y >> 8 & 255;
             if (!uv) {
               const uint8_t* p = src + (size_t)(Y >> 16) * row + (X >> 16);
