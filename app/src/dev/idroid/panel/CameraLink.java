@@ -405,6 +405,9 @@ final class CameraLink implements Closeable {
                     byte[] handshake = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
                             .putFloat(maxZoom).array();
                     socket.getOutputStream().write(handshake);
+                    // The limit is not known yet: the guest would keep 1x for as long as this
+                    // socket lasts and enlarge the picture itself. Closed, it asks again.
+                    if (maxZoom <= 1.001f && owner.maxGuestZoom <= 0f) return;
                     socket.setSoTimeout(0);
                     int tag;
                     while ((tag = in.read()) == 1) {
