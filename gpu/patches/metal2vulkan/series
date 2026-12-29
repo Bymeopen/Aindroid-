@@ -101,3 +101,5 @@ Runtime-raise-Private-pool-unit-to-64-MiB-keep-2-res.patch
 Runtime-add-bounded-in-memory-cache-for-decoded-tran.patch
 Runtime-persist-hot-render-record-manifest-and-prelo.patch
 Runtime-skip-eager-home-move-clear-for-pooled-Memory.patch
+Runtime-preserve-DontCare-load-op-for-host-display-d.patch
+Runtime-allow-view-format-list-on-external-drawable-.patch

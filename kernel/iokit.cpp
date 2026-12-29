@@ -3562,6 +3562,8 @@ struct CursorImage {
   }
 };
 CursorImage g_cursor_image;
+std::mutex g_color_matrix_lock;
+uint64_t g_color_matrix_gen = 0;
 
 void update_cursor_layer(const std::string& inband, uint32_t sid, size_t delta) {
   const uint32_t panel_w = static_cast<uint32_t>(kPanelWidth);
@@ -3633,6 +3635,8 @@ void reset_after_fork() {
   new (&g_swaps) std::deque<Swap>();
   g_swaps_pid = 0;
   new (&g_cursor_image) CursorImage();
+  new (&g_color_matrix_lock) std::mutex();
+  g_color_matrix_gen = 0;
   // (Its surfaces are the parent's: the child makes its own, should it show swaps.)
   new (&g_composer) Composer();
   // Held, perhaps, by the parent's panel link and button threads, which are not here.
@@ -7448,7 +7452,13 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             memcpy(&v, inband.data() + 8 * i, 8);
             m[i] = static_cast<float>(static_cast<double>(v) / 4294967296.0);
           }
-          hostlink::color_matrix(m);
+          uint64_t gen = 0;
+          {
+            std::lock_guard<std::mutex> hold(g_color_matrix_lock);
+            hostlink::color_matrix(m);
+            gen = ++g_color_matrix_gen;
+          }
+          gpu::color_matrix(m, gen);
         } else if (selector == 18 && scalar_out >= 1) {  // IsMainDisplay
           // The virtual framebuffer drives the sole built-in panel.
           oscal[0] = 1;

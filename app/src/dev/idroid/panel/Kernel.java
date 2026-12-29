@@ -89,7 +89,7 @@ final class Kernel {
 
     /** Boots iOS unless it is running already (from this or an earlier app process). */
     static synchronized State boot(Context c) {
-        if (shuttingDown) return State.FAILED;
+        if (shuttingDown || displayFailure() != null) return State.FAILED;
         if (WatchActivity.companion) {
             return WatchActivity.locked(c, () -> {
                 if (!WatchActivity.available(c) || !panelAnswers(new File(c.getFilesDir(), "panel.sock")))
@@ -264,20 +264,21 @@ final class Kernel {
             syncAppliedSerial(home, bootSerial);
             if (device.ios()) Locales.apply(c, root);  // Android's languages, region, clock format
         };
-        java.util.List<String> gpu;
+        Gpu.Launch graphics;
         if (safe) {
             guestPrep.run();
-            gpu = java.util.Collections.emptyList();
+            graphics = Gpu.Launch.NONE;
         } else {
             Thread prepThread = new Thread(guestPrep, "guest-prep");
             prepThread.start();
             Runnable awaitPrep = () -> BootWait.joinUninterruptibly(prepThread);
             try {
-                gpu = Gpu.start(c, home, display, lighter, camera, awaitPrep);
+                graphics = Gpu.start(c, home, display, lighter, camera, awaitPrep);
             } finally {
                 awaitPrep.run();
             }
         }
+        java.util.List<String> gpu = graphics.options;
         // The worker can disable the display if the APK lacks the encoder.
         boolean displayReady = CarPlay.enabled(c);
         boolean enableIap = regularPhone && (carPlay == BootStats.CarPlayMode.BLUETOOTH || displayReady);
@@ -436,6 +437,8 @@ final class Kernel {
                 WifiLink.poke();
             }
             watchEnd(c.getApplicationContext(), process, ended, thisBoot);
+            if (graphics.displayHost != null && program.isEmpty() && !customArgs && !WatchActivity.companion)
+                watchDisplay(c.getApplicationContext(), graphics.displayHost, process, ended, thisBoot);
             return State.RUNNING;
         } catch (IOException e) {
             closeVideo();
@@ -952,6 +955,80 @@ final class Kernel {
         }, "ikernel-end");
         t.setDaemon(true);
         t.start();
+    }
+
+    // The failure belongs to a visit, not an Activity. The UI can retire the
+    // exact failure it showed without waiting on the boot lock in onStop.
+    static final class DisplayFailure {
+        final int boot;
+        final boolean ran;
+        final String detail;
+        private volatile boolean left;
+
+        DisplayFailure(int boot, boolean ran, int status) {
+            this.boot = boot;
+            this.ran = ran;
+            detail = Gpu.HOST + " (" + status + ") · " + LogShare.LOST_GPU;
+        }
+
+        void leave(boolean recreating) {
+            if (!recreating) left = true;
+        }
+    }
+
+    private static volatile DisplayFailure failedDisplay;
+
+    static DisplayFailure displayFailure() {
+        DisplayFailure failure = failedDisplay;
+        return failure != null && failure.boot == generation && !failure.left ? failure : null;
+    }
+
+    private static final java.util.EnumMap<Device, BootWait.DisplayRecovery> displayRecovery =
+            new java.util.EnumMap<>(Device.class);
+
+    // A driver crash takes the display with it but can leave launchd and the panel socket alive.
+    private static void watchDisplay(Context app, Process host, Process child, File marker, int boot) {
+        Thread watcher = new Thread(() -> {
+            try {
+                int status = host.waitFor();
+                // Give a simultaneous launchd exit (including an Android process trim)
+                // to watchEnd, which knows how to diagnose it.
+                if (!child.waitFor(PHANTOM_SETTLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS))
+                    displayEnded(app, child, marker, boot, status);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "gpu-host-end");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
+    private static synchronized void displayEnded(Context app, Process child, File marker, int boot, int status) {
+        synchronized (bootLock) {
+            if (shuttingDown || process != child || generation != boot || !child.isAlive()
+                    || BootWait.rebootRequest(marker) != null) return;
+            ++generation;  // retire the launchd watcher before stopping this boot
+        }
+        Device device = Device.current(app);
+        boolean restart = displayRecovery.computeIfAbsent(device, d -> new BootWait.DisplayRecovery())
+                .restart(android.os.SystemClock.elapsedRealtime());
+        Log.e(TAG, "GPU host exited with status " + status + (restart ? ", restarting" : ", stopping"));
+        LogShare.saveTail(home(app), "gpu-host.log", LogShare.LOST_GPU);
+        boolean ran = stats != null && stats.wasShown();
+        // A background restart cannot count on an Activity to start the
+        // foreground service again. Keep it until the replacement boot fails.
+        // Giving up ends this device alone, leaving its companion running.
+        if (!restart) failedDisplay = new DisplayFailure(generation, ran, status);
+        powerOff(app, restart);
+        awaitPanelGone(app);
+        EndListener listener = onEnd;
+        if (restart) {
+            if (listener != null) listener.onEnd(true);
+            else if (boot(app) != State.RUNNING) BackgroundService.stop();
+        } else {
+            BackgroundService.stop();
+            if (listener != null) listener.onFailure(ran, false, failedDisplay.detail);
+        }
     }
 
     /**

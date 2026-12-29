@@ -57,3 +57,5 @@ Android-present-directly-via-AHardwareBuffer-and-SYN.patch
 pool-support-mapping-Shared-pool-pieces-via-exported.patch
 cmdbuf-deal-buffers-with-leading-waits-and-trailing-.patch
 pool-support-guest-write-protection-watch-sync-for-S.patch
+Android-query-driver-AHB-usage-flags-and-allow-mutab.patch
+graphics-use-hardware-sRGB-views-for-linear-RGB-disp.patch

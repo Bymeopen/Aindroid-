@@ -34,7 +34,7 @@ is built and is tested: [gpu/README.md](../../gpu/README.md).
   connection when `kOpen` advertises `kOpenOneWay`, optionally upgraded via
   `kAttachShmRpc` [v1] or `kAttachShmRpcWatch` [v2] to a shared-memory SPSC RPC ring in
   `kernel/gpu_shm_rpc.h` when `kOpen` advertises `kOpenShmRpc` / `kOpenShmRpcWatch`),
-  magic `IGLK`, operations 1 to 23 (`kernel/gpu_link.h`). `gpu_link.h` and `gpu_shm_rpc.h`
+  magic `IGLK`, operations 1 to 24 (`kernel/gpu_link.h`). `gpu_link.h` and `gpu_shm_rpc.h`
   include no `ikernel` header, so a host builds against them alone.
 
   When `kOpen` returns `kOpenOneWay` in `out[0]`, the client keeps a dedicated ordered
@@ -82,9 +82,13 @@ is built and is tested: [gpu/README.md](../../gpu/README.md).
   The GPU host and the guest processes must therefore be able to map the same memory.
 - **G5. Presentation has two paths.** With a presenter (`kPresent`, `kSwap`), the swap's
   picture goes to the screen from the GPU with no copy and the host reports when it was on
-  the glass (`kShown`). Without one, the host answers `kIOReturnUnsupported` and `ikernel`
-  shows the surface's pages itself, as copied frames on the panel link
-  ([links.md](links.md)). A correct host backend needs only the second path.
+  the glass (`kShown`). The guest's display colour matrix (`IOMobileFramebufferSetMatrix`)
+  also reaches the host over `kDisplayColor` (op 24) so the presenter can apply it on linear
+  RGB in its own display pass when the host backend defers display colour to the GPU layer
+  (`kDisplayDefersColor` / `kDisplayColorApplied` in `kernel/display_link.h`). Without a
+  presenter, the host answers `kIOReturnUnsupported` and `ikernel` shows the surface's pages
+  itself, as copied frames on the panel link ([links.md](links.md)). A correct host backend
+  needs only the second path.
 - **G6. A surface is released only once the screen has its own copy** (`run_swap`,
   `swap_reply` in `kernel/gpu_link.h`). A lost or invalid reply never authorises a read of
   the source.

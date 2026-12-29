@@ -137,6 +137,13 @@ int shown(int* link, Shown* out, int max, uint32_t timeout_ms, unsigned feedback
 // true when the host accepted the registration, false where there is no host or the RPC failed.
 bool frame_thread(bool compositor = false, bool launch = false);
 
+// Sets the display's 3x3 linear-RGB colour matrix (IOMobileFramebufferSetMatrix, nine floats
+// row-major) on the GPU host so its presenter can apply Night Shift and True Tone in the display
+// pass. When `generation` is nonzero, submissions older than a generation already accepted are
+// skipped so GPU delivery stays ordered with hostlink::color_matrix(). Returns false when there
+// is no host or the host does not support kDisplayColor.
+bool color_matrix(const float m[9], uint64_t generation = 0);
+
 // The single-layer case with no outstanding release from the previous swap. `swap` and
 // `not_before_ns` as present_surface's.
 gpulink::SwapResult swap_surface(uint32_t surface, uint64_t since_ns, uint64_t period_ns,

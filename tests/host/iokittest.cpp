@@ -247,6 +247,19 @@ int shown(int*, Shown* out, int max, uint32_t, unsigned) {
   return n;
 }
 bool frame_thread(bool, bool) { return false; }
+std::mutex g_color_stub_lock;
+int color_matrix_calls = 0;
+uint64_t last_color_gen = 0;
+float last_color_matrix[9] = {};
+std::vector<std::pair<uint64_t, float>> color_gen_history;
+bool color_matrix(const float m[9], uint64_t generation) {
+  std::lock_guard<std::mutex> hold(g_color_stub_lock);
+  ++color_matrix_calls;
+  last_color_gen = generation;
+  memcpy(last_color_matrix, m, sizeof last_color_matrix);
+  color_gen_history.emplace_back(generation, m[8]);
+  return true;
+}
 }  // namespace gpu
 
 static int g_changed_calls = 0;
@@ -275,7 +288,14 @@ void start() {}
 void set_input_sink(InputSink sink) { deliver_input = sink; }
 void power(bool) {}
 void brightness(uint32_t) {}
-void color_matrix(const float[9]) {}
+static int g_hostlink_color_calls = 0;
+static float g_hostlink_last_color[9] = {};
+static std::vector<float> g_hostlink_color_b_history;
+void color_matrix(const float m[9]) {
+  ++g_hostlink_color_calls;
+  memcpy(g_hostlink_last_color, m, sizeof g_hostlink_last_color);
+  g_hostlink_color_b_history.push_back(m[8]);
+}
 static uint32_t g_sensor_rates[hostlink::kSensors + 1] = {};
 static bool g_sensor_rate_seen[hostlink::kSensors + 1] = {};
 void sensor_interval(Sensor s, uint32_t us) {
@@ -3608,6 +3628,51 @@ int main() {
     put64(want, 0);  // OOL output size
     expect("GetDisplaySize", ask(2865, static_cast<uint32_t>(fb_conn), req, &payload, mig::Kobj::kIoConnect), 0);
     expect("padded method reply with scalars", payload == want, 1);
+  }
+
+  // Selector 55 (IOMobileFramebufferSetMatrix) converts S31.32 fixed-point values and forwards
+  // the 3x3 matrix to both the panel link and the GPU host.
+  {
+    gpu::color_matrix_calls = 0;
+    gpu::last_color_gen = 0;
+    gpu::color_gen_history.clear();
+    hostlink::g_hostlink_color_calls = 0;
+    hostlink::g_hostlink_color_b_history.clear();
+    memset(gpu::last_color_matrix, 0, sizeof gpu::last_color_matrix);
+    memset(hostlink::g_hostlink_last_color, 0, sizeof hostlink::g_hostlink_last_color);
+    const double expected[9] = {1.0, 0.0, 0.0, 0.0, 0.875, 0.0, 0.0, 0.0, 0.625};
+    auto make_set_matrix_req = [&](const double mat[9]) {
+      std::string inband(72, '\0');
+      for (int i = 0; i < 9; ++i) {
+        const int64_t fp = static_cast<int64_t>(mat[i] * 4294967296.0);
+        memcpy(&inband[8 * i], &fp, 8);
+      }
+      std::string req;
+      put32(req, 55);  // SetMatrix
+      put32(req, 1);   // 1 input scalar
+      put64(req, 9);   // 9 elements
+      put32(req, 72);  // 72-byte in-band matrix
+      req.append(inband);
+      put64(req, 0); put64(req, 0);  // OOL input
+      put32(req, 0); put32(req, 0);  // in-band and scalar output counts
+      put64(req, 0);                 // OOL output
+      return req;
+    };
+    expect("IOMobileFramebufferSetMatrix",
+           ask(2865, static_cast<uint32_t>(fb_conn), make_set_matrix_req(expected), &payload, mig::Kobj::kIoConnect), 0);
+    bool match = gpu::color_matrix_calls == 1 && hostlink::g_hostlink_color_calls == 1 && gpu::last_color_gen > 0;
+    for (int i = 0; i < 9 && match; ++i) {
+      const float want_f = static_cast<float>(expected[i]);
+      if (gpu::last_color_matrix[i] != want_f || hostlink::g_hostlink_last_color[i] != want_f)
+        match = false;
+    }
+    expect("SetMatrix forwards converted 3x3 matrix with nonzero generation to both hostlink and gpu", match, 1);
+    const uint64_t first_gen = gpu::last_color_gen;
+    const double expected2[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+    expect("IOMobileFramebufferSetMatrix second call",
+           ask(2865, static_cast<uint32_t>(fb_conn), make_set_matrix_req(expected2), &payload, mig::Kobj::kIoConnect), 0);
+    expect("SetMatrix assigns strictly increasing generations across calls",
+           gpu::last_color_gen > first_gen && hostlink::g_hostlink_color_b_history.size() == 2, 1);
   }
 
   auto sendSwap = [&](const uint32_t ids[5], const int32_t dst[4], uint32_t mask, uint64_t requested = 0) {
