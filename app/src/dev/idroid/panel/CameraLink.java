@@ -112,6 +112,12 @@ final class CameraLink implements Closeable {
         }
     }
 
+    // Activities can overlap. Only the newest link may reclaim camera.sock.
+    // A token avoids keeping the old Activity alive across recreation.
+    private static Object listenerOwner;
+    private final Object owner = new Object();
+    private final File path;
+    private boolean rebound;
     private LocalSocket bound;
     private volatile Client current;
     private final List<LocalSocket> encoders = new ArrayList<>();
@@ -258,16 +264,13 @@ final class CameraLink implements Closeable {
 
     CameraLink(Activity activity) throws IOException {
         this.activity = activity;
-        File path = new File(Kernel.home(activity), "camera.sock");  // beside the root: where ikernel looks
-        path.delete();  // only here: as this link closes, the next one's may be there
+        path = new File(Kernel.home(activity), "camera.sock");
         LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_STREAM);
         LocalServerSocket server = null;
         CameraManager manager = null;
         boolean availabilityRegistered = false;
         try {
-            socket.bind(new LocalSocketAddress(path.toString(), LocalSocketAddress.Namespace.FILESYSTEM));
-            server = new LocalServerSocket(socket.getFileDescriptor());
-            bound = socket;
+            server = bindListener(socket, false);
             thread.start();
             handler = new Handler(thread.getLooper());
             manager = activity.getSystemService(CameraManager.class);
@@ -279,8 +282,7 @@ final class CameraLink implements Closeable {
             sender = new Handler(socketThread.getLooper());
             jpegThread.start();
             jpegDecoder = new Handler(jpegThread.getLooper());
-            final LocalServerSocket listener = server;
-            new Thread(() -> serve(socket, listener), "camera-link").start();
+            startListener(socket, server);
         } catch (IOException | RuntimeException e) {
             bound = null;
             if (availabilityRegistered && manager != null) {
@@ -295,6 +297,40 @@ final class CameraLink implements Closeable {
         }
     }
 
+    private LocalServerSocket bindListener(LocalSocket socket, boolean retry) throws IOException {
+        synchronized (CameraLink.class) {
+            if (retry && listenerOwner != owner) throw new IOException("Camera link superseded");
+            path.delete();
+            socket.bind(new LocalSocketAddress(path.toString(), LocalSocketAddress.Namespace.FILESYSTEM));
+            LocalServerSocket server = new LocalServerSocket(socket.getFileDescriptor());
+            listenerOwner = owner;
+            return server;
+        }
+    }
+
+    private void startListener(LocalSocket socket, LocalServerSocket server) {
+        bound = socket;
+        Log.i("iDroidCamera", "listening on " + path);
+        new Thread(() -> serve(socket, server), "camera-link").start();
+    }
+
+    // Reuse the existing workers and peer. Closing a connected iOS stream
+    // here would freeze its preview even after the listener recovered.
+    private synchronized void recoverListener() {
+        if (closed || paused || bound != null) return;
+        LocalSocket socket = new LocalSocket(LocalSocket.SOCKET_STREAM);
+        LocalServerSocket server = null;
+        try {
+            server = bindListener(socket, true);
+            startListener(socket, server);
+        } catch (IOException | RuntimeException e) {
+            bound = null;
+            if (server != null) try { server.close(); } catch (IOException ignored) {}
+            try { socket.close(); } catch (IOException ignored) {}
+            Log.w("iDroidCamera", "Could not reopen capture listener", e);
+        }
+    }
+
     private static final int ACCEPT_RETRIES = 3;
     private static final long ACCEPT_RETRY_MS = 100;
 
@@ -306,6 +342,7 @@ final class CameraLink implements Closeable {
                 try {
                     peer = server.accept();
                     failures = 0;
+                    synchronized (this) { rebound = false; }
                 } catch (IOException e) {
                     if (closed) break;
                     if (++failures > ACCEPT_RETRIES) {
@@ -331,7 +368,14 @@ final class CameraLink implements Closeable {
             }
         } finally {
             synchronized (this) {
-                if (bound == socket) bound = null;
+                if (bound == socket) {
+                    bound = null;
+                    // One automatic rebind until accept succeeds or the user returns.
+                    if (!closed && !paused && !rebound) {
+                        rebound = true;
+                        handler.postDelayed(this::recoverListener, 1000);
+                    }
+                }
             }
             try { server.close(); } catch (IOException ignored) {}
             try { socket.close(); } catch (IOException ignored) {}
@@ -2341,8 +2385,14 @@ final class CameraLink implements Closeable {
     }
 
     void resume() {
-        if (!paused && !lost) return;
-        paused = false;
+        boolean restart = paused || lost;
+        synchronized (this) {
+            if (closed) return;
+            if (paused) rebound = false;
+            paused = false;
+            recoverListener();
+        }
+        if (!restart) return;
         lost = false;
         retries = errors = 0;
         Client client = current;

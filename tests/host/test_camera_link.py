@@ -180,7 +180,8 @@ STUBS = {
     "android.os.Handler": """
         public Handler(Looper looper) {}
         public boolean post(Runnable r) { r.run(); return true; }
-        public boolean postDelayed(Runnable r, long delay) { return true; }
+        public static volatile Runnable delayed;
+        public boolean postDelayed(Runnable r, long delay) { delayed = r; return true; }
         public void removeCallbacks(Runnable r) {}
     """,
     "android.os.HandlerThread": """
@@ -723,6 +724,56 @@ public class CameraLinkLifecycleTest {
         link3.close();
         check(Os.shutdownCount.get() == 0 && !Os.shutdownOnClosedFd,
                 "close() after persistent exit must not call Os.shutdown on closed fd");
+
+        Runnable late = android.os.Handler.delayed;
+        check(late != null, "one scheduled rebind");
+        late.run();
+        check(LocalServerSocket.lastCreated == srv3, "closed link ignored delayed rebind");
+
+        // 3c. Rebind once, wait for foreground after a second failure, and
+        // retain the existing threads and camera availability callback.
+        resetStubs();
+        Activity a3c = new Activity();
+        LocalServerSocket.spontaneousAcceptError = new IOException("persistent listener failure");
+        CameraLink recovering = new CameraLink(a3c);
+        LocalServerSocket first = LocalServerSocket.lastCreated;
+        check(first.closedLatch.await(2, TimeUnit.SECONDS), "initial listener exhausted retries");
+        Runnable retry = android.os.Handler.delayed;
+        android.os.Handler.delayed = null;
+        retry.run();
+        LocalServerSocket second = LocalServerSocket.lastCreated;
+        check(first != second && second.closedLatch.await(2, TimeUnit.SECONDS), "automatic rebind ran once");
+        check(android.os.Handler.delayed == null, "no infinite rebind loop");
+        LocalServerSocket.spontaneousAcceptError = null;
+        recovering.pause();
+        recovering.resume();
+        LocalServerSocket restored = LocalServerSocket.lastCreated;
+        check(restored != second && restored.inAccept.await(2, TimeUnit.SECONDS), "resume restored listener");
+        recovering.resume();
+        check(LocalServerSocket.lastCreated == restored && a3c.cameraManager.registerCount == 1,
+                "healthy listener and callback reused");
+        recovering.close();
+        check(restored.closedLatch.await(2, TimeUnit.SECONDS), "restored listener closed");
+
+        // A delayed retry from the old Activity must not unlink its replacement.
+        resetStubs();
+        LocalServerSocket.spontaneousAcceptError = new IOException("listener lost during recreation");
+        CameraLink stale = new CameraLink(new Activity());
+        check(LocalServerSocket.lastCreated.closedLatch.await(2, TimeUnit.SECONDS), "old listener stopped");
+        Runnable pending = android.os.Handler.delayed;
+        LocalServerSocket.spontaneousAcceptError = null;
+        LocalSocket.bindTag = "replacement";
+        CameraLink replacement = new CameraLink(new Activity());
+        LocalServerSocket live = LocalServerSocket.lastCreated;
+        check(live.inAccept.await(2, TimeUnit.SECONDS), "replacement ready");
+        LocalSocket.bindTag = "stale";
+        pending.run();
+        check(live == LocalServerSocket.lastCreated && "replacement".equals(
+                new String(Files.readAllBytes(sockFile.toPath()), StandardCharsets.UTF_8)),
+                "old recovery did not steal the socket");
+        stale.close();
+        replacement.close();
+        check(live.closedLatch.await(2, TimeUnit.SECONDS), "replacement closed");
 
         // 4a. Constructor failure during bind() closes socket without leaking threads.
         resetStubs();
