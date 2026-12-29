@@ -14,6 +14,7 @@ PURE_SOURCES = [
     "CameraLensGeometry.java",
     "CameraLink.java",
     "CameraMetering.java",
+    "CameraNight.java",
     "CameraSelection.java",
     "CameraYuv.java",
     "LocalSocketInput.java",
@@ -216,6 +217,10 @@ STUBS = {
         }
     """,
     "android.os.Process": "public static int myUid() { return 1000; }",
+    "android.os.SystemClock": """
+        public static long uptimeMillis() { return System.nanoTime() / 1000000; }
+        public static long elapsedRealtimeNanos() { return System.nanoTime(); }
+    """,
     "android.net.Credentials": """
         public int getUid() { return 1000; }
         public int getPid() { return 42; }
@@ -369,6 +374,7 @@ STUBS = {
         public static final int LENS_FACING_FRONT = 0, LENS_FACING_BACK = 1;
         public static final int REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE = 6;
         public static final Key<Integer> LENS_FACING = new Key<>();
+        public static final Key<int[]> CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES = new Key<>();
         public static final Key<Integer> SENSOR_ORIENTATION = new Key<>();
         public static final Key<Boolean> FLASH_INFO_AVAILABLE = new Key<>();
         public static final Key<Float> LENS_INFO_MINIMUM_FOCUS_DISTANCE = new Key<>();
@@ -413,9 +419,13 @@ STUBS = {
                 CONTROL_AF_MODE_CONTINUOUS_PICTURE = 4;
         public static final int CONTROL_AF_TRIGGER_START = 1, CONTROL_AF_TRIGGER_CANCEL = 2;
         public static final int CONTROL_AWB_MODE_AUTO = 1;
-        public static final int EDGE_MODE_HIGH_QUALITY = 2;
-        public static final int NOISE_REDUCTION_MODE_HIGH_QUALITY = 2;
-        public static final int LENS_OPTICAL_STABILIZATION_MODE_ON = 1;
+        public static final int EDGE_MODE_FAST = 1, EDGE_MODE_HIGH_QUALITY = 2;
+        public static final int NOISE_REDUCTION_MODE_HIGH_QUALITY = 2, NOISE_REDUCTION_MODE_MINIMAL = 3;
+        public static final int LENS_OPTICAL_STABILIZATION_MODE_OFF = 0, LENS_OPTICAL_STABILIZATION_MODE_ON = 1;
+        public static final int CONTROL_VIDEO_STABILIZATION_MODE_OFF = 0, CONTROL_VIDEO_STABILIZATION_MODE_ON = 1;
+        public static final Key<Integer> CONTROL_VIDEO_STABILIZATION_MODE = new Key<>();
+        public static final Key<Boolean> CONTROL_AE_LOCK = new Key<>();
+        public static final Key<Boolean> CONTROL_AWB_LOCK = new Key<>();
         public static final int SCALER_ROTATE_AND_CROP_NONE = 0, SCALER_ROTATE_AND_CROP_90 = 1,
                 SCALER_ROTATE_AND_CROP_180 = 2, SCALER_ROTATE_AND_CROP_270 = 3;
         public static final Key<Integer> CONTROL_AE_MODE = new Key<>();
@@ -453,11 +463,16 @@ STUBS = {
         public static final Key<String> LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID = new Key<>();
         public static final Key<Long> SENSOR_EXPOSURE_TIME = new Key<>();
         public static final Key<Integer> SENSOR_SENSITIVITY = new Key<>();
+        public static final Key<Long> SENSOR_TIMESTAMP = new Key<>();
+        public static final Key<Long> SENSOR_ROLLING_SHUTTER_SKEW = new Key<>();
+        public static final Key<Float> CONTROL_ZOOM_RATIO = new Key<>();
+        public static final Key<Integer> CONTROL_VIDEO_STABILIZATION_MODE = new Key<>();
+        public static final Key<Integer> CONTROL_POST_RAW_SENSITIVITY_BOOST = new Key<>();
         public <T> T get(Key<T> key) { return null; }
         public long getFrameNumber() { return 0; }
     """,
     "android.hardware.camera2.TotalCaptureResult": "extends CaptureResult",
-    "android.hardware.camera2.CaptureFailure": "",
+    "android.hardware.camera2.CaptureFailure": "public int getReason() { return 0; } public long getFrameNumber() { return 0; }",
     "android.hardware.camera2.CameraDevice": """
         public static final int TEMPLATE_PREVIEW = 1, TEMPLATE_STILL_CAPTURE = 2;
         public static abstract class StateCallback {
@@ -479,12 +494,15 @@ STUBS = {
             public void onCaptureStarted(CameraCaptureSession s, CaptureRequest r, long ts, long frame) {}
             public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult res) {}
             public void onCaptureFailed(CameraCaptureSession s, CaptureRequest r, CaptureFailure f) {}
+            public void onCaptureBufferLost(CameraCaptureSession s, CaptureRequest r, android.view.Surface t, long frame) {}
         }
         public static abstract class StateCallback {
             public abstract void onConfigured(CameraCaptureSession session);
             public abstract void onConfigureFailed(CameraCaptureSession session);
         }
         public int setRepeatingRequest(CaptureRequest r, CaptureCallback cb, android.os.Handler h)
+                throws CameraAccessException { return 0; }
+        public int captureBurst(java.util.List<CaptureRequest> r, CaptureCallback cb, android.os.Handler h)
                 throws CameraAccessException { return 0; }
         public int capture(CaptureRequest r, CaptureCallback cb, android.os.Handler h)
                 throws CameraAccessException { return 0; }
@@ -535,7 +553,30 @@ STUBS = {
     """,
     "dev.idroid.panel.VideoEncoderLink": """
         static final int MODE_CAMERA_AVC = 8, MODE_SCREEN_HEVC = 9, MODE_CARPLAY_AVC = 11;
-        static void serve(android.net.LocalSocket s, int mode, int fps) {}
+        static void serve(android.net.LocalSocket s, int mode, int fps, boolean films) {}
+        static void warm() {}
+    """,
+    "dev.idroid.panel.DisplayLink": "static final boolean LOADED = false;",
+    "dev.idroid.panel.CameraSteady": """
+        static final int HELD = 8;
+        static final double CROP = 1;
+        static final String ENABLED = "steady";
+        static volatile boolean refused;
+        static boolean due(long age, long first, long span, int held) { return true; }
+        static CameraSteady open(android.content.Context c, android.hardware.camera2.CameraCharacteristics i, boolean front,
+                int degrees, Float zoom, android.util.Size source, android.util.Size output) { return null; }
+        byte[] scratch() { return null; }
+        double smear(int width) { return 0; }
+        void timing(Long exposure, Long skew) {}
+        void asked(float ratio) {}
+        void zoomed(Long timestamp, Float ratio) {}
+        Boolean frame(android.media.Image.Plane[] p, byte[] into, int at, long timestamp) { return null; }
+        boolean frame(byte[] into, int at, long timestamp) { return true; }
+        void calm(boolean calm) {}
+        boolean crops() { return false; }
+        boolean looksAhead() { return false; }
+        void fast(boolean fast) {}
+        void close() {}
     """,
     "dev.idroid.panel.CameraJpeg": """
         static byte[] decodeToNv12Frame(byte[] jpeg, int w, int h, int rot, long ts) { return null; }

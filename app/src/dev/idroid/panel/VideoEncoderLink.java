@@ -70,9 +70,11 @@ final class VideoEncoderLink {
             MediaCodec codec = null;
             try {
                 for (MediaCodecInfo entry : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-                    if (!isHardware(entry, mime)) continue;
+                    if (!isHardware(entry, mime, NV12)) continue;
                     codec = MediaCodec.createByCodecName(entry.getName());
-                    codec.configure(makeFormat(mime, 1920, 1080, 30, 8_000_000, true, false, true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    MediaFormat format = makeFormat(mime, 1920, 1080, 30, 8_000_000, true, false, true);
+                    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, NV12);
+                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                     codec.start();
                     codec.stop();
                     break;
