@@ -87,13 +87,19 @@ final class BluetoothDiscovery {
 
     // Serialize starts across panel sessions without holding the lock used
     // by input and pause on the UI thread during the Android service call.
-    boolean tryStart(long now, BooleanSupplier start) {
+    // A null result starts the discovery; otherwise the reason it did not.
+    String tryStartReason(long now, BooleanSupplier start) {
         synchronized (available) {
-            if (now < available[next] || !start.getAsBoolean()) return false;
+            if (now < available[next]) return "rate limited";
+            if (!start.getAsBoolean()) return "startDiscovery refused";
             available[next] = now + 30_000;
             next = (next + 1) % available.length;
-            return true;
+            return null;
         }
+    }
+
+    boolean tryStart(long now, BooleanSupplier start) {
+        return tryStartReason(now, start) == null;
     }
 
     // LE startScan has no synchronous acceptance result.
@@ -231,8 +237,11 @@ final class BluetoothDiscovery {
         // The active media route is not a radio sighting. It can authorize
         // a new guest association, never a new Android bond.
         synchronized void route(byte[] record, long now) {
-            routed = address(record, 0);
-            routedAt = now;
+            long key = address(record, 0);
+            // Keep the first publication time of the same output during a
+            // live inquiry so a tap before the delayed report stays routed.
+            if (key != routed || routedAt == 0) routedAt = now;
+            routed = key;
             found.remove(routed);
         }
 

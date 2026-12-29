@@ -518,16 +518,37 @@ devices can be ambiguous. The controller constructs the HCI events locally, incl
 the name in Extended Inquiry Result. Inquiry Cancel, Reset, the response
 limit and the guest's deadline all close the inquiry socket.
 
-Android Classic discovery is system-wide. The panel skips it during another
-discovery or a reported A2DP, headset or GATT connection. On API 37+ it also
-checks bonded devices for active links. It stops its own request when Android
-reports a connection. With one active A2DP output on Android 17 or later,
-the panel can instead report just that encrypted output to the guest, with
-a local RSSI placeholder of zero. It waits one inquiry interval so Settings
-can subscribe on its first visit. Closing the socket cancels the wait.
+Android Classic discovery is system-wide. The inquiry skips during another
+discovery or an active voice call (`AudioManager.MODE_IN_CALL` or
+`MODE_IN_COMMUNICATION`); connected A2DP, headset, GATT and bonded LE links
+share the radio with the inquiry and do not block it. Established links
+allow discovery but not a new outgoing bond: visibility offers and outgoing
+bonds keep the idle-adapter policy and are refused while another discovery
+or an established profile link (A2DP, headset, GATT or, on Android 17+, a
+connected bonded link) is active. A skipped request is
+logged as `Classic discovery skipped: <reason>`, including `rate limited` and
+`startDiscovery refused`. Its receiver stops when Android reports an ACL
+connection or an adapter connection-state change (the receiver does not check
+the connection's transport) and on an adapter state change. A pending
+active-output report survives ACL and connection-state events until it is
+sent, after which the socket closes; an adapter state change or a closed
+guest socket still cancels it. CarPlay otherwise keeps the socket open for
+its accessory wait. The finish of the discovery this receiver started ends
+the request, while another discovery's finish is ignored and does not lose
+the report. With one active A2DP output on Android 17 or later, the panel
+also reports that encrypted output to the guest, with a local RSSI
+placeholder of zero, after one inquiry interval so Settings can subscribe on
+its first visit; the inquiry still runs for other devices and does not
+report the routed output twice. If an inquiry sighting of the same headset
+arrived first, it is registered as the routed selection as soon as it is
+sent, so an early tap reuses the routed connection instead of starting a
+bond, and no second record is sent. Closing the socket cancels the wait.
 To test radio discovery, put an accessory in discoverable mode before
-opening **Settings → Bluetooth** with Android idle. Look for its name under
-Devices. Leave and reopen the page for another scan. After each radio search,
+opening **Settings → Bluetooth** with no voice call active; connected
+headsets or wearables no longer stop the search. Look for its name under
+Devices. A connected profile or GATT link still prevents a new outgoing
+bond, so disconnect it before tapping an unpaired accessory. Leave and
+reopen the page for another scan. After each radio search,
 the `iDroidBluetooth` log counts discovery broadcasts, Classic or dual-mode
 results, those missing RSSI and records sent to the guest. It omits names
 and addresses.
@@ -594,7 +615,10 @@ panel needs per-transport bond and encryption information and the actual
 output devices of a playing track. Earlier releases still support
 discovery and the incoming pairing flow above.
 
-1. Put an unpaired Classic A2DP headset in pairing mode with Android idle.
+1. Disconnect established headsets and wearables so the adapter is idle, then
+   put an unpaired Classic A2DP headset in pairing mode with no voice call
+   active. A connected profile or GATT link keeps discovery working but
+   refuses a new outgoing bond.
    Open **Settings → Bluetooth** on the virtual iPhone. Decline phone
    visibility if prompted. It is optional for outgoing pairing.
 2. Tap the headset under **Other Devices** and confirm any Android pairing
