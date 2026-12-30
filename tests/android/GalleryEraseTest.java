@@ -30,13 +30,17 @@ public final class GalleryEraseTest {
         Files.createSymbolicLink(new File(folder, "IMG_5.JPG").toPath(), new File(folder, "IMG_1.JPG").toPath());
         List<String> copied = Arrays.asList("100APPLE/IMG_9.JPG", "100APPLE/IMG_2.JPG", "100APPLE/IMG_3.JPG", "100APPLE/IMG_5.JPG", "100APPLE/IMG_1.JPG");
         Set<String> over = new HashSet<>();
-        check("100APPLE/IMG_1.JPG".equals(GalleryErase.next(home, copied, over, now)), "not one that is gone, empty, new or a link, nor IMG_4, which was not copied");
+        Set<Long> there = new HashSet<>(Arrays.asList(10L, 30L, 40L));
+        check("100APPLE/IMG_1.JPG".equals(GalleryErase.next(home, copied, over, there, now)), "not one that is gone, empty, new or a link, nor IMG_4, which was not copied");
         over.add(GalleryErase.line("100APPLE/IMG_1.JPG", 10, now - 100_000));
-        check(GalleryErase.next(home, copied, over, now) == null, "each once");
-        check("100APPLE/IMG_3.JPG".equals(GalleryErase.next(home, copied, over, now + 60_000)), "a new one a minute later");
+        check(GalleryErase.next(home, copied, over, there, now) == null, "each once");
+        check("100APPLE/IMG_3.JPG".equals(GalleryErase.next(home, copied, over, there, now + 60_000)), "a new one a minute later");
         Files.write(new File(folder, "IMG_1.JPG").toPath(), new byte[11]);
         check(new File(folder, "IMG_1.JPG").setLastModified(now - 90_000), "time");
-        check("100APPLE/IMG_1.JPG".equals(GalleryErase.next(home, copied, over, now)), "another photo of the same name");
+        check(GalleryErase.next(home, copied, over, there, now) == null, "not one of a size Android has none of");
+        there.add(11L);
+        check("100APPLE/IMG_1.JPG".equals(GalleryErase.next(home, copied, over, there, now)), "another photo of the same name");
+        check("100APPLE/IMG_3.JPG".equals(GalleryErase.next(home, copied, over, there, now + 60_000)), "the newest first");
 
         byte[] r = GalleryErase.request("100APPLE/IMG_1.JPG");
         check(r[0] == 1 && (r[1] & 255 | (r[2] & 255) << 8) == r.length - 3 && new String(r, 3, r.length - 3, "UTF-8").equals("DCIM/100APPLE/IMG_1.JPG"), "request");

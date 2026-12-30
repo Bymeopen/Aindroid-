@@ -48,16 +48,31 @@ final class GalleryErase {
     /** A photo's name, size and time: another photo may get the same name later. */
     static String line(String name, long size, long time) { return name + " " + size + " " + time; }
 
-    /** The next to be deleted, by its name in DCIM, or null. `copied`: what GalleryScan is done with. */
-    static String next(File home, List<String> copied, Set<String> over, long now) {
+    /** The newest to be deleted, by its name in DCIM, or null. `copied`: what GalleryScan is done with; there: the sizes of Android's. */
+    static String next(File home, List<String> copied, Set<String> over, Set<Long> there, long now) {
         File root = new File(home, "root"), dcim = new File(home, GalleryScan.DCIM);
+        String best = null;
+        long newest = 0;
         for (String name : copied) {
             File f = new File(dcim, name);
             long size = f.length(), time = f.lastModified();
-            if (size == 0 || now - time < LEFT_MS || over.contains(line(name, size, time)) || !GuestFile.plain(root, f)) continue;
-            return name;
+            if (size == 0 || time <= newest || now - time < LEFT_MS || !there.contains(size) || over.contains(line(name, size, time))
+                    || !GuestFile.plain(root, f)) continue;
+            best = name;
+            newest = time;
         }
-        return null;
+        return best;
+    }
+
+    /** The sizes of what is in Android's gallery of ours. */
+    private static Set<Long> sizes(Context c) {
+        Set<Long> all = new HashSet<>();
+        for (Uri of : new Uri[] {MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI})
+            try (Cursor q = c.getContentResolver().query(of, new String[] {MediaStore.MediaColumns.SIZE},
+                    MediaStore.MediaColumns.RELATIVE_PATH + " = ? AND " + MediaStore.MediaColumns.IS_PENDING + " = 0", new String[] {GallerySync.ALBUM + "/"}, null)) {
+                while (q != null && q.moveToNext()) all.add(q.getLong(0));
+            }
+        return all;
     }
 
     static byte[] request(String name) {
@@ -114,7 +129,9 @@ final class GalleryErase {
         DataInputStream in = new DataInputStream(new LocalSocketInput(socket.getInputStream()));
         socket.setSoTimeout(90_000);  // iOS may ask the user first
         android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
-        for (long heard = SystemClock.elapsedRealtime(); ; SystemClock.sleep(PERIOD_MS)) {
+        boolean told = false, more = false;
+        for (long heard = SystemClock.elapsedRealtime(); ; SystemClock.sleep(more ? 300 : PERIOD_MS)) {
+            more = false;
             if (SystemClock.elapsedRealtime() - heard > 15_000) {
                 out.write(0);
                 heard = SystemClock.elapsedRealtime();
@@ -126,8 +143,14 @@ final class GalleryErase {
                 if (refused) continue;
                 Set<String> over = new HashSet<>(lines(state));
                 over.addAll(kept);
-                String name = next(home, lines(new File(home, GalleryScan.STATE)), over, System.currentTimeMillis());
+                List<String> copied = lines(new File(home, GalleryScan.STATE));
+                Set<Long> there = sizes(c);
+                String name = next(home, copied, over, there, System.currentTimeMillis());
+                if (!told) Log.i(TAG, "gallery: iOS is asked to delete what is copied; " + copied.size() + " of its photos and videos looked at, " + there.size()
+                        + " sizes in Android's, " + over.size() + " done with, first " + name);
+                told = true;
                 if (name == null) continue;
+                more = true;
                 File f = new File(new File(home, GalleryScan.DCIM), name);
                 String line = line(name, f.length(), f.lastModified());
                 if (!copied(c, root, f)) {
