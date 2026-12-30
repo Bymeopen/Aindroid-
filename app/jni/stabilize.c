@@ -20,7 +20,7 @@
 #include <arm_neon.h>
 #endif
 
-enum { RING = 1024, NODES = 17, SEG = 32, REACH = 96, SHIFTS = 9, THREADS = 6, BAND = 48 };
+enum { RING = 1024, NODES = 17, SEG = 32, REACH = 96, SHIFTS = 9, THREADS = 4, BAND = 48 };
 #define SHIFT_STEP 4000000LL  // ns between the clock offsets tried, -16 to 16 ms
 
 typedef struct { double w, x, y, z; } Quat;

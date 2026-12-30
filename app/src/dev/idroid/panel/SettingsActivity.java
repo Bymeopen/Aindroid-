@@ -2453,6 +2453,9 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(g, getString(R.string.camera_gyro), getString(R.string.camera_gyro_detail),
                     prefs.getBoolean(CameraSteady.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraSteady.ENABLED, checked).apply());
+            ui.switchRow(g, getString(R.string.camera_fast_films), getString(R.string.camera_fast_films_detail),
+                    prefs.getBoolean(CameraLink.FAST_FILMS, false),
+                    (button, checked) -> prefs.edit().putBoolean(CameraLink.FAST_FILMS, checked).apply());
             ui.switchRow(g, getString(R.string.camera_night_merge), getString(R.string.camera_night_merge_detail),
                     prefs.getBoolean(CameraNight.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraNight.ENABLED, checked).apply());

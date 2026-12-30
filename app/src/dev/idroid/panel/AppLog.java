@@ -130,6 +130,11 @@ final class AppLog {
         return out == null ? null : new LockedWriter(new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8)));
     }
 
+    /** The GPU host's threads may not look into /sys/fs/cgroup, which Android writes down thousands of times: a third of a log. */
+    static boolean noise(String line) {
+        return line.contains("denied  { search } for  name=\"/\" dev=\"cgroup");
+    }
+
     /** logcat can end before the app does (Android ends children of an app past a number): it is started again then. */
     private static void record(File f, java.io.Writer w) {
         String since = null;  // the time of the last line
@@ -147,7 +152,7 @@ final class AppLog {
                             w.flush();
                             return;
                         }
-                        w.write(line + "\n");
+                        if (!noise(line)) w.write(line + "\n");
                         if (!r.ready()) w.flush();  // a burst of lines goes out at once
                         if (line.length() > 18 && line.charAt(2) == '-' && line.charAt(14) == '.') since = line.substring(0, 18);
                     }

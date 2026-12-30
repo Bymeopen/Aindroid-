@@ -54,6 +54,8 @@ import dev.idroid.panel.CameraSelection.Request;
 final class CameraLink implements Closeable {
     static final String ENABLED = "iphone_camera_enabled";
     static final String HAS_WIDE = "camera_has_ultra_wide";
+    /** Settings switch, off by default: 60 fps for films that ask for them. */
+    static final String FAST_FILMS = "camera_60fps";
     static final String PREFER_WIDE = "iphone_prefer_ultra_wide";
     static final int REQUEST = 71;
     private final Activity activity;
@@ -200,12 +202,20 @@ final class CameraLink implements Closeable {
     private static volatile boolean sourceRefused;
     /** Encoder sessions of the camera's own process: a recording is running while there is one. */
     private volatile int recordings;
-    /** Camera handler only. A recording's frames so far, and how long iOS took to accept them, in ns. */
-    private int written;
-    private long writing, longestWrite;
-    // Camera handler only. The recording needs the camera held at 30 fps; and how many dark frames in a row it had.
-    private boolean filmHeld;
-    private int darkFrames;
+    /** Camera handler only. Frames sent, and how long iOS took to accept them, in ns. */
+    private int written, lagging;
+    private long writing, longestWrite, firstWrite;
+
+    /** What was sent to iOS since the last time this was asked. */
+    private String sent() {
+        if (written == 0) return "";
+        double seconds = (System.nanoTime() - firstWrite) / 1e9;
+        String told = String.format(java.util.Locale.ROOT, "; before that %d frames sent in %.1f s, %d ms each and %d at most, %d over 100 ms late",
+                written, seconds, writing / written / 1_000_000, longestWrite / 1_000_000, lagging);
+        written = lagging = 0;
+        writing = longestWrite = 0;
+        return told;
+    }
     private long lastExposure;
     // Camera handler only. The preview's sensitivity, and how many single JPEGs the still reader has yet to give.
     private Integer lastIso, lastBoost;
@@ -227,7 +237,7 @@ final class CameraLink implements Closeable {
             if (s != session) return;
             if (zooming) applyPendingZoom();
             Long exposed = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
-            if (exposed != null) filmExposed(exposed);
+            if (exposed != null) lastExposure = exposed;
             lastIso = result.get(CaptureResult.SENSOR_SENSITIVITY);
             lastBoost = result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST);
             Integer af = result.get(CaptureResult.CONTROL_AF_STATE);
@@ -470,6 +480,10 @@ final class CameraLink implements Closeable {
             }
             if (mode != 5 && mode != 6 && mode != 7) return;
             socket.setSoTimeout(0);
+            // Room for about one frame (Android doubles this): with less, iOS being late to read holds up the ones after it
+            // and they are lost; with more, the viewfinder would lag behind.
+            try { socket.setSendBufferSize(5 << 19); }
+            catch (IOException e) { Log.w("iDroidCamera", "small socket buffer", e); }
             client = new Client(socket, peerPid, mode == 7, mode == 6);
             Client previous;
             List<LocalSocket> staleZoomPeers = null;
@@ -1186,6 +1200,8 @@ final class CameraLink implements Closeable {
     private android.util.Range<Integer> resolveFpsRange(CameraCharacteristics info, Size preview,
                                                         Size still, boolean stillIsJpeg, FpsRequest req) {
         if (info == null || preview == null || req == null || req.max != 60) return null;
+        // iOS takes 22 ms to accept a frame on a Xiaomi 17: 60 a second come out as an uneven 29.
+        if (!activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(FAST_FILMS, false)) return null;
         if (advertisedMaxFrameRate(activity, info, preview, still, stillIsJpeg) < 60) return null;
         android.util.Range<Integer>[] ranges =
                 info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
@@ -1200,27 +1216,12 @@ final class CameraLink implements Closeable {
         return idx >= 0 ? ranges[idx] : null;
     }
 
-    /** A room that gets dark during a recording: held at 30 fps from here to its end. */
-    private void filmExposed(long exposure) {
-        lastExposure = exposure;
-        darkFrames = recordings > 0 && CameraSelection.slowsFilm(exposure) ? darkFrames + 1 : 0;
-        if (darkFrames < 8 || filmHeld) return;
-        filmHeld = true;
-        Client client = activeClient;
-        android.util.Range<Integer> film = filmFpsRange();
-        if (film == null || client == null || session == null || reader == null || activeFlashCaptureMode != 0) return;
-        Log.i("iDroidCamera", "recording got dark (" + exposure / 1_000_000 + " ms), fps " + film);
-        try { repeatPreview(client, client.scanning); }
-        catch (CameraAccessException | RuntimeException e) { Log.w("iDroidCamera", "recording's frame rate not changed", e); }
-    }
-
     /**
-     * The frame rates of a recording that did not ask for 60 fps, or null for the preview's. Only
-     * where it is too dark for those: a Xiaomi 17's camera gives no picture for 0.3 to 0.4 s when
-     * the range changes, at the start of every film.
+     * 30 fps held, also indoors, where a camera left to itself gives the viewfinder 12 to 20: iOS's own keeps to 30. From the
+     * stream's start on, as a Xiaomi 17's camera gives no picture for half a second when the range changes. Null at 60 fps.
      */
     private android.util.Range<Integer> filmFpsRange() {
-        if (!filmHeld || cameraInfo == null || targetFpsRange != null) return null;
+        if (cameraInfo == null || targetFpsRange != null) return null;
         android.util.Range<Integer>[] ranges =
                 cameraInfo.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
         if (ranges == null) return null;
@@ -1375,7 +1376,6 @@ final class CameraLink implements Closeable {
     /** The preview stream's reader, larger than what the guest gets where it is steadied and the camera can. */
     private void openPreview(Client client, OutputStream out, Size preview) throws CameraAccessException {
         shown = preview;
-        filmHeld &= recordings > 0;
         if (steady != null) { steady.close(); steady = null; }
         Size source = preview;
         if (activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraSteady.ENABLED, true)) {
@@ -1414,15 +1414,10 @@ final class CameraLink implements Closeable {
             // Here, not on the encoder's thread: openPreview() could undo it in between. Refused, it would only cut the edges off.
             if (steady != null) steady.calm(recordings == 0 || CameraSteady.refused);
             Client client = current;
-            // Kept after a recording, for the next one of this stream: iOS opens another for photos.
-            filmHeld |= films && CameraSelection.slowsFilm(lastExposure);
-            darkFrames = 0;
             android.util.Range<Integer> film = filmFpsRange();
             Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")
                     + (targetFpsRange != null ? ", fps " + targetFpsRange : film != null ? ", fps " + film : "") + (zoomRatio == null ? "" : ", zoom " + zoomRatio) + ", exposure " + lastExposure / 1_000_000 + " ms, gyro " + gyroSteady()
-                    + (films || written == 0 ? "" : ", " + written + " frames sent, " + writing / written / 1_000_000 + " ms each and " + longestWrite / 1_000_000 + " at most"));
-            written = 0;
-            writing = longestWrite = 0;
+                    + sent());
             // A flash being metered keeps its request; the preview's comes after it, as it is by then.
             if (client == null || session == null || reader == null || activeFlashCaptureMode != 0) return;
             try { repeatPreview(client, false); }
@@ -2006,10 +2001,15 @@ final class CameraLink implements Closeable {
                     try { out.write(drawn); }
                     catch (IOException e) { disconnect(client.socket); }
                     long took = System.nanoTime() - start;
+                    // The viewfinder leaves out every other frame that is (guest/camera/preview-layer.m).
+                    boolean lags = tag == 0 && client.firstAge >= 0 && android.os.SystemClock.elapsedRealtimeNanos()
+                            - ByteBuffer.wrap(drawn).order(ByteOrder.LITTLE_ENDIAN).getLong(1) > client.firstAge + 100_000_000L;
                     handler.post(() -> {
                         sending = false;
-                        if (tag == 0 && recordings > 0) {
+                        if (tag == 0) {
+                            if (written == 0) firstWrite = start;
                             written++;
+                            if (lags) lagging++;
                             writing += took;
                             longestWrite = Math.max(longestWrite, took);
                         }
@@ -2369,6 +2369,8 @@ final class CameraLink implements Closeable {
     }
 
     private void releaseCamera() {
+        String told = sent();
+        if (!told.isEmpty()) Log.i("iDroidCamera", "camera closes" + told);
         nightClosing();
         generation++;
         handler.removeCallbacks(releaseFocus);

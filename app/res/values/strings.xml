@@ -533,6 +533,8 @@
     <string name="about_patch">Android security patch</string>
     <string name="camera_gyro">Gyroscope video stabilization</string>
     <string name="camera_gyro_detail">Steadies recordings with the phone\'s gyroscope; the edges of the picture are given up while recording. Takes effect when the camera is next opened.</string>
+    <string name="camera_fast_films">60 fps video</string>
+    <string name="camera_fast_films_detail">For videos iOS records at 60 fps. Off, they get an even 30 fps, which is smoother where the phone cannot keep up. Takes effect when the camera is next opened.</string>
     <string name="camera_night_merge">Merge photos in the dark</string>
     <string name="camera_night_merge_detail">In dim light, sooner when zoomed in, a photo is made of 4 taken in a row, for less noise and more detail. Hold the phone still for a moment after pressing the shutter. Applies at once.</string>
 </resources>

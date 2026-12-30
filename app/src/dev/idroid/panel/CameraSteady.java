@@ -80,7 +80,8 @@ final class CameraSteady implements SensorEventListener {
     /** Tells the phone how soon a frame has to be drawn, for it to choose fast enough cores. */
     private android.os.PerformanceHintManager.Session hint;
     private boolean hinted;
-    private static final long DRAW_NS = 9_000_000;
+    /** A frame is drawn while the one before it is sent: well within 33 ms is soon enough, and leaves the fast cores to iOS. */
+    private static final long DRAW_NS = 16_000_000;
 
     /** On the thread that draws. */
     private void hint(long took) {
@@ -206,7 +207,7 @@ final class CameraSteady implements SensorEventListener {
     }
 
     /** Without a recording the frames are not steadied and nearly the whole picture is shown, as a photo takes it:
-     * steadying each one, on six threads, heats the phone until all of iOS is slow. */
+     * steadying each one, on several threads, heats the phone until all of iOS is slow. */
     void calm(boolean calm) { this.calm = calm; }
     /** Whether the edges are given up now, also when the gyroscope was refused meanwhile. */
     boolean crops() { return !calm; }
@@ -224,7 +225,7 @@ final class CameraSteady implements SensorEventListener {
         if (calmly == null || calmly != calm) {
             calmly = calm;
             // Only a recording may take the fast cores from the threads that draw iOS: a phone can have just two.
-            android.os.Process.setThreadPriority(calm ? android.os.Process.THREAD_PRIORITY_FOREGROUND : android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
+            android.os.Process.setThreadPriority(calm ? android.os.Process.THREAD_PRIORITY_FOREGROUND : android.os.Process.THREAD_PRIORITY_DISPLAY);
             if (hint != null) hint.close();
             hint = null;
             hinted = false;

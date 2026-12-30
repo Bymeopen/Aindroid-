@@ -263,6 +263,7 @@ STUBS = {
         public java.io.FileDescriptor getFileDescriptor() { return fd; }
         public Credentials getPeerCredentials() throws java.io.IOException { return new Credentials(); }
         public void setSoTimeout(int ms) throws java.io.IOException {}
+        public void setSendBufferSize(int n) throws java.io.IOException {}
         public java.io.InputStream getInputStream() throws java.io.IOException {
             return new java.io.ByteArrayInputStream(new byte[0]);
         }
