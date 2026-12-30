@@ -4255,6 +4255,59 @@ int main() {
         g_present_surface_hook = nullptr;
       }
       sendPower(1);  // restore shared g_panel_on state
+      // A display that shows its pictures but takes longer for each than the compositor draws them: each waits until it is
+      // let go. SwapEnd returns with two swaps unshown, no more, and long before the second it waits at most.
+      {
+        static std::vector<uint32_t> slow_shown;
+        static size_t slow_allowed = 1;
+        g_present_surface_hook = [](uint32_t surface, bool* copied) -> bool {
+          if (surface == 0) return false;
+          std::unique_lock<std::mutex> lock(g_swap_test_lock);
+          g_swap_test_cv.wait_for(lock, std::chrono::seconds(4), [] { return slow_shown.size() < slow_allowed; });
+          slow_shown.push_back(surface);
+          if (copied) *copied = true;
+          return true;
+        };
+        auto slow_count = [] {
+          std::lock_guard<std::mutex> lock(g_swap_test_lock);
+          return slow_shown.size();
+        };
+        auto slow_allow = [](size_t pictures) {
+          {
+            std::lock_guard<std::mutex> lock(g_swap_test_lock);
+            slow_allowed = pictures;
+          }
+          g_swap_test_cv.notify_all();
+        };
+        auto took = [&](uint32_t surf) {
+          const auto t0 = std::chrono::steady_clock::now();
+          const bool sent = sendFrame(surf, surf, 0x3001) == 0;
+          const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0);
+          return sent ? static_cast<int64_t>(ms.count()) : int64_t{99999};
+        };
+        // Until one is on the host's display nothing is held back.
+        check_child("the slow display's first swap", took(101) < 900);
+        for (int i = 0; i < 400 && slow_count() < 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        check_child("SwapEnd returned at once with no swap before it, or one", took(102) < 900 && took(103) < 900);
+        check_child("neither is shown yet", slow_count() == 1);
+        std::atomic<bool> let_go{false};
+        std::thread host([&] {
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+          let_go.store(true);
+          slow_allow(2);
+        });
+        const int64_t third = took(104);
+        const bool waited = let_go.load();
+        host.join();
+        check_child("the third SwapEnd waited for a picture, and no longer", waited && third < 900 && slow_count() == 2);
+        slow_allow(100);
+        for (int i = 0; i < 400 && slow_count() < 4; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check_child("every swap was shown, in order", slow_shown == std::vector<uint32_t>({101, 102, 103, 104}));
+        printf("ok   the slow display's swaps were tried\n");
+        g_present_surface_hook = nullptr;
+      }
+
       _exit(child_fail ? 1 : 0);
     }
     int status = 0;
