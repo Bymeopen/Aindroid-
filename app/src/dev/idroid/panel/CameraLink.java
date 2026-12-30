@@ -59,9 +59,9 @@ final class CameraLink implements Closeable {
     static final String PREFER_WIDE = "iphone_prefer_ultra_wide";
     static final int REQUEST = 71;
     private final Activity activity;
-    private final HandlerThread thread = new HandlerThread("camera-frames");
+    private final HandlerThread thread = new HandlerThread("camera-frames", android.os.Process.THREAD_PRIORITY_DISPLAY);
     private final Handler handler;
-    private final HandlerThread socketThread = new HandlerThread("camera-socket");
+    private final HandlerThread socketThread = new HandlerThread("camera-socket", android.os.Process.THREAD_PRIORITY_DISPLAY);
     private final Handler sender;
     private final HandlerThread jpegThread = new HandlerThread("camera-jpeg");
     private final Handler jpegDecoder;

@@ -86,6 +86,14 @@ final class CameraSteady implements SensorEventListener {
     /** A frame is drawn while the one before it is sent: well within 33 ms is soon enough, and leaves the fast cores to iOS. */
     private static final long DRAW_NS = 16_000_000;
 
+    /** What drawing a frame takes lately, in ns, and whether it was too long: the rest of the recording is then not sharpened. */
+    private double pace;
+    private boolean plain;
+    /** For firm(): not at all. */
+    static final int PLAIN = -1;
+    /** Half a frame's time. Beyond it the phone is hot or iOS busy, and frames that come are worth more than crisp ones that do not. */
+    static boolean tooSlow(double ns) { return ns > FRAME_NS / 2.0; }
+
     /** On the thread that draws. */
     private void hint(long took) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
@@ -231,7 +239,13 @@ final class CameraSteady implements SensorEventListener {
         if (calmly == null || calmly != calm) {
             calmly = calm;
             // Only a recording may take the fast cores from the threads that draw iOS: a phone can have just two.
-            android.os.Process.setThreadPriority(calm ? android.os.Process.THREAD_PRIORITY_FOREGROUND : android.os.Process.THREAD_PRIORITY_DISPLAY);
+            // iOS's own threads come up to one short of urgent, and a frame is ready when the last of the threads that draw it is.
+            int priority = calm ? android.os.Process.THREAD_PRIORITY_FOREGROUND : android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY;
+            android.os.Process.setThreadPriority(priority);
+            for (int tid : threads(handle)) {
+                try { android.os.Process.setThreadPriority(tid, priority); }
+                catch (RuntimeException e) { Log.w("iDroidCamera", "gyro stabilization: thread " + tid + " keeps its priority", e); }
+            }
             if (hint != null) hint.close();
             hint = null;
             hinted = false;
@@ -249,7 +263,15 @@ final class CameraSteady implements SensorEventListener {
         long took = System.nanoTime() - start;
         spent += took;
         recent += took;
-        if (!Boolean.TRUE.equals(calmly)) hint(took);
+        if (!Boolean.TRUE.equals(calmly)) {
+            hint(took);
+            pace += (took - pace) / 15;
+            if (!plain && tooSlow(pace)) {
+                plain = true;
+                firm(handle, PLAIN);
+                Log.i("iDroidCamera", String.format(Locale.ROOT, "gyro stabilization: %.1f ms a frame, no longer sharpened", pace / 1e6));
+            }
+        }
         if (before != 0 && timestamp - before > 50_000_000) gaps++;
         before = timestamp;
         if (++frames % LOG_FRAMES == 0 || result == 2) log();

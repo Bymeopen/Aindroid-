@@ -131,6 +131,7 @@ final class VideoEncoderLink {
         if (films) bits = filmBits(bits);
         if (rate <= 0 || rate > 240 || bits <= 0) return;
         try (AvcProtocol.EarlyLength early = films ? new AvcProtocol.EarlyLength(out, 1400) : null) {
+            if (films) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);  // iOS waits for each frame to be taken
             encode(socket, in, out, w, h, rate, bits, screen, carplay, films, early);
         }
     }

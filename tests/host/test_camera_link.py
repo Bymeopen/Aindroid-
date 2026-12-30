@@ -198,6 +198,7 @@ STUBS = {
         private boolean quitting;
         private boolean started;
         public HandlerThread(String name) { super(name); }
+        public HandlerThread(String name, int priority) { super(name); }
         @Override public synchronized void start() {
             if (getName().equals(failStartName)) throw new RuntimeException("handler thread failed: " + getName());
             started = true;
@@ -221,7 +222,7 @@ STUBS = {
             return true;
         }
     """,
-    "android.os.Process": "public static int myUid() { return 1000; }",
+    "android.os.Process": "public static int myUid() { return 1000; }\n    public static final int THREAD_PRIORITY_DISPLAY = -4;",
     "android.os.SystemClock": """
         public static long uptimeMillis() { return System.nanoTime() / 1000000; }
         public static long elapsedRealtimeNanos() { return System.nanoTime(); }

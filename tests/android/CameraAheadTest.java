@@ -17,6 +17,7 @@ public final class CameraAheadTest {
         }
         if (held(80, 80) != 2) throw new AssertionError("two frames fit into what the viewfinder allows");
         if (held(80, 400) != 7) throw new AssertionError("no more than is looked ahead");
+        if (CameraSteady.tooSlow(12e6) || !CameraSteady.tooSlow(20e6)) throw new AssertionError("20 ms a frame are too many, 12 are not");
         if (held(300, 80) != 0) throw new AssertionError("a camera that is late already waits for nothing");
     }
 }

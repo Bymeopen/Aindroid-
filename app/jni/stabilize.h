@@ -11,9 +11,9 @@ Stab* stab_new(int sw, int sh, int w, int h, double focal, const double axes[9],
 // The threads that draw beside the caller, by their system ids; how many.
 int stab_threads(Stab* s, int* tids, int most);
 void stab_free(Stab* s);
-// The camera zoomed: the next frame's focal length, and the enlargement to draw it with. Both may change with every frame.
-// Sharpens what is drawn while not calm by that much more, 0 to 192 (0 at first).
+// Sharpens what is drawn while not calm by that much more, 0 to 192 (0 at first); below 0 nothing is sharpened, which is less work.
 void stab_firm(Stab* s, int amount);
+// The camera zoomed: the next frame's focal length, and the enlargement to draw it with. Both may change with every frame.
 void stab_zoom(Stab* s, double focal, double crop);
 // calm: frames are only enlarged, by the caller alone and at a fraction of the work, until it is taken back; steadying then starts anew
 // from where the phone points, so that the picture does not jump.
