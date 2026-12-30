@@ -1941,6 +1941,9 @@ final class CameraLink implements Closeable {
             private final java.util.ArrayDeque<Image> held = new java.util.ArrayDeque<>();
             /** Drawn here next. While a recording's frame is on its way to iOS the one after it is drawn into the other. */
             private byte[] frame = firstFrame, other;
+            /** When the frames on their way were begun to be drawn, and how long that takes until they are sent: the first, and lately. */
+            private final java.util.ArrayDeque<Long> begun = new java.util.ArrayDeque<>();
+            private long firstWork = -1, work;
             /** Drawn, and sent as soon as the one before it is. */
             private byte[] ready;
 
@@ -1954,7 +1957,7 @@ final class CameraLink implements Closeable {
                 if (sending && !drawsAhead() || held.isEmpty()) return null;
                 long oldest = held.getFirst().getTimestamp();
                 boolean due = !steadier.looksAhead() || CameraSteady.due(android.os.SystemClock.elapsedRealtimeNanos() - oldest,
-                        client.firstAge, held.getLast().getTimestamp() - oldest, held.size());
+                        client.firstAge, held.getLast().getTimestamp() - oldest, held.size(), work - firstWork);
                 return due ? held.pollFirst() : null;
             }
 
@@ -2021,6 +2024,7 @@ final class CameraLink implements Closeable {
             }
 
             private void draw(Image next) {
+                begun.addLast(System.nanoTime());
                 try (Image image = next) {
                     retries = errors = 0;
                     ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).putLong(1, image.getTimestamp());
@@ -2064,6 +2068,12 @@ final class CameraLink implements Closeable {
                             - ByteBuffer.wrap(drawn).order(ByteOrder.LITTLE_ENDIAN).getLong(1) > client.firstAge + 100_000_000L;
                     handler.post(() -> {
                         sending = false;
+                        Long from = begun.pollFirst();
+                        if (from != null) {
+                            long worked = start + took - from;
+                            if (firstWork < 0) firstWork = worked;
+                            work = worked > work ? worked : work + (worked - work) / 10;
+                        }
                         if (tag == 0) {
                             if (written == 0) firstWrite = start;
                             written++;

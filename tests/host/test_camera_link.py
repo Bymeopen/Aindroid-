@@ -578,7 +578,7 @@ STUBS = {
         double crop() { return 1; }
         static final String ENABLED = "steady";
         static volatile boolean refused;
-        static boolean due(long age, long first, long span, int held) { return true; }
+        static boolean due(long age, long first, long span, int held, long more) { return true; }
         static CameraSteady open(android.content.Context c, android.hardware.camera2.CameraCharacteristics i, boolean front,
                 int degrees, Float zoom, android.util.Size source, android.util.Size output) { return null; }
         byte[] scratch() { return null; }

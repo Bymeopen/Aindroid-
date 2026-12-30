@@ -39,14 +39,15 @@ final class CameraSteady implements SensorEventListener {
      * iOS's viewfinder leaves out every other frame that comes over 100 ms later than the stream's first one did
      * (guest/camera/preview-layer.m). Frames wait no longer than that allows.
      */
-    private static final long LATE_NS = 90_000_000, FRAME_NS = 34_000_000;
+    private static final long LATE_NS = 80_000_000, FRAME_NS = 34_000_000;
 
     /**
      * Whether the oldest frame held is to be drawn now and not when the next one comes. age: ns since it was taken; first: the
-     * same for the stream's first frame, when it was sent; span: ns to the newest frame held.
+     * same for the stream's first frame, when it was sent; span: ns to the newest frame held; more: ns by which drawing and
+     * sending a frame takes longer lately than it took with the first.
      */
-    static boolean due(long age, long first, long span, int held) {
-        return held >= HELD || span >= Math.min(AHEAD_NS, (long) CameraTune.of(CameraTune.Item.FILM_AHEAD) * 1_000_000) || age + FRAME_NS > first + LATE_NS;
+    static boolean due(long age, long first, long span, int held, long more) {
+        return held >= HELD || span >= Math.min(AHEAD_NS, (long) CameraTune.of(CameraTune.Item.FILM_AHEAD) * 1_000_000) || age + FRAME_NS + Math.max(0, more) > first + LATE_NS;
     }
     /** The gyroscope did not match the picture on this phone: not used again until the app restarts. */
     static volatile boolean refused;
