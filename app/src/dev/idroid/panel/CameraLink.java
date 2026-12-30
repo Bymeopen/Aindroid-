@@ -1276,16 +1276,25 @@ final class CameraLink implements Closeable {
 
     private CaptureRequest.Builder requestBuilder(int template, Surface target, int flashMode,
                                                   int aePrecaptureTrigger) throws CameraAccessException {
-        CaptureRequest.Builder builder = camera.createCaptureRequest(template);
+        boolean still = template == CameraDevice.TEMPLATE_STILL_CAPTURE, filming = still && recordings > 0;
+        CaptureRequest.Builder builder = null;
+        if (filming) {
+            try { builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_VIDEO_SNAPSHOT); }  // made not to disturb the film
+            catch (IllegalArgumentException e) { Log.w("iDroidCamera", "no photo template for films", e); }
+        }
+        if (builder == null) builder = camera.createCaptureRequest(template);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cameraRotation != null)
             builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, cameraRotation);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
-        boolean highFps = template == CameraDevice.TEMPLATE_PREVIEW
+        // A photo asks for the preview's rates as well: a Xiaomi 17's camera gives no picture for half a second when they
+        // change, which was a hole in the film.
+        boolean flashed = flashMode != CameraFlash.CMD_STILL_FLASH_OFF;
+        boolean highFps = (template == CameraDevice.TEMPLATE_PREVIEW || still && !flashed)
                 && targetFpsRange != null && targetFpsRange.getUpper() > 30;
         if (highFps) {
             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange);
-        } else if (template == CameraDevice.TEMPLATE_PREVIEW) {
+        } else if (template == CameraDevice.TEMPLATE_PREVIEW || still && !flashed) {
             android.util.Range<Integer> film = filmFpsRange();
             if (film != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, film);
         }
@@ -1309,12 +1318,12 @@ final class CameraLink implements Closeable {
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO);
         if (supportsMode(cameraInfo, CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,
                 CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
-            // Not under the gyroscope's, which cannot see the lens move. A photo has it either way.
-            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, gyroSteady() && recordings > 0 && template != CameraDevice.TEMPLATE_STILL_CAPTURE
+            // Not under the gyroscope's, which cannot see the lens move. A photo has it, but not in the middle of a film.
+            builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, gyroSteady() && recordings > 0
                     ? CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF : CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON);
         // The phone's own video stabilization, beside the lens's: of the whole stream where it has
         // that (Android 13: preview and film alike), else the older mode.
-        if (template != CameraDevice.TEMPLATE_STILL_CAPTURE && cameraInfo != null) {
+        if ((!still || filming) && cameraInfo != null) {
             int steady = supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, 2) ? 2
                     : supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES,
                             CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) ? CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON : -1;
@@ -1326,9 +1335,10 @@ final class CameraLink implements Closeable {
                 builder.set(CaptureRequest.JPEG_QUALITY, (byte) 97);
                 builder.set(CaptureRequest.JPEG_ORIENTATION, 0);
             }
-            if (supportsMode(cameraInfo, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, CaptureRequest.EDGE_MODE_HIGH_QUALITY))
+            // The best of both takes the camera longer than a frame: not in the middle of a film.
+            if (!filming && supportsMode(cameraInfo, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, CaptureRequest.EDGE_MODE_HIGH_QUALITY))
                 builder.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY);
-            if (supportsMode(cameraInfo, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES,
+            if (!filming && supportsMode(cameraInfo, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES,
                     CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY))
                 builder.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY);
         }
@@ -2225,6 +2235,9 @@ final class CameraLink implements Closeable {
                 }
                 @Override public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest req,
                                                          TotalCaptureResult result) {
+                    Long exposed = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
+                    Log.i("iDroidCamera", "photo: " + (exposed == null ? "?" : exposed / 100_000 / 10.0) + " ms, ISO " + result.get(CaptureResult.SENSOR_SENSITIVITY)
+                            + ", boost " + result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) + (recordings > 0 ? ", while recording" : ""));
                     if (finishFlash && s == session && s == activeSession)
                         finishFlashCapture(client);
                 }

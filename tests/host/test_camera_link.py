@@ -476,7 +476,7 @@ STUBS = {
     "android.hardware.camera2.TotalCaptureResult": "extends CaptureResult",
     "android.hardware.camera2.CaptureFailure": "public int getReason() { return 0; } public long getFrameNumber() { return 0; }",
     "android.hardware.camera2.CameraDevice": """
-        public static final int TEMPLATE_PREVIEW = 1, TEMPLATE_STILL_CAPTURE = 2;
+        public static final int TEMPLATE_PREVIEW = 1, TEMPLATE_STILL_CAPTURE = 2, TEMPLATE_VIDEO_SNAPSHOT = 4;
         public static abstract class StateCallback {
             public static final int ERROR_CAMERA_DEVICE = 4, ERROR_CAMERA_SERVICE = 5;
             public abstract void onOpened(CameraDevice camera);
