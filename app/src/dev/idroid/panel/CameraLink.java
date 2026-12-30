@@ -1440,6 +1440,7 @@ final class CameraLink implements Closeable {
             else steady.calm(recordings == 0);
         }
         reader = makeReader(client, out, source, 0);
+        handler.removeCallbacks(coolEncoder);
         VideoEncoderLink.warm();
     }
 
@@ -2452,6 +2453,8 @@ final class CameraLink implements Closeable {
         if (lost && !paused && !closed && client != null && errors < LIMIT) open(client);
     }
 
+    private final Runnable coolEncoder = VideoEncoderLink::cool;
+
     private void releaseCameraIf(Client owner) {
         if (activeClient == owner) releaseCamera();
     }
@@ -2460,6 +2463,8 @@ final class CameraLink implements Closeable {
         String told = sent();
         if (!told.isEmpty()) Log.i("iDroidCamera", "camera closes" + told);
         nightClosing();
+        handler.removeCallbacks(coolEncoder);
+        handler.postDelayed(coolEncoder, 5000);  // not when only the lens or the mode is changed
         generation++;
         handler.removeCallbacks(releaseFocus);
         deferredFocusRelease = false;

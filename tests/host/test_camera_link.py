@@ -570,6 +570,7 @@ STUBS = {
         static final int MODE_CAMERA_AVC = 8, MODE_SCREEN_HEVC = 9, MODE_CARPLAY_AVC = 11;
         static void serve(android.net.LocalSocket s, int mode, int fps, boolean films) {}
         static void warm() {}
+        static void cool() {}
     """,
     "dev.idroid.panel.GallerySync": "static boolean rescue(android.content.Context c, byte[] jpeg, int mount) { return false; }",
     "dev.idroid.panel.GalleryErase": "static void serve(android.content.Context c, android.net.LocalSocket s, java.util.function.BooleanSupplier busy) {}",

@@ -55,38 +55,83 @@ final class VideoEncoderLink {
     private final int targetBits;
     private final int minBits, maxBits;
 
-    private static final java.util.concurrent.atomic.AtomicBoolean warmed = new java.util.concurrent.atomic.AtomicBoolean();
-
     /**
-     * Opens the phone's encoder once and closes it again. The first in a process takes 0.8 s, later ones 0.2 s, and iOS keeps
-     * no more than 0.4 s of frames meanwhile: the first film had a hole at its start.
+     * An encoder for the next film, begun and past its first frame, while iOS has the camera open. To begin one takes up to 0.8 s,
+     * iOS keeps no more than 0.6 s of frames meanwhile, and a film had a hole at its start. Guarded by READY, as what is below.
      */
+    private static VideoEncoderLink ready;
+    private static final Object READY = new Object();
+    private static boolean wanted, making;
+    /** Size, rate and data of iOS's films: what it asks for at 1080p until one was made. */
+    private static int[] usual = {1920, 1080, 30, 7_651_584};
+    private static volatile Boolean hevc;  // whether the phone has an encoder for it; to look takes 0.1 s
+
+    /** The camera is open. */
     static void warm() {
-        if (Build.VERSION.SDK_INT < 29 || !warmed.compareAndSet(false, true)) return;
+        if (Build.VERSION.SDK_INT < 29) return;
+        int[] as;
+        synchronized (READY) {
+            wanted = true;
+            if (ready != null || making) return;
+            making = true;
+            as = usual;
+        }
         Thread t = new Thread(() -> {
             long start = SystemClock.elapsedRealtime();
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-            String mime = MediaFormat.MIMETYPE_VIDEO_HEVC;
-            MediaCodec codec = null;
+            android.os.Process.setThreadPriority(5);
+            VideoEncoderLink made = null;
             try {
-                for (MediaCodecInfo entry : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
-                    if (!isHardware(entry, mime, NV12)) continue;
-                    codec = MediaCodec.createByCodecName(entry.getName());
-                    MediaFormat format = makeFormat(mime, 1920, 1080, 30, 8_000_000, true, false, true);
-                    format.setInteger(MediaFormat.KEY_COLOR_FORMAT, NV12);
-                    codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-                    codec.start();
-                    codec.stop();
-                    break;
-                }
+                made = open(as[0], as[1], as[2], filmBits(as[3]), true, false, true);
+                if (made != null) made.prime();
                 Log.i(TAG, "encoder made ready ahead in " + (SystemClock.elapsedRealtime() - start) + " ms");
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "encoder not made ready ahead", e);
-            } finally {
-                if (codec != null) codec.release();
+                if (made != null) made.codec.release();
+                made = null;
+            }
+            synchronized (READY) {
+                making = false;
+                if (wanted) ready = made;
+                else if (made != null) made.codec.release();
+                READY.notifyAll();
             }
         }, "encoder-warm");
         t.start();
+    }
+
+    /** The camera is closed: an encoder kept takes memory, and one of the few there are from other apps. */
+    static void cool() {
+        VideoEncoderLink left;
+        synchronized (READY) {
+            wanted = false;
+            left = ready;
+            ready = null;
+        }
+        if (left != null) left.codec.release();
+    }
+
+    /** The one made ready, if it fits; else it gives way to the one that will be opened. */
+    private static VideoEncoderLink taken(int w, int h, int rate, int bits) {
+        VideoEncoderLink r;
+        synchronized (READY) {
+            long until = SystemClock.elapsedRealtime() + 1500;
+            try {
+                for (long left; making && (left = until - SystemClock.elapsedRealtime()) > 0; ) READY.wait(left);
+            } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            r = ready;
+            ready = null;
+        }
+        if (r == null) return null;
+        try {
+            if (r.width == w && r.height == h && r.rate == rate) {
+                Bundle change = new Bundle();
+                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, AvcProtocol.clampBitrate(bits, r.minBits, r.maxBits));
+                r.codec.setParameters(change);  // throws where the phone has taken it back meanwhile
+                return r;
+            }
+        } catch (RuntimeException e) { Log.w(TAG, "the encoder made ready is gone", e); }
+        r.codec.release();
+        return null;
     }
 
     static void serve(LocalSocket socket, boolean screen) throws IOException {
@@ -111,7 +156,8 @@ final class VideoEncoderLink {
         if (screen) {
             // iOS opens its encoder before it has settled the rates, and sends them with the first
             // frame, if that session gets one. Without an encoder here it is told so at once.
-            if (!hasHardware(MediaFormat.MIMETYPE_VIDEO_HEVC)) return;
+            if (hevc == null) hevc = hasHardware(MediaFormat.MIMETYPE_VIDEO_HEVC);
+            if (!hevc) return;
             out.writeInt(1);
             socket.setSoTimeout(0);
         }
@@ -128,6 +174,7 @@ final class VideoEncoderLink {
         int bits = screen ? in.readInt()
                 : (carplay ? AvcProtocol.carPlayBitrate(w, h)
                            : (int) Math.min(Integer.MAX_VALUE, (long) w * h * (rate > 30 ? 14L : 9L)));
+        if (films && screen && rate > 0 && bits > 0) synchronized (READY) { usual = new int[] {w, h, rate, bits}; }
         if (films) bits = filmBits(bits);
         if (rate <= 0 || rate > 240 || bits <= 0) return;
         try (AvcProtocol.EarlyLength early = films ? new AvcProtocol.EarlyLength(out, 1400) : null) {
@@ -138,13 +185,32 @@ final class VideoEncoderLink {
 
     private static void encode(LocalSocket socket, DataInputStream in, DataOutputStream out, int w, int h, int rate, int bits,
                                boolean screen, boolean carplay, boolean films, AvcProtocol.EarlyLength early) throws IOException {
+        VideoEncoderLink link = films && screen ? taken(w, h, rate, bits) : null;
+        try {
+            if (link == null) link = open(w, h, rate, bits, screen, carplay, films);
+        } catch (RuntimeException e) { Log.w(TAG, "Hardware encoder unavailable", e); }
+        if (link == null) return;
+        try {
+            link.record(socket, in, out, early);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Hardware encoder failed", e);
+        } finally {
+            link.codec.release();
+            boolean more;
+            synchronized (READY) { more = films && screen && wanted; }
+            if (more) warm();  // for the next film
+        }
+    }
+
+    /** Null when the phone has none for it. */
+    private static VideoEncoderLink open(int w, int h, int rate, int bits, boolean screen, boolean carplay, boolean films) throws IOException {
         String mime = screen ? MediaFormat.MIMETYPE_VIDEO_HEVC : MediaFormat.MIMETYPE_VIDEO_AVC;
         MediaCodecInfo[] infos;
         try {
             infos = new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos();
         } catch (RuntimeException e) {
             Log.w(TAG, "Hardware " + mime + " unavailable", e);
-            return;
+            return null;
         }
         MediaCodec codec = null;
         int minBits = 0, maxBits = 0, chosenBits = bits;
@@ -202,15 +268,13 @@ final class VideoEncoderLink {
         }
         if (codec == null) {
             Log.w(TAG, "No hardware " + mime + " for " + w + "x" + h + " @" + rate + "fps " + (bits / 1000) + "kbps");
-            return;
+            return null;
         }
         try {
-            new VideoEncoderLink(codec, w, h, rate, chosenBits, screen, carplay, chosenCbr, minBits, maxBits, films, usePlanes)
-                    .record(socket, in, out, early);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "Hardware " + mime + " failed", e);
-        } finally {
+            return new VideoEncoderLink(codec, w, h, rate, chosenBits, screen, carplay, chosenCbr, minBits, maxBits, films, usePlanes);
+        } catch (IOException | RuntimeException e) {
             codec.release();
+            throw e;
         }
     }
 
@@ -290,18 +354,26 @@ final class VideoEncoderLink {
     private volatile int holes;
     private volatile long longest, slowest;
 
-    private void record(LocalSocket socket, DataInputStream in, DataOutputStream out,
-                        AvcProtocol.EarlyLength early) throws IOException {
+    /** The first frame's parameter sets, once it is encoded. */
+    private byte[][] sets;
+
+    private void prime() throws IOException {
         // Admit only a codec that actually returns a frame without looking ahead.
         // The guest can still select its software encoder until it receives SPS/PPS.
-        long startMs = SystemClock.elapsedRealtime();
         Arrays.fill(pixels, 0, width * height, (byte) 16);
         Arrays.fill(pixels, width * height, pixels.length, (byte) 128);
         submit(0, films ? START_US : waitUs);
         receive(0, films ? START_US : waitUs);
         MediaFormat output = codec.getOutputFormat();
-        byte[][] sets = screen ? parameterSets(output.getByteBuffer("csd-0"), 32, 33, 34)
+        sets = screen ? parameterSets(output.getByteBuffer("csd-0"), 32, 33, 34)
                 : AvcProtocol.encoderParameterSets(output.getByteBuffer("csd-0"), output.getByteBuffer("csd-1"));
+    }
+
+    private void record(LocalSocket socket, DataInputStream in, DataOutputStream out,
+                        AvcProtocol.EarlyLength early) throws IOException {
+        long startMs = SystemClock.elapsedRealtime();
+        boolean ahead = sets != null;
+        if (!ahead) prime();
         for (int i = 0; i < sets.length; i++) {
             if (i == 0 && early != null) early.write(sets[i].length);
             else out.writeInt(sets[i].length);
@@ -315,7 +387,7 @@ final class VideoEncoderLink {
                     + (cbr ? "CBR" : "default") + " BT709");
         } else {
             Log.i(TAG, codec.getName() + " ready " + width + "x" + height + " @" + rate + "fps " + targetBits / 1000 + " kbit/s in "
-                    + (SystemClock.elapsedRealtime() - startMs) + " ms");
+                    + (SystemClock.elapsedRealtime() - startMs) + " ms" + (ahead ? ", made ready ahead" : ""));
         }
         // Let the next input reach MediaCodec while the previous frame is encoding.
         Thread writer = new Thread(() -> drain(socket, out, startMs), "video-encoder");
