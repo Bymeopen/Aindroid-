@@ -67,6 +67,7 @@ final class GallerySync {
                     scan.look(System.currentTimeMillis(), this::copy);
                 else scan.forget();
             }
+            if (device.ios()) PhotoLibrary.tell(context, home);
             lastError = null;
         } catch (IOException | RuntimeException e) {
             if (!e.toString().equals(lastError)) Log.w(TAG, "gallery: look failed", e);

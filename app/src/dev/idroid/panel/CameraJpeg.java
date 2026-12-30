@@ -41,9 +41,10 @@ final class CameraJpeg {
         int exifDeg = CameraYuv.exifRotationDegrees(exifOrientation);
         boolean flipH = CameraYuv.exifFlipHorizontal(exifOrientation);
         int rot = ((copyRotation % 360) + 360) % 360;
-        if (!flipH && exifDeg == 0 && rot == 0 && decoded.getWidth() == wireW && decoded.getHeight() == wireH) {
+        int turned = (exifDeg + rot) % 360;
+        if (!flipH && (turned == 0 || turned == 180 && DisplayLink.LOADED) && decoded.getWidth() == wireW && decoded.getHeight() == wireH) {
             try {
-                return bitmapToNv12Frame(decoded, timestampNs);
+                return bitmapToNv12Frame(decoded, timestampNs, turned == 180);
             } finally {
                 decoded.recycle();
             }
@@ -53,7 +54,7 @@ final class CameraJpeg {
             target = transform(decoded, wireW, wireH, exifDeg, flipH, rot);
             decoded.recycle();
             decoded = null;
-            return bitmapToNv12Frame(target, timestampNs);
+            return bitmapToNv12Frame(target, timestampNs, false);
         } finally {
             if (target != null) target.recycle();
             if (decoded != null) decoded.recycle();
@@ -84,11 +85,28 @@ final class CameraJpeg {
         return dst;
     }
 
-    private static byte[] bitmapToNv12Frame(Bitmap bitmap, long timestampNs) {
+    /** A frame that was sent or merged, for the next photo. Each is 19 MB: to collect those of a few photos stops the preview. */
+    private static java.lang.ref.SoftReference<byte[]> spare;
+
+    static synchronized void reuse(byte[] frame) { spare = new java.lang.ref.SoftReference<>(frame); }
+
+    static synchronized byte[] room(int length) {
+        byte[] f = spare == null ? null : spare.get();
+        if (f == null || f.length != length) return new byte[length];
+        spare = null;
+        return f;
+    }
+
+    /** False when it cannot be told what the bitmap is made of. */
+    private static native boolean convert(Bitmap from, boolean turned, byte[] into, int at);
+
+    private static byte[] bitmapToNv12Frame(Bitmap bitmap, long timestampNs, boolean turned) {
         int w = bitmap.getWidth(), h = bitmap.getHeight();
-        byte[] frame = new byte[HEADER_BYTES + w * h * 3 / 2];
+        byte[] frame = room(HEADER_BYTES + w * h * 3 / 2);
         frame[0] = 1;
         ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).putLong(1, timestampNs);
+        if (DisplayLink.LOADED && convert(bitmap, turned, frame, HEADER_BYTES)) return frame;
+        if (turned) return null;
         int[] twoRows = new int[w * 2];
         int yBase = HEADER_BYTES;
         int uvBase = HEADER_BYTES + w * h;

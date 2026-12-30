@@ -63,7 +63,8 @@ final class CameraLink implements Closeable {
     private final Handler handler;
     private final HandlerThread socketThread = new HandlerThread("camera-socket", android.os.Process.THREAD_PRIORITY_DISPLAY);
     private final Handler sender;
-    private final HandlerThread jpegThread = new HandlerThread("camera-jpeg");
+    /** Photos are decoded and merged behind what the preview and iOS need: it draws and stores them meanwhile. */
+    private final HandlerThread jpegThread = new HandlerThread("camera-jpeg", 4);
     private final Handler jpegDecoder;
     private static final class FpsRequest {
         final int min, max;
@@ -1674,8 +1675,10 @@ final class CameraLink implements Closeable {
                         });
                         return;
                     }
+                    long began = System.nanoTime();
                     byte[] frame = CameraJpeg.decodeToNv12Frame(jpeg, wireW, wireH, rotation, ts);
                     if (frame != null) tune.apply(frame, 9, wireW, wireH);
+                    long decoding = System.nanoTime() - began;
                     if (current != client || closed) {
                         handler.post(() -> {
                             busy = false;
@@ -1695,8 +1698,11 @@ final class CameraLink implements Closeable {
                     sender.post(() -> {
                         if (current == client && !closed) {
                             try {
+                                long start = System.nanoTime();
                                 out.write(frame);
-                                Log.i("iDroidCamera", "delivered Camera2 JPEG still " + wireW + "x" + wireH
+                                CameraJpeg.reuse(frame);
+                                Log.i("iDroidCamera", "photo decoded in " + decoding / 1_000_000 + " ms, sent in " + (System.nanoTime() - start) / 1_000_000
+                                        + " ms; delivered Camera2 JPEG still " + wireW + "x" + wireH
                                         + " (" + (jpeg.length / 1024) + " KB)");
                             } catch (IOException e) {
                                 disconnect(client.socket);
@@ -1827,6 +1833,7 @@ final class CameraLink implements Closeable {
                     n.merge = CameraNight.open(n.width, n.height, n.photos);
                 }
                 if (n.merge != null && n.merge.add(frame, 9, time)) n.added++;
+                if (frame != n.first) CameraJpeg.reuse(frame);
             } catch (RuntimeException | OutOfMemoryError e) { Log.w("iDroidCamera", "night photo: one left out", e); }
         });
         if (n.got >= n.wanted) nightOver(n, true);
@@ -1843,7 +1850,7 @@ final class CameraLink implements Closeable {
                 if (frame != null && n.merge != null && current == n.client && !closed) {
                     if (n.added > 1 && n.age() > CameraNight.NO_MERGE + CameraNight.later(n.photos)) Log.w("iDroidCamera", "night photo: too late to merge, a single one");
                     else {
-                        byte[] made = new byte[frame.length];
+                        byte[] made = CameraJpeg.room(frame.length);
                         // Not for a picture the user made darker themselves.
                         double target = !n.dark || n.client.bias != 0 && n.client.bias < 96 ? -1 : CameraNight.target(CameraNight.mean(frame, 9, n.width * n.height));
                         if (n.merge.merge(made, 9, target) != 0) {
@@ -1866,6 +1873,7 @@ final class CameraLink implements Closeable {
                     try {
                         n.out.write(ready);
                         sent = true;
+                        CameraJpeg.reuse(ready);
                     } catch (IOException e) { disconnect(n.client.socket); }
                 }
                 Log.i("iDroidCamera", "night photo: " + (sent ? "delivered" : "not delivered") + " after " + n.age() + " ms, " + n.added + " photos");

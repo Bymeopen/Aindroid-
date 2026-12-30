@@ -596,6 +596,8 @@ STUBS = {
     """,
     "dev.idroid.panel.CameraJpeg": """
         static byte[] decodeToNv12Frame(byte[] jpeg, int w, int h, int rot, long ts) { return null; }
+        static void reuse(byte[] frame) {}
+        static byte[] room(int length) { return new byte[length]; }
     """,
 }
 
