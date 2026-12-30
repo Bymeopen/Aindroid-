@@ -8,12 +8,14 @@
 
 static uint8_t byte(double v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v + 0.5); }
 
-void look_make(Look* l, double contrast, double saturation, double warmth, double light) {
+void look_make(Look* l, double contrast, double saturation, double warmth, double light, double shadows, double highlights) {
   for (int i = 0; i < 256; i++) {
     double t = (i - 16) / 219.0;
     if (t > 0 && t < 1) {
       t = pow(t, exp(-light));
       t -= contrast * sin(2 * M_PI * t) / (2 * M_PI);  // steeper in the middle, and nothing lost at either end
+      double r = 1 - t;
+      t += shadows * t * r * r * r - highlights * t * t * t * r;
       l->y[i] = byte(16 + 219 * t);
     } else {
       l->y[i] = (uint8_t)i;

@@ -67,6 +67,8 @@ STUBS = {
         public Editor edit() { return new Editor(); }
         public static class Editor {
             public Editor putBoolean(String k, boolean v) { return this; }
+            public Editor putInt(String k, int v) { return this; }
+            public Editor remove(String k) { return this; }
             public void apply() {}
         }
     """,

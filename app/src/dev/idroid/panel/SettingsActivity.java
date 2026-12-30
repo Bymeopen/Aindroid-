@@ -2443,15 +2443,32 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private TextView profile;  // the camera's, on its page
+
     private void cameraTune() {
         title.setText(R.string.camera_tune);
         android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
-        LinearLayout g = group(getString(R.string.camera_tune_look));
+        LinearLayout g = group(null);
+        String[] profiles = getString(R.string.camera_tune_profiles).split("\\|");
+        CameraTune.Profile is = CameraTune.Profile.of(prefs);
+        profile = row(g, getString(R.string.camera_tune_profile), is == null ? getString(R.string.camera_tune_own) : profiles[is.ordinal()], v -> {
+            CameraTune.Profile at = CameraTune.Profile.of(prefs);
+            String[] marked = profiles.clone();
+            if (at != null) marked[at.ordinal()] = "✓ " + marked[at.ordinal()];
+            Dialogs.builder(this).setTitle(getString(R.string.camera_tune_profile)).setItems(marked, (dialog, which) -> {
+                CameraTune.Profile.values()[which].set(prefs);
+                render();
+            }).setNegativeButton(android.R.string.cancel, null).show();
+        });
+        ui.footer(g, getString(R.string.camera_tune_profile_note));
+        g = group(getString(R.string.camera_tune_look));
         tuned(g, prefs, CameraTune.Item.STYLE, R.string.camera_tune_style, R.string.camera_tune_style_steps);
         tuned(g, prefs, CameraTune.Item.CONTRAST, R.string.camera_tune_contrast, R.string.camera_tune_less_more);
         tuned(g, prefs, CameraTune.Item.COLOUR, R.string.camera_tune_colour, R.string.camera_tune_less_more);
         tuned(g, prefs, CameraTune.Item.WARMTH, R.string.camera_tune_warmth, R.string.camera_tune_warmth_steps);
         tuned(g, prefs, CameraTune.Item.LIGHT, R.string.camera_tune_light, R.string.camera_tune_less_more);
+        tuned(g, prefs, CameraTune.Item.SHADOWS, R.string.camera_tune_shadows, R.string.camera_tune_shadows_steps);
+        tuned(g, prefs, CameraTune.Item.HIGHLIGHTS, R.string.camera_tune_highlights, R.string.camera_tune_highlights_steps);
         tuned(g, prefs, CameraTune.Item.EXPOSURE, R.string.camera_tune_exposure, R.string.camera_tune_exposure_steps);
         tuned(g, prefs, CameraTune.Item.FLICKER, R.string.camera_tune_flicker, R.string.camera_tune_flicker_steps);
         g = group(getString(R.string.camera_tune_film));
@@ -2493,6 +2510,8 @@ public final class SettingsActivity extends Activity {
             Dialogs.builder(this).setTitle(getString(name)).setItems(marked, (dialog, which) -> {
                 prefs.edit().putInt(item.key, which).apply();
                 if (detail[0] != null) detail[0].setText(names[which]);
+                CameraTune.Profile is = CameraTune.Profile.of(prefs);
+                profile.setText(is == null ? getString(R.string.camera_tune_own) : getString(R.string.camera_tune_profiles).split("\\|")[is.ordinal()]);
             }).setNegativeButton(android.R.string.cancel, null).show();
         });
     }

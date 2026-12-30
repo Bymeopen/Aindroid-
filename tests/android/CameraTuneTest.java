@@ -13,7 +13,9 @@ public final class CameraTuneTest {
             check(keys.add(i.key), i + " has a key of its own");
             check(CameraTune.of(i) == i.steps[i.usual], i + " is as usual at first");
         }
-        check(keys.size() == 20, "20 settings");
+        check(keys.size() == 22, "22 settings");
+        for (CameraTune.Profile p : CameraTune.Profile.values()) for (CameraTune.Item i : CameraTune.Item.values())
+            check(p.step(i) >= 0 && p.step(i) < i.steps.length && (p != CameraTune.Profile.USUAL || p.step(i) == i.usual), p + " sets " + i);
         // By how the hand moves: still, unknown, shaking.
         check(CameraTune.longest(0, 0) == 25_000_000 && CameraTune.longest(0, -1) == 20_000_000, "a still hand, and an unknown one");
         check(CameraTune.longest(0, 500) == 16_000_000 && CameraTune.longest(0, 9000) == 10_000_000, "a shaking hand");

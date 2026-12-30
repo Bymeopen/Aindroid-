@@ -536,7 +536,7 @@
     <string name="camera_fast_films">60 fps video</string>
     <string name="camera_fast_films_detail">For videos iOS records at 60 fps. Off, they get an even 30 fps, which is smoother where the phone cannot keep up. Takes effect when the camera is next opened.</string>
     <string name="camera_tune">Camera quality settings</string>
-    <string name="camera_tune_detail">Colour, contrast, sharpness, noise, shutter, video data and stabilization: 20 settings</string>
+    <string name="camera_tune_detail">Colour, contrast, sharpness, noise, shutter, video data and stabilization: 22 settings</string>
     <string name="camera_tune_usual">%1$s (usual)</string>
     <string name="camera_tune_look">Look</string>
     <string name="camera_tune_film">Video</string>
@@ -581,8 +581,16 @@
     <string name="camera_tune_night_detail">Draw fine detail firmer</string>
     <string name="camera_tune_night_detail_steps">No|Medium|Much</string>
     <string name="camera_tune_reset">Back to the usual settings</string>
-    <string name="camera_tune_reset_detail">All 20 settings of this page</string>
+    <string name="camera_tune_reset_detail">All 22 settings of this page</string>
     <string name="camera_tune_note">Settings take effect when the camera is next opened: close Camera in iOS and open it again.</string>
+    <string name="camera_tune_profile">Profile</string>
+    <string name="camera_tune_profiles">aiDroid’s usual|iPhone standard|Samsung S26 Ultra standard|The phone’s own camera</string>
+    <string name="camera_tune_own">Your own settings</string>
+    <string name="camera_tune_profile_note">Sets all 22 settings below at once, for you to change any of them after. Apple and Samsung do not publish theirs: these come from what camera tests found.</string>
+    <string name="camera_tune_shadows">Shadows</string>
+    <string name="camera_tune_shadows_steps">Much darker|Darker|Normal|Lighter|Much lighter</string>
+    <string name="camera_tune_highlights">Brightest parts</string>
+    <string name="camera_tune_highlights_steps">Much brighter|Brighter|Normal|Held back|Held back a lot</string>
     <string name="camera_night_merge">Merge photos in the dark</string>
     <string name="camera_night_merge_detail">In dim light, sooner when zoomed in, a photo is made of 4 taken in a row, for less noise and more detail. Hold the phone still for a moment after pressing the shutter. Applies at once.</string>
 </resources>

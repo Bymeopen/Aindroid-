@@ -7,11 +7,11 @@
 #define FN(name) JNICALL Java_dev_idroid_panel_CameraTune_##name
 
 // `into`: 768 bytes, the tables of the brightness and the two colours.
-JNIEXPORT void FN(make)(JNIEnv* e, jclass type, jbyteArray into, jdouble contrast, jdouble saturation, jdouble warmth, jdouble light) {
+JNIEXPORT void FN(make)(JNIEnv* e, jclass type, jbyteArray into, jdouble contrast, jdouble saturation, jdouble warmth, jdouble light, jdouble shadows, jdouble highlights) {
   (void)type;
   Look l;
   if ((*e)->GetArrayLength(e, into) != sizeof l) return;
-  look_make(&l, contrast, saturation, warmth, light);
+  look_make(&l, contrast, saturation, warmth, light, shadows, highlights);
   (*e)->SetByteArrayRegion(e, into, 0, sizeof l, (const jbyte*)&l);
 }
 

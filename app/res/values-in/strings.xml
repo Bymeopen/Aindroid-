@@ -537,7 +537,7 @@
     <string name="camera_fast_films">Video 60 fps</string>
     <string name="camera_fast_films_detail">Untuk video yang direkam iOS pada 60 fps. Jika nonaktif, video direkam pada 30 fps yang rata, sehingga lebih mulus saat ponsel tidak sanggup mengejar. Berlaku saat kamera dibuka lagi.</string>
     <string name="camera_tune">Setelan kualitas kamera</string>
-    <string name="camera_tune_detail">Warna, kontras, ketajaman, bintik, rana, data video, dan stabilisasi: 20 setelan</string>
+    <string name="camera_tune_detail">Warna, kontras, ketajaman, bintik, rana, data video, dan stabilisasi: 22 setelan</string>
     <string name="camera_tune_usual">%1$s (bawaan)</string>
     <string name="camera_tune_look">Tampilan gambar</string>
     <string name="camera_tune_film">Video</string>
@@ -582,8 +582,16 @@
     <string name="camera_tune_night_detail">Pertegas detail halus</string>
     <string name="camera_tune_night_detail_steps">Tidak|Sedang|Banyak</string>
     <string name="camera_tune_reset">Kembalikan semua ke bawaan</string>
-    <string name="camera_tune_reset_detail">Ke-20 setelan di halaman ini</string>
+    <string name="camera_tune_reset_detail">Ke-22 setelan di halaman ini</string>
     <string name="camera_tune_note">Setelan berlaku saat kamera dibuka lagi: tutup aplikasi Kamera di iOS, lalu buka kembali.</string>
+    <string name="camera_tune_profile">Profil lengkap</string>
+    <string name="camera_tune_profiles">Bawaan aiDroid|Standar iPhone|Standar Samsung S26 Ultra|Asli kamera ponsel</string>
+    <string name="camera_tune_own">Setelan Anda sendiri</string>
+    <string name="camera_tune_profile_note">Mengisi ke-22 setelan di bawah sekaligus, dan tiap setelan tetap bisa Anda ubah. Apple dan Samsung tidak menerbitkan angkanya: ini disusun dari hasil uji kamera.</string>
+    <string name="camera_tune_shadows">Bayangan</string>
+    <string name="camera_tune_shadows_steps">Jauh lebih gelap|Lebih gelap|Normal|Lebih terang|Jauh lebih terang</string>
+    <string name="camera_tune_highlights">Bagian paling terang</string>
+    <string name="camera_tune_highlights_steps">Jauh lebih terang|Lebih terang|Normal|Diredam|Sangat diredam</string>
     <string name="camera_night_merge">Gabungkan foto di tempat gelap</string>
     <string name="camera_night_merge_detail">Di cahaya redup, lebih awal saat zoom, satu foto dibuat dari 4 jepretan beruntun agar bintik berkurang dan detail bertambah. Tahan ponsel sebentar setelah menekan rana. Langsung berlaku.</string>
 </resources>
