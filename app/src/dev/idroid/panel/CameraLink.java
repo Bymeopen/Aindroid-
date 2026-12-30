@@ -202,6 +202,8 @@ final class CameraLink implements Closeable {
     private static volatile boolean sourceRefused;
     /** Encoder sessions of the camera's own process: a recording is running while there is one. */
     private volatile int recordings;
+    /** What the user set of the camera, as it was when this preview was opened. */
+    private volatile CameraTune tune = CameraTune.now();
     /** Camera handler only. Frames sent, and how long iOS took to accept them, in ns. */
     private int written, lagging;
     private long writing, longestWrite, firstWrite;
@@ -1016,12 +1018,13 @@ final class CameraLink implements Closeable {
 
     private void applyMetering(Client client, CaptureRequest.Builder builder) {
         CameraCharacteristics info = cameraInfo;
-        if (client.bias != 0) {
+        double usual = CameraTune.of(CameraTune.Item.EXPOSURE);
+        if (client.bias != 0 || usual != 0) {
             Range<Integer> range = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
             Rational step = info.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP);
             if (range != null && step != null && step.floatValue() > 0)
                 builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION,
-                        range.clamp(Math.round((client.bias - 96) / (6 * step.floatValue()))));
+                        range.clamp((int) Math.round(((client.bias == 0 ? 0 : (client.bias - 96) / 6.0) + usual) / step.doubleValue())));
         }
         // CANCEL must still use AUTO after the point has been cleared.
         if (client.scanning) builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO);
@@ -1035,8 +1038,8 @@ final class CameraLink implements Closeable {
                 client.point.cropWidth, client.point.cropHeight, client.rotation, client.point.command);
         int left = box.left, top = box.top;
         if (steady != null && steady.crops()) {  // what is shown is the middle of what the camera sees
-            left = (int) Math.round((sensor.width() - box.size) / 2.0 + (left - (sensor.width() - box.size) / 2.0) / CameraSteady.CROP);
-            top = (int) Math.round((sensor.height() - box.size) / 2.0 + (top - (sensor.height() - box.size) / 2.0) / CameraSteady.CROP);
+            left = (int) Math.round((sensor.width() - box.size) / 2.0 + (left - (sensor.width() - box.size) / 2.0) / steady.crop());
+            top = (int) Math.round((sensor.height() - box.size) / 2.0 + (top - (sensor.height() - box.size) / 2.0) / steady.crop());
         }
         MeteringRectangle[] regions = {new MeteringRectangle(sensor.left + left, sensor.top + top,
                 box.size, box.size, MeteringRectangle.METERING_WEIGHT_MAX)};
@@ -1335,13 +1338,22 @@ final class CameraLink implements Closeable {
                 builder.set(CaptureRequest.JPEG_QUALITY, (byte) 97);
                 builder.set(CaptureRequest.JPEG_ORIENTATION, 0);
             }
+            int edge = (int) CameraTune.of(CameraTune.Item.PHOTO_SHARP), noise = (int) CameraTune.of(CameraTune.Item.PHOTO_NOISE);
             // The best of both takes the camera longer than a frame: not in the middle of a film.
-            if (!filming && supportsMode(cameraInfo, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, CaptureRequest.EDGE_MODE_HIGH_QUALITY))
-                builder.set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY);
+            if (!filming && supportsMode(cameraInfo, CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, edge))
+                builder.set(CaptureRequest.EDGE_MODE, edge);
             if (!filming && supportsMode(cameraInfo, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES,
-                    CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY))
-                builder.set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY);
+                    noise))
+                builder.set(CaptureRequest.NOISE_REDUCTION_MODE, noise);
+            if (!filming && !flashed) keepSharp(builder);
+        } else {
+            int noise = (int) CameraTune.of(CameraTune.Item.FILM_NOISE);
+            if (noise >= 0 && supportsMode(cameraInfo, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, noise))
+                builder.set(CaptureRequest.NOISE_REDUCTION_MODE, noise);
         }
+        int flicker = (int) CameraTune.of(CameraTune.Item.FLICKER);
+        if (supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES, flicker))
+            builder.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, flicker);
         int hwFlash = CameraFlash.resolveFlashMode(flashMode, template == CameraDevice.TEMPLATE_STILL_CAPTURE,
                 torchOn, cameraHasFlash, supportsAeAlwaysFlash);
         builder.set(CaptureRequest.FLASH_MODE, hwFlash);
@@ -1350,6 +1362,27 @@ final class CameraLink implements Closeable {
         applyMetering(activeClient, builder);
         builder.addTarget(target);
         return builder;
+    }
+
+    /**
+     * A photo in little light is not exposed for as long as the preview is, but at a higher sensitivity: a hand, or someone
+     * who moves, blurs it, and what is blurred nothing brings back, while noise is taken away by merging.
+     */
+    private void keepSharp(CaptureRequest.Builder builder) {
+        CameraCharacteristics info = cameraInfo;
+        if (info == null || lastIso == null || lastExposure <= 0
+                || !supportsMode(info, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES, CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
+                || !supportsMode(info, CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES, CaptureRequest.CONTROL_AE_MODE_OFF)) return;
+        Range<Integer> isos = info.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE), boosts = info.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE);
+        long longest = CameraTune.longest(CameraTune.of(CameraTune.Item.SHUTTER), steady == null || stillReader == null ? -1 : steady.smear(stillReader.getWidth()));
+        if (isos == null || longest <= 0 || lastExposure <= longest * 5 / 4) return;
+        int[] made = CameraTune.exposed(lastExposure, longest, lastIso, lastBoost == null ? 100 : lastBoost, isos.getLower(), isos.getUpper(), boosts == null ? 100 : boosts.getUpper());
+        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+        builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, longest);
+        builder.set(CaptureRequest.SENSOR_FRAME_DURATION, 33_333_333L);
+        builder.set(CaptureRequest.SENSOR_SENSITIVITY, made[0]);
+        if (boosts != null) builder.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, made[1]);
+        Log.i("iDroidCamera", "photo kept sharp: " + longest / 100_000 / 10.0 + " ms at ISO " + made[0] + ", boost " + made[1] + " and not " + lastExposure / 100_000 / 10.0 + " ms at ISO " + lastIso);
     }
 
     private void startPreview(Client client, Source source) {
@@ -1386,6 +1419,7 @@ final class CameraLink implements Closeable {
     /** The preview stream's reader, larger than what the guest gets where it is steadied and the camera can. */
     private void openPreview(Client client, OutputStream out, Size preview) throws CameraAccessException {
         shown = preview;
+        tune = CameraTune.load(activity);
         if (steady != null) { steady.close(); steady = null; }
         Size source = preview;
         if (activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraSteady.ENABLED, true)) {
@@ -1409,7 +1443,7 @@ final class CameraLink implements Closeable {
         Size best = preview;
         for (Size s : sizes) {
             if ((long) s.getWidth() * preview.getHeight() != (long) s.getHeight() * preview.getWidth()
-                    || s.getWidth() < preview.getWidth() * CameraSteady.CROP || s.getWidth() > preview.getWidth() * 1.7
+                    || s.getWidth() < preview.getWidth() * CameraTune.of(CameraTune.Item.FILM_STEADY) || s.getWidth() > preview.getWidth() * 1.7
                     || map.getOutputMinFrameDuration(ImageFormat.YUV_420_888, s) > slowest) continue;
             if (best == preview || s.getWidth() < best.getWidth()) best = s;
         }
@@ -1508,7 +1542,7 @@ final class CameraLink implements Closeable {
                           reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight()
                           + (stillReaderIsJpeg ? " (JPEG)" : " (YUV)") + " copy rotation " + copyRotation
                           + (zoomRatio == null ? "" : " zoom " + zoomRatio)
-                          + (targetFpsRange == null ? "" : " fps " + targetFpsRange)
+                          + (targetFpsRange == null ? "" : " fps " + targetFpsRange) + ", tuned: " + tune
                           + (torchOn ? " torch=on" : ""));
                     repeatPreview(client, client.point.hasPoint());
                     TorchLink.cameraTorchSet(torch, torchOn);
@@ -1585,7 +1619,7 @@ final class CameraLink implements Closeable {
         int wireW = swap ? height : width;
         int wireH = swap ? width : height;
         final int readerGeneration = generation;
-        ImageReader images = ImageReader.newInstance(width, height, ImageFormat.JPEG, CameraNight.PHOTOS);
+        ImageReader images = ImageReader.newInstance(width, height, ImageFormat.JPEG, Math.max(CameraNight.PHOTOS, (int) CameraTune.of(CameraTune.Item.NIGHT_PHOTOS)));
         images.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
             private boolean busy;
 
@@ -1641,6 +1675,7 @@ final class CameraLink implements Closeable {
                         return;
                     }
                     byte[] frame = CameraJpeg.decodeToNv12Frame(jpeg, wireW, wireH, rotation, ts);
+                    if (frame != null) tune.apply(frame, 9, wireW, wireH);
                     if (current != client || closed) {
                         handler.post(() -> {
                             busy = false;
@@ -1687,7 +1722,8 @@ final class CameraLink implements Closeable {
         final int flashMode, width, height, rotation;
         final long asked = android.os.SystemClock.uptimeMillis();
         boolean dark;  // or only enlarged: then its light is left as it is
-        int wanted = CameraNight.PHOTOS, got;
+        int wanted = (int) CameraTune.of(CameraTune.Item.NIGHT_PHOTOS), got;
+        final int photos = wanted;
         long time;  // the sensor's, of the first: iOS knows a photo by it
         byte[] kept;  // the first as the camera gave it, for the gallery should iOS be gone by the time the photo is ready
         int mount;
@@ -1770,7 +1806,7 @@ final class CameraLink implements Closeable {
             if (made.got > 0 || made.age() > 3500) nightOver(made, true);
             else handler.postDelayed(made.late, 100);
         };
-        handler.postDelayed(made.late, CameraNight.ENOUGH);
+        handler.postDelayed(made.late, CameraNight.ENOUGH + CameraNight.later(made.photos));
         return true;
     }
 
@@ -1782,13 +1818,13 @@ final class CameraLink implements Closeable {
             n.kept = jpeg;
         }
         jpegDecoder.post(() -> {
-            if (current != n.client || closed || n.first != null && n.age() > CameraNight.ENOUGH) return;
+            if (current != n.client || closed || n.first != null && n.age() > CameraNight.ENOUGH + CameraNight.later(n.photos)) return;
             try {
                 byte[] frame = CameraJpeg.decodeToNv12Frame(jpeg, n.width, n.height, n.rotation, time);
                 if (frame == null) return;
                 if (n.first == null) {
                     n.first = frame;
-                    n.merge = CameraNight.open(n.width, n.height, CameraNight.PHOTOS);
+                    n.merge = CameraNight.open(n.width, n.height, n.photos);
                 }
                 if (n.merge != null && n.merge.add(frame, 9, time)) n.added++;
             } catch (RuntimeException | OutOfMemoryError e) { Log.w("iDroidCamera", "night photo: one left out", e); }
@@ -1805,7 +1841,7 @@ final class CameraLink implements Closeable {
             byte[] frame = n.first;
             try {
                 if (frame != null && n.merge != null && current == n.client && !closed) {
-                    if (n.added > 1 && n.age() > CameraNight.NO_MERGE) Log.w("iDroidCamera", "night photo: too late to merge, a single one");
+                    if (n.added > 1 && n.age() > CameraNight.NO_MERGE + CameraNight.later(n.photos)) Log.w("iDroidCamera", "night photo: too late to merge, a single one");
                     else {
                         byte[] made = new byte[frame.length];
                         // Not for a picture the user made darker themselves.
@@ -1822,6 +1858,7 @@ final class CameraLink implements Closeable {
                 if (n.merge != null) n.merge.close();
             }
             byte[] ready = frame;
+            if (ready != null) tune.apply(ready, 9, n.width, n.height);
             if (ready != null) ByteBuffer.wrap(ready).order(ByteOrder.LITTLE_ENDIAN).putLong(1, n.time);
             sender.post(() -> {
                 boolean sent = false;
@@ -1997,6 +2034,8 @@ final class CameraLink implements Closeable {
                             u.getBuffer(), u.getRowStride(), u.getPixelStride(),
                             v.getBuffer(), v.getRowStride(), v.getPixelStride());
                     if (steadier != null && !(drawn != null ? drawn : steadier.frame(frame, payload, image.getTimestamp()))) handler.post(CameraLink.this::gyroRefused);
+                    if (steadier == null) tune.apply(frame, payload, width, height);
+                    else tune.apply(frame, payload, shown.getWidth(), shown.getHeight());
                     if (tag == 0) {
                         frame[0] = (byte) (shotAtAcquisition ? 1 : 0);
                     }

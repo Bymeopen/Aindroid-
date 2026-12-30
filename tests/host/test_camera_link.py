@@ -16,6 +16,7 @@ PURE_SOURCES = [
     "CameraMetering.java",
     "CameraNight.java",
     "CameraSelection.java",
+    "CameraTune.java",
     "CameraYuv.java",
     "LocalSocketInput.java",
 ]
@@ -62,6 +63,7 @@ STUBS = {
     """,
     "android.content.SharedPreferences": """
         public boolean getBoolean(String k, boolean d) { return d; }
+        public int getInt(String k, int d) { return d; }
         public Editor edit() { return new Editor(); }
         public static class Editor {
             public Editor putBoolean(String k, boolean v) { return this; }
@@ -374,7 +376,11 @@ STUBS = {
     "android.hardware.camera2.CameraCharacteristics": """
         public static final class Key<T> {}
         public static final int LENS_FACING_FRONT = 0, LENS_FACING_BACK = 1;
-        public static final int REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE = 6;
+        public static final int REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE = 6,
+                REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR = 1;
+        public static final Key<int[]> CONTROL_AE_AVAILABLE_ANTIBANDING_MODES = new Key<>();
+        public static final Key<android.util.Range<Integer>> SENSOR_INFO_SENSITIVITY_RANGE = new Key<>();
+        public static final Key<android.util.Range<Integer>> CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE = new Key<>();
         public static final Key<Integer> LENS_FACING = new Key<>();
         public static final Key<int[]> CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES = new Key<>();
         public static final Key<Integer> SENSOR_ORIENTATION = new Key<>();
@@ -413,6 +419,10 @@ STUBS = {
     """,
     "android.hardware.camera2.CaptureRequest": """
         public static final class Key<T> {}
+        public static final Key<Integer> CONTROL_AE_ANTIBANDING_MODE = new Key<>(), SENSOR_SENSITIVITY = new Key<>(),
+                CONTROL_POST_RAW_SENSITIVITY_BOOST = new Key<>();
+        public static final Key<Long> SENSOR_EXPOSURE_TIME = new Key<>(), SENSOR_FRAME_DURATION = new Key<>();
+        public static final int CONTROL_AE_MODE_OFF = 0;
         public static final int CONTROL_AE_MODE_ON = 1, CONTROL_AE_MODE_ON_AUTO_FLASH = 2,
                 CONTROL_AE_MODE_ON_ALWAYS_FLASH = 3;
         public static final int CONTROL_AE_PRECAPTURE_TRIGGER_IDLE = 0,
@@ -562,7 +572,7 @@ STUBS = {
     "dev.idroid.panel.DisplayLink": "static final boolean LOADED = false;",
     "dev.idroid.panel.CameraSteady": """
         static final int HELD = 8;
-        static final double CROP = 1;
+        double crop() { return 1; }
         static final String ENABLED = "steady";
         static volatile boolean refused;
         static boolean due(long age, long first, long span, int held) { return true; }

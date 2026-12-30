@@ -27,3 +27,5 @@ const uint8_t* night_merge(Night* n, int64_t* ts, NightStats* stats);
 void night_target(Night* n, double mean);
 // Gives a merged photo without black or white in it more contrast. Before night_merge.
 void night_tones(Night* n);
+// How much of the noise that merging leaves is taken away, and how firmly fine detail is drawn: 0 to 2, 1 at first.
+void night_finish(Night* n, double smooth, double detail);

@@ -46,7 +46,7 @@ import java.util.List;
  * own (AndroidManifest.xml), so that opening it leaves iOS's where it is.
  */
 public final class SettingsActivity extends Activity {
-    private enum Page { MAIN, DEVICE, DISPLAY, CONTROLS, APPS, HARDWARE, LANGUAGE, SUPPORT, ABOUT, LICENSES, TEXT, MAC_DESKTOP }
+    private enum Page { MAIN, DEVICE, DISPLAY, CONTROLS, APPS, HARDWARE, LANGUAGE, SUPPORT, ABOUT, LICENSES, TEXT, MAC_DESKTOP, CAMERA }
 
     private Ui ui;
     private int WHITE, GREY, GREEN, RED;  // the palette (Ui), under the names the code reads
@@ -561,6 +561,7 @@ public final class SettingsActivity extends Activity {
             case LICENSES: licenses(); break;
             case TEXT: text(); break;
             case MAC_DESKTOP: macDesktop(); break;
+            case CAMERA: cameraTune(); break;
         }
     }
 
@@ -603,6 +604,7 @@ public final class SettingsActivity extends Activity {
             case APPS: return current.supportsIpa() || current == Device.MAC;
             case HARDWARE: return true;
             case MAC_DESKTOP: return current == Device.MAC;
+            case CAMERA: return current == Device.PHONE;
             default: return true;
         }
     }
@@ -832,6 +834,7 @@ public final class SettingsActivity extends Activity {
             case DISPLAY: res = R.string.settings_cat_display; break;
             case CONTROLS: res = R.string.settings_cat_controls; break;
             case APPS: res = R.string.settings_cat_apps; break;
+            case CAMERA:
             case HARDWARE: res = R.string.settings_cat_hardware; break;
             case LANGUAGE: res = R.string.settings_language; break;
             case SUPPORT: res = R.string.settings_cat_support; break;
@@ -1330,6 +1333,9 @@ public final class SettingsActivity extends Activity {
                             "wide angle lens ultrawide 广角 超广角 镜头", Page.HARDWARE,
                             R.drawable.ic_ui_home_hardware, blue);
                 }
+                indexSetting(R.string.camera_tune,
+                        "camera colour contrast sharpness noise shutter bitrate kamera warna kontras tajam bintik", Page.HARDWARE,
+                        R.drawable.ic_ui_home_hardware, blue);
                 indexSetting(R.string.camera_gyro,
                         "camera video gyro stabilization shake steady stabil goyang", Page.HARDWARE,
                         R.drawable.ic_ui_home_hardware, blue);
@@ -2437,6 +2443,60 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private void cameraTune() {
+        title.setText(R.string.camera_tune);
+        android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+        LinearLayout g = group(getString(R.string.camera_tune_look));
+        tuned(g, prefs, CameraTune.Item.STYLE, R.string.camera_tune_style, R.string.camera_tune_style_steps);
+        tuned(g, prefs, CameraTune.Item.CONTRAST, R.string.camera_tune_contrast, R.string.camera_tune_less_more);
+        tuned(g, prefs, CameraTune.Item.COLOUR, R.string.camera_tune_colour, R.string.camera_tune_less_more);
+        tuned(g, prefs, CameraTune.Item.WARMTH, R.string.camera_tune_warmth, R.string.camera_tune_warmth_steps);
+        tuned(g, prefs, CameraTune.Item.LIGHT, R.string.camera_tune_light, R.string.camera_tune_less_more);
+        tuned(g, prefs, CameraTune.Item.EXPOSURE, R.string.camera_tune_exposure, R.string.camera_tune_exposure_steps);
+        tuned(g, prefs, CameraTune.Item.FLICKER, R.string.camera_tune_flicker, R.string.camera_tune_flicker_steps);
+        g = group(getString(R.string.camera_tune_film));
+        tuned(g, prefs, CameraTune.Item.FILM_DATA, R.string.camera_tune_film_data, R.string.camera_tune_film_data_steps);
+        tuned(g, prefs, CameraTune.Item.FILM_STEADY, R.string.camera_tune_film_steady, R.string.camera_tune_film_steady_steps);
+        tuned(g, prefs, CameraTune.Item.FILM_AHEAD, R.string.camera_tune_film_ahead, R.string.camera_tune_film_ahead_steps);
+        tuned(g, prefs, CameraTune.Item.FILM_SHARP, R.string.camera_tune_film_sharp, R.string.camera_tune_film_sharp_steps);
+        tuned(g, prefs, CameraTune.Item.FILM_NOISE, R.string.camera_tune_film_noise, R.string.camera_tune_film_noise_steps);
+        g = group(getString(R.string.camera_tune_photo));
+        tuned(g, prefs, CameraTune.Item.SHUTTER, R.string.camera_tune_shutter, R.string.camera_tune_shutter_steps);
+        tuned(g, prefs, CameraTune.Item.PHOTO_SHARP, R.string.camera_tune_photo_sharp, R.string.camera_tune_photo_sharp_steps);
+        tuned(g, prefs, CameraTune.Item.PHOTO_NOISE, R.string.camera_tune_photo_noise, R.string.camera_tune_photo_noise_steps);
+        g = group(getString(R.string.camera_tune_night));
+        tuned(g, prefs, CameraTune.Item.NIGHT_PHOTOS, R.string.camera_tune_night_photos, R.string.camera_tune_night_photos_steps);
+        tuned(g, prefs, CameraTune.Item.NIGHT_FROM, R.string.camera_tune_night_from, R.string.camera_tune_night_from_steps);
+        tuned(g, prefs, CameraTune.Item.NIGHT_LIFT, R.string.camera_tune_night_lift, R.string.camera_tune_night_lift_steps);
+        tuned(g, prefs, CameraTune.Item.NIGHT_SMOOTH, R.string.camera_tune_night_smooth, R.string.camera_tune_night_smooth_steps);
+        tuned(g, prefs, CameraTune.Item.NIGHT_DETAIL, R.string.camera_tune_night_detail, R.string.camera_tune_night_detail_steps);
+        g = group(null);
+        row(g, getString(R.string.camera_tune_reset), getString(R.string.camera_tune_reset_detail), v -> {
+            android.content.SharedPreferences.Editor e = prefs.edit();
+            for (CameraTune.Item i : CameraTune.Item.values()) e.remove(i.key);
+            e.apply();
+            render();
+        });
+        ui.footer(g, getString(R.string.camera_tune_note));
+    }
+
+    /** A setting of the camera: what it is now, and a list of its steps behind it. steps: their names, a | between them. */
+    private void tuned(LinearLayout g, android.content.SharedPreferences prefs, CameraTune.Item item, int name, int steps) {
+        String[] names = getString(steps).split("\\|");
+        String[] shown = names.clone();
+        if (item.usual < shown.length) shown[item.usual] = getString(R.string.camera_tune_usual, shown[item.usual]);
+        TextView[] detail = new TextView[1];
+        detail[0] = row(g, getString(name), names[Math.min(item.step(prefs), names.length - 1)], v -> {
+            String[] marked = shown.clone();
+            int at = item.step(prefs);
+            if (at < marked.length) marked[at] = "✓ " + marked[at];
+            Dialogs.builder(this).setTitle(getString(name)).setItems(marked, (dialog, which) -> {
+                prefs.edit().putInt(item.key, which).apply();
+                if (detail[0] != null) detail[0].setText(names[which]);
+            }).setNegativeButton(android.R.string.cancel, null).show();
+        });
+    }
+
     private void hardware() {
         title.setText(R.string.settings_cat_hardware);
         Device current = Device.current(this);
@@ -2450,6 +2510,7 @@ public final class SettingsActivity extends Activity {
                 ui.switchRow(g, getString(R.string.camera_wide), getString(R.string.camera_wide_detail),
                         prefs.getBoolean(CameraLink.PREFER_WIDE, false),
                         (button, checked) -> prefs.edit().putBoolean(CameraLink.PREFER_WIDE, checked).apply());
+            row(g, getString(R.string.camera_tune), getString(R.string.camera_tune_detail), v -> go(Page.CAMERA));
             ui.switchRow(g, getString(R.string.camera_gyro), getString(R.string.camera_gyro_detail),
                     prefs.getBoolean(CameraSteady.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraSteady.ENABLED, checked).apply());

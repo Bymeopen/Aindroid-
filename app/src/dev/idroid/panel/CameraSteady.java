@@ -24,7 +24,10 @@ import java.util.Locale;
 final class CameraSteady implements SensorEventListener {
     /** Settings switch, on by default; with it off the camera's own stabilization is asked for. */
     static final String ENABLED = "camera_stabilize_gyro";
-    static final double CROP = 1.2;
+    /** How much of the picture's edges is given up. */
+    private final double crop;
+    double crop() { return crop; }
+    private final long aheadNs;
     /**
      * How long a recording's frames are held back at most, for their view to be planned by what the phone does next. Each keeps
      * the time it was taken, which is what iOS sets it to the sound by; only the viewfinder is that much later.
@@ -43,7 +46,7 @@ final class CameraSteady implements SensorEventListener {
      * same for the stream's first frame, when it was sent; span: ns to the newest frame held.
      */
     static boolean due(long age, long first, long span, int held) {
-        return held >= HELD || span >= AHEAD_NS || age + FRAME_NS > first + LATE_NS;
+        return held >= HELD || span >= Math.min(AHEAD_NS, (long) CameraTune.of(CameraTune.Item.FILM_AHEAD) * 1_000_000) || age + FRAME_NS > first + LATE_NS;
     }
     /** The gyroscope did not match the picture on this phone: not used again until the app restarts. */
     static volatile boolean refused;
@@ -111,8 +114,9 @@ final class CameraSteady implements SensorEventListener {
         double focal = focal(c, source) * (zoom == null ? 1 : zoom);
         if (gyro == null || !(focal > 0)) return null;
         long handle = create(source.getWidth(), source.getHeight(), output.getWidth(), output.getHeight(), focal,
-                front ? FRONT : BACK, CROP);
+                front ? FRONT : BACK, CameraTune.of(CameraTune.Item.FILM_STEADY));
         if (handle == 0) return null;
+        firm(handle, (int) CameraTune.of(CameraTune.Item.FILM_SHARP));
         CameraSteady s = new CameraSteady(context.getApplicationContext(), sensors, handle, degrees == 180, source, output, focal, zoom == null ? 1 : zoom);
         s.thread.start();
         if (!sensors.registerListener(s, gyro, 5000, 0, new Handler(s.thread.getLooper()))) {
@@ -124,6 +128,8 @@ final class CameraSteady implements SensorEventListener {
     }
 
     private CameraSteady(Context context, SensorManager sensors, long handle, boolean upsideDown, Size source, Size output, double focal, double base) {
+        crop = CameraTune.of(CameraTune.Item.FILM_STEADY);
+        aheadNs = Math.min(AHEAD_NS, (long) CameraTune.of(CameraTune.Item.FILM_AHEAD) * 1_000_000);
         this.context = context;
         this.focal = focal;
         this.base = asked = drawn = base;
@@ -212,7 +218,7 @@ final class CameraSteady implements SensorEventListener {
     /** Whether the edges are given up now, also when the gyroscope was refused meanwhile. */
     boolean crops() { return !calm; }
     /** Whether frames are to be held back now. More than 30 a second would take twice the memory. */
-    boolean looksAhead() { return !calm && !refused && !fast; }
+    boolean looksAhead() { return aheadNs > 0 && !calm && !refused && !fast; }
     void fast(boolean fast) { this.fast = fast; }
     private volatile boolean fast;
     private volatile boolean calm;
@@ -231,11 +237,11 @@ final class CameraSteady implements SensorEventListener {
             hinted = false;
         }
         calm(handle, calm);
-        ahead(handle, looksAhead() ? AHEAD_NS : 0);
+        ahead(handle, looksAhead() ? aheadNs : 0);
         if (calm) calmed++;
         // The camera zooms by itself; the edges given up stay the same share of its picture.
         double ratio = drawn = ratio(timestamp);
-        zoom(handle, focal * ratio / base, calm ? 1.02 : CROP);
+        zoom(handle, focal * ratio / base, calm ? 1.02 : crop);
         return System.nanoTime();
     }
 
@@ -299,6 +305,7 @@ final class CameraSteady implements SensorEventListener {
     private static native void gyro(long handle, long t, float x, float y, float z);
     private static native void calm(long handle, boolean calm);
     private static native void ahead(long handle, long ns);
+    private static native void firm(long handle, int amount);
     private static native void zoom(long handle, double focal, double crop);
     private static native int frame(long handle, byte[] src, byte[] dst, int at, long timestamp, long exposure, long skew);
     private static native int picture(long handle, int w, int h, java.nio.ByteBuffer y, int yRow, java.nio.ByteBuffer u, java.nio.ByteBuffer v, int uvRow,

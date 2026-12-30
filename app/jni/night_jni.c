@@ -25,6 +25,11 @@ JNIEXPORT jboolean FN(add)(JNIEnv* e, jclass type, jlong n, jbyteArray src, jint
   return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void FN(finish)(JNIEnv* e, jclass type, jlong n, jdouble smooth, jdouble detail) {
+  (void)e; (void)type;
+  night_finish((Night*)(intptr_t)n, smooth, detail);
+}
+
 // Works on memory of its own: holding Java's for so long would stop the app's other threads.
 JNIEXPORT jlong FN(merge)(JNIEnv* e, jclass type, jlong n, jbyteArray dst, jint at, jint size, jdouble target, jdoubleArray into) {
   (void)type;

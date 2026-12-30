@@ -32,6 +32,7 @@ struct Night {
   double base_ms[BINS], base_mean[BINS];
   uint8_t *out, *done;
   float colour;  // noise of the colours against that of the brightness
+  float smooth, detail;  // how much of the noise left is taken away, and how firmly fine detail is drawn: 1 as usual
   double target;  // average brightness wanted, or 0
   int tones;      // the merged one gets its contrast back
   uint8_t levels[256], colours[256];  // what stretch() makes of each
@@ -62,6 +63,7 @@ Night* night_new(int w, int h, int frames) {
   Night* n = calloc(1, sizeof *n);
   if (!n) return NULL;
   n->w = w; n->h = h; n->limit = frames;
+  n->smooth = n->detail = 1;
   n->tw = (w + TILE - 1) / TILE; n->th = (h + TILE - 1) / TILE;
   n->bw = w / BLOCK; n->bh = h / BLOCK;
   return n;
@@ -416,8 +418,9 @@ static void finish(Night* n, int band) {
     float f = 1 / sqrtf(frames(n, y / BLOCK * n->bw + x / BLOCK));
     int inside = x >= 4 && y >= 4 && x + BLOCK + 4 <= w && y + BLOCK + 4 <= h;
     float s = sigma[y0[(size_t)(y + 4) * w + x + 4]] * f;
+    const int32_t firm = (int32_t)(102 * n->detail + 0.5f);  // of 256: two fifths as usual
     // Triangles instead of bell curves; at 2.5 times the noise another pixel is something else.
-    int16_t reach = (int16_t)(2.5f * s * 16 + 0.5f), soft = (int16_t)(s * 1.5f + 0.5f);
+    int16_t reach = (int16_t)(2.5f * s * n->smooth * 16 + 0.5f), soft = (int16_t)(s * 1.5f + 0.5f);
     for (int j = y; j < y + BLOCK; j++) {
       const uint8_t* p = y0 + (size_t)j * w + x;
       uint8_t* o = y1 + (size_t)j * w + x;
@@ -439,7 +442,7 @@ static void finish(Night* n, int band) {
         int32_t flat = (int32_t)((float)sum[i] / (float)total[i] + 0.5f), detail = p[i] - (((near[i] + 4) * 7282) >> 16);  // a ninth
         int32_t size = (detail < 0 ? -detail : detail) - soft;  // more than noise
         size = size < 0 ? 0 : size > 24 ? 24 : size;
-        size = size * 2 / 5;
+        size = size * firm / 256;
         flat += detail < 0 ? -size : size;
         o[i] = (uint8_t)(flat < 0 ? 0 : flat > 255 ? 255 : flat);
       }
@@ -463,7 +466,7 @@ static void finish(Night* n, int band) {
         int block = y / (BLOCK / 2) * n->bw + (at + x) / (BLOCK / 2);
         if (block != k) { few = n->colour / sqrtf(frames(n, block)); k = block; }
         float s = sigma[l[2 * x]];
-        reach[x] = (int16_t)(5 * s * few * 16 + 0.5f);
+        reach[x] = (int16_t)(5 * s * few * n->smooth * 16 + 0.5f);
         bright[x] = (int16_t)(1 + 6 * s);
         if (reach[x] < 16) reach[x] = 1;
         any |= reach[x] > 1;
@@ -496,6 +499,10 @@ static void finish(Night* n, int band) {
 
 void night_target(Night* n, double mean) { n->target = mean; }
 void night_tones(Night* n) { n->tones = 1; }
+void night_finish(Night* n, double smooth, double detail) {
+  n->smooth = (float)fmin(2, fmax(0, smooth));
+  n->detail = (float)fmin(2, fmax(0, detail));
+}
 
 // The mean of the (2r+1)^2 around each point, as far as they lie inside. `tmp` is as large.
 static void around(const float* from, float* to, float* tmp, int w, int h, int r) {

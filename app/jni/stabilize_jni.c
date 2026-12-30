@@ -38,6 +38,11 @@ JNIEXPORT void FN(calm)(JNIEnv* e, jclass type, jlong s, jboolean calm) {
   stab_calm((Stab*)(intptr_t)s, calm);
 }
 
+JNIEXPORT void FN(firm)(JNIEnv* e, jclass type, jlong s, jint amount) {
+  (void)e; (void)type;
+  stab_firm((Stab*)(intptr_t)s, amount);
+}
+
 JNIEXPORT void FN(ahead)(JNIEnv* e, jclass type, jlong s, jlong ns) {
   (void)e; (void)type;
   stab_ahead((Stab*)(intptr_t)s, ns);

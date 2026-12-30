@@ -12,6 +12,9 @@ final class CameraNight {
     static final int PHOTOS = 4;
     /** From the shutter on, ms: what is there by then is all that is waited for, and from when on nothing is merged. iOS lost a photo that took 4 s. */
     static final int ENOUGH = 1500, NO_MERGE = 2300;
+
+    /** More photos than usual are given the time they take, short of what iOS waits. */
+    static int later(int photos) { return Math.max(0, photos - PHOTOS) * 350; }
     private final int size, limit;
     private int count;
     private long handle;
@@ -19,7 +22,7 @@ final class CameraNight {
     private static long light(int iso, int boost) { return (long) iso * (boost <= 0 ? 100 : boost) / 100; }
 
     /** Whether the preview is seen in the dark. */
-    static boolean dark(int iso, int boost) { return light(iso, boost) >= 1200; }
+    static boolean dark(int iso, int boost) { return light(iso, boost) >= CameraTune.of(CameraTune.Item.NIGHT_FROM); }
 
     /**
      * How many photos to take in the light the preview is seen by: 1 unless it is dark, or dim and what the lens sees is
@@ -27,15 +30,15 @@ final class CameraNight {
      */
     static int photos(int iso, int boost, long freeMemory, float enlarged) {
         long all = light(iso, boost);
-        boolean dim = enlarged >= 1.3f && all >= 300 && all * enlarged * enlarged >= 1200;
-        return !dim && !dark(iso, boost) || freeMemory < 3L << 29 ? 1 : PHOTOS;
+        boolean dim = enlarged >= 1.3f && all >= 300 && all * enlarged * enlarged >= CameraTune.of(CameraTune.Item.NIGHT_FROM);
+        return !dim && !dark(iso, boost) || freeMemory < 3L << 29 ? 1 : (int) CameraTune.of(CameraTune.Item.NIGHT_PHOTOS);
     }
 
     /** Whether photos of this size can be merged (night_new); of others a burst would only give a grainy one. */
     static boolean fits(int w, int h) { return w >= 512 && h >= 512 && w <= 8192 && h <= 8192 && w % 16 == 0 && h % 16 == 0; }
 
     /** The average brightness a merged photo gets, from that of one of its photos: with less noise in it, the dark can be lifted. */
-    static double target(double mean) { return mean >= 110 ? 0 : Math.min(mean * 1.25, 110); }
+    static double target(double mean) { return mean >= 110 ? 0 : Math.min(mean * CameraTune.of(CameraTune.Item.NIGHT_LIFT), 110); }
 
     /** The average brightness of a picture's first `pixels` bytes from `at` on. */
     static double mean(byte[] picture, int at, int pixels) {
@@ -49,6 +52,7 @@ final class CameraNight {
     static CameraNight open(int w, int h, int frames) {
         if (!DisplayLink.LOADED) return null;
         long handle = create(w, h, frames);
+        if (handle != 0) finish(handle, CameraTune.of(CameraTune.Item.NIGHT_SMOOTH), CameraTune.of(CameraTune.Item.NIGHT_DETAIL));
         return handle == 0 ? null : new CameraNight(handle, w * h * 3 / 2, frames);
     }
 
@@ -84,6 +88,7 @@ final class CameraNight {
 
     private static native long create(int w, int h, int frames);
     private static native void destroy(long handle);
+    private static native void finish(long handle, double smooth, double detail);
     private static native boolean add(long handle, byte[] src, int at, long timestamp);
     private static native long merge(long handle, byte[] dst, int at, int size, double target, double[] stats);
 }

@@ -49,6 +49,7 @@ struct Stab {
   float *cols, *rows, *old_cols, *old_rows;
   double was_in[2], was_out[2], sum_in, sum_out;
   int calm;
+  int firm;  // how much more the drawn picture is sharpened, in 256ths
   int runs, off, zoomed;  // zoomed: the picture's size changed since the previous frame
   StabStats st;
   // Threads that draw, kept from frame to frame: new ones every time start on slow cores, and the phone cannot be told of them.
@@ -384,6 +385,7 @@ static void* warp_band(void* arg) {
   // Source pixels to one drawn: from 1.4 on nothing is lost.
   double coarse = (double)w / ow / s->crop;
   int amount = coarse >= 1.4 ? 0 : coarse <= 1 ? 64 : (int)(160 * (1.4 - coarse));
+  amount = amount + s->firm > 192 ? 192 : amount + s->firm;
   uint8_t* soft = amount ? malloc((size_t)(BAND + 2) * ow) : NULL;  // a band with the rows around it
   int bands = (oh + BAND - 1) / BAND;  // of the brightness, then as many of the colours
   for (int band; (band = atomic_fetch_add(&j->next, 1)) < 2 * bands;) {
@@ -534,6 +536,7 @@ static int enlarge(const Stab* s, const StabPicture* src, uint8_t* dst) {
 }
 
 void stab_calm(Stab* s, int calm) { s->calm = calm; }
+void stab_firm(Stab* s, int amount) { s->firm = amount < 0 ? 0 : amount > 192 ? 192 : amount; }
 void stab_ahead(Stab* s, int64_t ns) { s->ahead = ns > 0 ? ns : 0; }
 
 static void* worker(void* arg) {

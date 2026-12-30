@@ -128,6 +128,7 @@ final class VideoEncoderLink {
         int bits = screen ? in.readInt()
                 : (carplay ? AvcProtocol.carPlayBitrate(w, h)
                            : (int) Math.min(Integer.MAX_VALUE, (long) w * h * (rate > 30 ? 14L : 9L)));
+        if (films) bits = filmBits(bits);
         if (rate <= 0 || rate > 240 || bits <= 0) return;
         try (AvcProtocol.EarlyLength early = films ? new AvcProtocol.EarlyLength(out, 1400) : null) {
             encode(socket, in, out, w, h, rate, bits, screen, carplay, films, early);
@@ -210,6 +211,11 @@ final class VideoEncoderLink {
         } finally {
             codec.release();
         }
+    }
+
+    /** A film gets more data than iOS asks for: its own encoder does more with little than a phone's. */
+    static int filmBits(int asked) {
+        return asked <= 0 ? asked : (int) Math.min(120_000_000L, Math.max(asked, Math.round(asked * CameraTune.of(CameraTune.Item.FILM_DATA))));
     }
 
     private static MediaFormat makeFormat(String mime, int w, int h, int rate, int bits,
@@ -307,7 +313,7 @@ final class VideoEncoderLink {
                     + " @" + rate + "fps " + (targetBits / 1000) + "kbps "
                     + (cbr ? "CBR" : "default") + " BT709");
         } else {
-            Log.i(TAG, codec.getName() + " ready " + width + "x" + height + " @" + rate + "fps in "
+            Log.i(TAG, codec.getName() + " ready " + width + "x" + height + " @" + rate + "fps " + targetBits / 1000 + " kbit/s in "
                     + (SystemClock.elapsedRealtime() - startMs) + " ms");
         }
         // Let the next input reach MediaCodec while the previous frame is encoding.
@@ -323,6 +329,7 @@ final class VideoEncoderLink {
                 int bits = screen ? in.readInt() : 0;  // a new rate, or 0 for the one it has
                 Bundle change = new Bundle();
                 if (frames == 0 || request != 0) change.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+                if (films) bits = filmBits(bits);
                 if (bits > 0)
                     change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,
                             AvcProtocol.clampBitrate(bits, minBits, maxBits));
