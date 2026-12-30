@@ -1679,6 +1679,8 @@ final class CameraLink implements Closeable {
         boolean dark;  // or only enlarged: then its light is left as it is
         int wanted = CameraNight.PHOTOS, got;
         long time;  // the sensor's, of the first: iOS knows a photo by it
+        byte[] kept;  // the first as the camera gave it, for the gallery should iOS be gone by the time the photo is ready
+        int mount;
         Runnable late;
         final java.util.HashSet<Long> times = new java.util.HashSet<>();  // the sensor's, of its photos
         // The JPEG decoder's.
@@ -1763,7 +1765,12 @@ final class CameraLink implements Closeable {
     }
 
     private void nightAdd(Night n, byte[] jpeg, long time) {
-        if (n.got++ == 0) n.time = time;
+        if (n.got++ == 0) {
+            n.time = time;
+            Integer mount = cameraInfo == null ? null : cameraInfo.get(CameraCharacteristics.SENSOR_ORIENTATION);
+            n.mount = mount == null ? 90 : mount;
+            n.kept = jpeg;
+        }
         jpegDecoder.post(() -> {
             if (current != n.client || closed || n.first != null && n.age() > CameraNight.ENOUGH) return;
             try {
@@ -1815,6 +1822,8 @@ final class CameraLink implements Closeable {
                     } catch (IOException e) { disconnect(n.client.socket); }
                 }
                 Log.i("iDroidCamera", "night photo: " + (sent ? "delivered" : "not delivered") + " after " + n.age() + " ms, " + n.added + " photos");
+                // The lens or the mode was changed before the photo was ready.
+                if (!sent && n.kept != null && !n.client.front) new Thread(() -> GallerySync.rescue(activity, n.kept, n.mount), "photo-rescue").start();
                 handler.post(() -> {
                     finishInFlightJpeg(n.client);
                     // As a single photo that fails: iOS opens the camera anew.

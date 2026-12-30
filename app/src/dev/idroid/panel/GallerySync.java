@@ -128,6 +128,55 @@ final class GallerySync {
         }
     }
 
+    /**
+     * A photo iOS did not wait for, straight to the gallery: iOS has no more use for it, but the shutter was pressed. `mount`:
+     * how far the camera's picture is turned against an upright phone, in degrees. Off the caller's camera threads.
+     */
+    static boolean rescue(Context context, byte[] jpeg, int mount) {
+        if (Build.VERSION.SDK_INT < 29 || !context.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(ENABLED, true)) return false;
+        ContentResolver cr = context.getContentResolver();
+        File made = null;
+        Uri item = null;
+        try {
+            made = File.createTempFile("photo", ".jpg", context.getCacheDir());
+            java.nio.file.Files.write(made.toPath(), jpeg);
+            try {
+                android.media.ExifInterface exif = new android.media.ExifInterface(made.getPath());
+                exif.setAttribute(android.media.ExifInterface.TAG_ORIENTATION, String.valueOf(
+                        mount == 90 ? android.media.ExifInterface.ORIENTATION_ROTATE_90
+                        : mount == 180 ? android.media.ExifInterface.ORIENTATION_ROTATE_180
+                        : mount == 270 ? android.media.ExifInterface.ORIENTATION_ROTATE_270 : android.media.ExifInterface.ORIENTATION_NORMAL));
+                exif.saveAttributes();
+            } catch (IOException | RuntimeException e) { Log.w(TAG, "gallery: a photo kept without its orientation", e); }
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, "aiDroid_" + new java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS",
+                    java.util.Locale.ROOT).format(new java.util.Date()) + ".jpg");
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, ALBUM);
+            v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            item = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (item == null) throw new IOException("no item");
+            try (OutputStream out = cr.openOutputStream(item)) {
+                if (out == null) throw new IOException("no stream");
+                java.nio.file.Files.copy(made.toPath(), out);
+            }
+            ContentValues whole = new ContentValues();
+            whole.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (cr.update(item, whole, null, null) != 1) throw new IOException("not published");
+            Log.i(TAG, "gallery: a photo iOS did not wait for, " + (made.length() >> 10) + " KB");
+            return true;
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "gallery: a photo iOS did not wait for is lost", e);
+            if (item != null) {
+                try { cr.delete(item, null, null); }
+                catch (RuntimeException gone) { Log.w(TAG, "gallery: cannot discard a partial copy", gone); }
+            }
+            return false;
+        } finally {
+            if (made != null) made.delete();
+        }
+    }
+
     /** Whether a film has a picture track at all; true where that cannot be told. */
     private static boolean pictures(File f) {
         android.media.MediaExtractor e = new android.media.MediaExtractor();

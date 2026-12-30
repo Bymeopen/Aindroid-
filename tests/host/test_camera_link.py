@@ -558,6 +558,7 @@ STUBS = {
         static void serve(android.net.LocalSocket s, int mode, int fps, boolean films) {}
         static void warm() {}
     """,
+    "dev.idroid.panel.GallerySync": "static boolean rescue(android.content.Context c, byte[] jpeg, int mount) { return false; }",
     "dev.idroid.panel.DisplayLink": "static final boolean LOADED = false;",
     "dev.idroid.panel.CameraSteady": """
         static final int HELD = 8;

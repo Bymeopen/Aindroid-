@@ -4304,7 +4304,6 @@ int main() {
         slow_allow(100);
         for (int i = 0; i < 400 && slow_count() < 4; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         check_child("every swap was shown, in order", slow_shown == std::vector<uint32_t>({101, 102, 103, 104}));
-        printf("ok   the slow display's swaps were tried\n");
         g_present_surface_hook = nullptr;
       }
 
