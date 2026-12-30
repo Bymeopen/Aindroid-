@@ -123,6 +123,11 @@ void qos_nice_background(bool bg) {
     return qos_nice::apply_policy_state(st, {0, qos_nice::PolicyOp::kSetBackground, bg ? 1u : 0u});
   });
 }
+void qos_nice_realtime_self() {
+  update_thread_nice(self_thread(), self_tid(), [](uint32_t st) {
+    return qos_nice::apply_policy_state(st, {0, qos_nice::PolicyOp::kSetRealtime});
+  });
+}
 
 bool qos_nice_apply_policy(uint32_t port, qos_nice::PolicyAction act) {
   return thread_with_port(port, [](ThreadHost* th, void* ctx) {

@@ -61,6 +61,7 @@ void qos_nice_init();
 void qos_nice_reset_self(uint32_t initial_qos = 0);
 void qos_nice_apply(uint32_t qos);
 void qos_nice_background(bool background);
+void qos_nice_realtime_self();  // until the thread asks for another priority, or takes its next work
 // Run first on each new host thread (create_host_thread), once qos_nice_init found niceness
 // usable: a helper thread started by a background or boosted guest thread does not keep that
 // thread's niceness. The new thread resets itself, so its creator's is never touched.

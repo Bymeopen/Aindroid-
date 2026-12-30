@@ -363,6 +363,13 @@ Sys open_camera(int flags, uint8_t stream) {
   return open_bridge(flags, "camera.sock", stream);
 }
 
+// Whether the camera daemon reads one of the camera's pictures: nothing else it reads is as large. On an iPhone they come from a
+// thread of real-time priority; guest/camera's reads them on a queue of default priority, where all of a busy iOS came before
+// the viewfinder. A workqueue thread loses the priority with its next work.
+bool reads_camera_picture(uint64_t length) {
+  return length >= 256 * 1024 && !strcmp(g_exe_path, "/usr/libexec/cameracaptured");
+}
+
 Sys open_camera_zoom(int flags) {
   bool allowed = !strcmp(g_exe_path, "/usr/libexec/cameracaptured") ||
                  std::string_view(g_exe_path).ends_with("/Camera.app/Camera");
@@ -3875,6 +3882,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       const int fd = static_cast<int>(a[0]);
       threads::BlockingGuard bg(threads::fd_may_block(fd));
       if (const uint64_t watcher = fsevents::watcher(fd)) return read_watcher(watcher, fd, a[1], a[2], copy_out);
+      if (reads_camera_picture(a[2])) threads::qos_nice_realtime_self();
       auto do_read = [&] {
         return pthread_cancel::use_cancel_syscall()
                    ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
