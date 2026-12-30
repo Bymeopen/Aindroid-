@@ -1131,6 +1131,10 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
   if (!strcmp(host_path, "/dev/idroid-camera-front-stream")) return open_camera(lflags, 7);
   if (!strcmp(host_path, "/dev/idroid-camera-ultrawide-stream")) return open_camera(lflags, 6);
   if (!strcmp(host_path, "/dev/idroid-camera-zoom")) return open_camera_zoom(lflags);
+  if (!strcmp(host_path, "/dev/idroid-gallery")) {  // guest/gallery, in the two apps it is loaded into
+    if (!proc::gallery_app(g_exe_path) || (lflags & O_ACCMODE) != O_RDWR) return Sys::fail(d::EACCES_);
+    return open_bridge(lflags, "camera.sock", 12);
+  }
   if (!strcmp(host_path, "/dev/idroid-haptic")) return open_haptic(lflags);
   if (!strcmp(host_path, "/dev/idroid-mic-pcm")) return open_microphone(dflags, false);
   if (!strcmp(host_path, "/dev/idroid-mic-demand")) return open_microphone(dflags, true);

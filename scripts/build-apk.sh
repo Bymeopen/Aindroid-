@@ -231,7 +231,7 @@ fi
 # GuestFiles installs the unified daemon, helper dylibs in /usr/libexec, and hooks in /usr/lib.
 mkdir -p "$O/assets/daemons"
 for daemon in build/guest-daemon/idroid-daemon \
-              build/camera/idroid-camera-zoom.dylib \
+              build/camera/idroid-camera-zoom.dylib build/guest-gallery/idroid-gallery.dylib \
               build/guest-installer/idroid-map-snapshot.dylib build/guest-installer/idroid-sensors.dylib \
               build/guest-installer/idroid-airdrop.dylib \
               build/guest-installer/idroid-status-bar.dylib; do

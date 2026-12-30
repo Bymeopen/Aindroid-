@@ -141,6 +141,8 @@ bool spawned_as_app();
 // True for interactive system UI shells (SpringBoard, Carousel, PineBoard) whose main thread
 // drives animations and gesture handling at user-interactive QoS alongside apps.
 bool is_ui_shell(const char* path);
+// iOS's own Camera or Photos, which guest/gallery is loaded into.
+bool gallery_app(const char* path);
 // Whether the current process's main thread should start at user-interactive QoS (apps and
 // interactive UI shells).
 bool interactive_main_thread();

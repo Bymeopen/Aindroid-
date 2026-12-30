@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Builds the iOS-side parts that need Xcode on a hosted macOS runner and keeps them as an artifact: the camera's
+# (guest/camera, scripts/build-camera.sh) and what deletes copied photos (guest/gallery, scripts/build-gallery.sh).
+name: camera-build
+
+on:
+  push:
+    branches: [percobaan-beta]
+    paths: ['.github/workflows/camera-build.yml', 'guest/camera/**', 'guest/gallery/**', 'scripts/build-camera.sh', 'scripts/build-gallery.sh']
+
+permissions:
+  contents: read
+
+jobs:
+  camera:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/build-gallery.sh
+      - run: scripts/build-camera.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-parts
+          path: |
+            build/camera/
+            build/guest-gallery/

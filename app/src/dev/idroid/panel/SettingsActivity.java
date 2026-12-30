@@ -2440,6 +2440,9 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(g, getString(R.string.gallery_sync), getString(R.string.gallery_sync_detail),
                     prefs.getBoolean(GallerySync.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(GallerySync.ENABLED, checked).apply());
+            ui.switchRow(g, getString(R.string.gallery_erase), getString(R.string.gallery_erase_detail),
+                    prefs.getBoolean(GalleryErase.ENABLED, true),
+                    (button, checked) -> prefs.edit().putBoolean(GalleryErase.ENABLED, checked).apply());
         }
     }
 

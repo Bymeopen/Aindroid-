@@ -85,6 +85,17 @@ const char* g_e_core_programs = nullptr;
 bool g_packages_enabled = false;
 bool g_tweaks_enabled = false;
 const char* g_panel_env = nullptr;
+// Whether a program is iOS's own Camera or Photos, not an app that calls itself that nor an extension of theirs.
+bool gallery_app(const char* gpath) {
+  const std::string_view program(gpath);
+  const bool camera = program.ends_with("/Camera.app/Camera");
+  const size_t at = program.find("/Photos.app/");
+  if (!camera && (at == std::string_view::npos || program.find('/', at + 12) != std::string_view::npos)) return false;
+  char identifier[64];
+  return trap::entitlement(gpath, "application-identifier", identifier, sizeof identifier) &&
+         std::string_view(identifier) == (camera ? "com.apple.camera" : "com.apple.mobileslideshow");
+}
+
 namespace {
 
 namespace d = idroid::darwin;
@@ -625,6 +636,11 @@ void exec_affinity(const char* path) {
   if (active && !sched_setaffinity(0, sizeof original, &original)) active = nullptr;
 }
 
+static bool helper_installed(const char* path) {
+  char host[path::kMax];
+  return path::resolve(path, true, host) == 0 && access(host, R_OK) == 0;
+}
+
 // The strings added to a program's environment, into `out` (room for 20): the --system-env
 // ones, the --guest-env ones unless --only names other programs (some daemons do not survive
 // a changed environment), and the panel's, which every program gets. Returns how many.
@@ -674,7 +690,16 @@ int guest_env(const char* gpath, const char** out) {
     if (trap::entitlement(gpath, "application-identifier", identifier, sizeof identifier) &&
         std::string_view(identifier) == "com.apple.camera" &&
         path::resolve("/usr/libexec/idroid-camera-zoom.dylib", true, host) == 0 && access(host, R_OK) == 0)
-      out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-camera-zoom.dylib";
+      out[n++] = gallery_app(gpath) && helper_installed("/usr/libexec/idroid-gallery.dylib")
+                     ? "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-camera-zoom.dylib:/usr/libexec/idroid-gallery.dylib"
+                     : "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-camera-zoom.dylib";
+  }
+  // Photos deletes what Android's gallery has a copy of, as Camera does (guest/gallery).
+  if (identity::phone() && std::string_view(gpath).find("/Photos.app/") != std::string_view::npos && gallery_app(gpath)) {
+    for (int i = 0; i < n; ++i)
+      if (std::string_view(out[i]).starts_with("DYLD_INSERT_LIBRARIES=")) return n;
+    if (helper_installed("/usr/libexec/idroid-gallery.dylib"))
+      out[n++] = "DYLD_INSERT_LIBRARIES=/usr/libexec/idroid-gallery.dylib";
   }
   // The Maps widget can request a snapshot before loading Metal. Load its MapKit
   // adapter at exec, only where installed and without replacing a developer's override.

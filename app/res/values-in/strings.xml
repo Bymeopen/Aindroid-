@@ -518,6 +518,8 @@
     <string name="applog_full_done">Tersimpan di Download/aindroid: %1$s</string>
     <string name="applog_cam">Data kamera (TXT)</string>
     <string name="gallery_sync">Simpan foto ke galeri Android</string>
+    <string name="gallery_erase">Hapus dari iOS setelah tersalin</string>
+    <string name="gallery_erase_detail">Setelah salinan foto atau video di galeri Android dipastikan utuh, iOS memindahkan aslinya ke Baru Dihapus dan masih bisa dikembalikan selama 30 hari. Ini berjalan saat Kamera atau Foto iOS sedang dibuka. Foto yang sudah diedit dan Live Photo tidak dihapus. Aktif secara bawaan.</string>
     <string name="gallery_sync_detail">Foto, video, dan tangkapan layar baru di iOS langsung disalin ke album aiDroid di galeri Android dengan kualitas asli. Salinan tetap ada walau aslinya dihapus di iOS, dan memakai ruang penyimpanan sendiri. Aktif secara bawaan.</string>
     <string name="firmware_backup">Cadangkan firmware yang diunduh</string>
     <string name="firmware_backup_detail">Setelah firmware diunduh, salinannya disimpan di Download/aindroid/firmware agar instal ulang tidak perlu mengunduh lagi. Perlu ruang kosong untuk salinan sekaligus proses instal.</string>

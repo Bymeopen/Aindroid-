@@ -20,12 +20,13 @@ import java.io.OutputStream;
 
 /**
  * Copies each new photo and video of the iOS library to Android's gallery, album DCIM/aiDroid, unchanged. The
- * original stays in iOS, and a copy stays when iOS deletes the original. A look every few seconds, for the life of
+ * original is left to GalleryErase, and a copy stays when iOS deletes the original. A look every few seconds, for the life of
  * the app's process, on a thread of its own: a long video takes a while.
  */
 final class GallerySync {
     static final String ENABLED = "gallery_sync";
-    private static final String TAG = "iDroid", ALBUM = "DCIM/aiDroid";
+    static final String ALBUM = "DCIM/aiDroid";
+    private static final String TAG = "iDroid";
     private static final long PERIOD_MS = 3000, SPARE = 200L << 20;
     private static GallerySync instance;
 
@@ -67,7 +68,6 @@ final class GallerySync {
                     scan.look(System.currentTimeMillis(), this::copy);
                 else scan.forget();
             }
-            if (device.ios()) PhotoLibrary.tell(context, home);
             lastError = null;
         } catch (IOException | RuntimeException e) {
             if (!e.toString().equals(lastError)) Log.w(TAG, "gallery: look failed", e);

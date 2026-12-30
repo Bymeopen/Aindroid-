@@ -439,6 +439,15 @@ final class CameraLink implements Closeable {
                 }
                 return;
             }
+            if (mode == 12) {  // iOS's Camera or Photos, which delete what the gallery has a copy of
+                synchronized (this) {
+                    if (closed) return;
+                    encoders.add(socket);
+                }
+                try { GalleryErase.serve(activity.getApplicationContext(), socket, () -> recordings > 0); }
+                finally { synchronized (this) { encoders.remove(socket); } }
+                return;
+            }
             if (mode == 10) {
                 // Rear zoom channel from /dev/idroid-camera-zoom:
                 //   host -> guest handshake: float32 LE maxGuestZoom (1.0f if unavailable)

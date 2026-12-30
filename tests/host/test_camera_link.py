@@ -572,6 +572,7 @@ STUBS = {
         static void warm() {}
     """,
     "dev.idroid.panel.GallerySync": "static boolean rescue(android.content.Context c, byte[] jpeg, int mount) { return false; }",
+    "dev.idroid.panel.GalleryErase": "static void serve(android.content.Context c, android.net.LocalSocket s, java.util.function.BooleanSupplier busy) {}",
     "dev.idroid.panel.DisplayLink": "static final boolean LOADED = false;",
     "dev.idroid.panel.CameraSteady": """
         static final int HELD = 8;

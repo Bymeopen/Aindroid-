@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.idroid.panel;
+
+import android.content.ContentUris;
+import android.content.Context;
+import android.database.Cursor;
+import android.net.LocalSocket;
+import android.net.Uri;
+import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.util.Log;
+
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+
+/**
+ * Has iOS move the photos and videos that GallerySync copied to its Recently Deleted, where they stay for 30 days. iOS's own
+ * Camera and Photos do it while they are open (guest/gallery): a file taken from under the library would leave it broken.
+ * A photo is named to them only after its copy in Android's gallery was read back and is the same to the byte.
+ */
+final class GalleryErase {
+    static final String ENABLED = "gallery_erase";
+    /** In the system's folder: those iOS was done with, one a line. A photo the user takes back from there stays. */
+    static final String STATE = "gallery-erased";
+    /** What the guest answers. */
+    static final int KEPT = 0, DELETED = 1, REFUSED = 2;
+    /** So long a new photo stays to be looked at in iOS. */
+    static final long LEFT_MS = 60_000;
+    private static final long PERIOD_MS = 3000;
+    private static final String TAG = "iDroid";
+    /** For this run of the app: iOS refused, or keeps the one. */
+    private static final Set<String> kept = new HashSet<>();
+    private static boolean refused;
+
+    private GalleryErase() {}
+
+    /** A photo's name, size and time: another photo may get the same name later. */
+    static String line(String name, long size, long time) { return name + " " + size + " " + time; }
+
+    /** The next to be deleted, by its name in DCIM, or null. `copied`: what GalleryScan is done with. */
+    static String next(File home, List<String> copied, Set<String> over, long now) {
+        File root = new File(home, "root"), dcim = new File(home, GalleryScan.DCIM);
+        for (String name : copied) {
+            File f = new File(dcim, name);
+            long size = f.length(), time = f.lastModified();
+            if (size == 0 || now - time < LEFT_MS || over.contains(line(name, size, time)) || !GuestFile.plain(root, f)) continue;
+            return name;
+        }
+        return null;
+    }
+
+    static byte[] request(String name) {
+        byte[] path = ("DCIM/" + name).getBytes(StandardCharsets.UTF_8), all = new byte[path.length + 3];
+        all[0] = 1;
+        all[1] = (byte) path.length;
+        all[2] = (byte) (path.length >> 8);
+        System.arraycopy(path, 0, all, 3, path.length);
+        return all;
+    }
+
+    static boolean same(InputStream a, InputStream b) throws IOException {
+        byte[] p = new byte[1 << 17], q = new byte[1 << 17];
+        for (;;) {
+            int n = fill(a, p), m = fill(b, q);
+            if (n != m) return false;
+            for (int i = 0; i < n; i++) if (p[i] != q[i]) return false;
+            if (n < p.length) return true;
+        }
+    }
+
+    private static int fill(InputStream in, byte[] to) throws IOException {
+        int n = 0;
+        for (int got; n < to.length && (got = in.read(to, n, to.length - n)) > 0; ) n += got;
+        return n;
+    }
+
+    /** Whether Android's gallery has this very file, whole. */
+    private static boolean copied(Context c, File root, File f) {
+        Uri all = GalleryScan.movie(f.getName()) ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        try (Cursor q = c.getContentResolver().query(all, new String[] {MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.SIZE + " = ? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " = ? AND " + MediaStore.MediaColumns.IS_PENDING + " = 0",
+                new String[] {String.valueOf(f.length()), GallerySync.ALBUM + "/"}, null)) {
+            while (q != null && q.moveToNext()) {
+                try (InputStream there = c.getContentResolver().openInputStream(ContentUris.withAppendedId(all, q.getLong(0)));
+                     InputStream here = GuestFile.open(root, f)) {
+                    if (there != null && same(there, here)) return true;
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "gallery: the copy of " + f.getName() + " cannot be checked", e);
+        }
+        return false;
+    }
+
+    private static List<String> lines(File f) throws IOException {
+        return f.isFile() ? Files.readAllLines(f.toPath(), StandardCharsets.UTF_8) : java.util.Collections.emptyList();
+    }
+
+    /** For as long as iOS's Camera or Photos is connected. busy: a film is recorded; reading much would disturb it. */
+    static void serve(Context c, LocalSocket socket, BooleanSupplier busy) throws IOException {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        OutputStream out = socket.getOutputStream();
+        DataInputStream in = new DataInputStream(new LocalSocketInput(socket.getInputStream()));
+        socket.setSoTimeout(90_000);  // iOS may ask the user first
+        android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
+        for (long heard = SystemClock.elapsedRealtime(); ; SystemClock.sleep(PERIOD_MS)) {
+            if (SystemClock.elapsedRealtime() - heard > 15_000) {
+                out.write(0);
+                heard = SystemClock.elapsedRealtime();
+            }
+            Device device = Device.current(c);
+            if (!device.ios() || busy.getAsBoolean() || !prefs.getBoolean(GallerySync.ENABLED, true) || !prefs.getBoolean(ENABLED, true)) continue;
+            File home = device.home(c), root = new File(home, "root"), state = new File(home, STATE);
+            synchronized (GalleryErase.class) {
+                if (refused) continue;
+                Set<String> over = new HashSet<>(lines(state));
+                over.addAll(kept);
+                String name = next(home, lines(new File(home, GalleryScan.STATE)), over, System.currentTimeMillis());
+                if (name == null) continue;
+                File f = new File(new File(home, GalleryScan.DCIM), name);
+                String line = line(name, f.length(), f.lastModified());
+                if (!copied(c, root, f)) {
+                    kept.add(line);
+                    Log.i(TAG, "gallery: " + name + " stays in iOS, Android has no copy of it");
+                    continue;
+                }
+                if (!line.equals(line(name, f.length(), f.lastModified()))) continue;
+                out.write(request(name));
+                heard = SystemClock.elapsedRealtime();
+                int what = in.readUnsignedByte(), length = in.readUnsignedByte() | in.readUnsignedByte() << 8;
+                byte[] why = new byte[length];
+                in.readFully(why);
+                Log.i(TAG, "gallery: " + name + (what == DELETED ? " deleted in iOS: " : " stays in iOS: ") + new String(why, StandardCharsets.UTF_8));
+                if (what == DELETED)
+                    Files.write(state.toPath(), (line + "\n").getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                else kept.add(line);
+                refused = what == REFUSED;
+            }
+        }
+    }
+}
