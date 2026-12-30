@@ -603,7 +603,10 @@ static void hookedSetVideoZoomFactor(id self, SEL cmd, double factor) {
   origSetVideoZoomFactor(self, cmd, factor);
 }
 
+// A ramp at rate 0 is how AVFoundation's cancelVideoZoomRamp ends its own ramp: it goes to the original, or
+// startHardwareRamp, which cancels that ramp first, would be called from its own cancel until the stack is full.
 static void hookedRampToVideoZoomFactor(id self, SEL cmd, double factor, float rate) {
+  if (rate <= 0) return origRampToVideoZoomFactor(self, cmd, factor, rate);
   double dur = rampDurationForRate(currentDisplayedZoom(self), factor, (double)rate);
   if (startHardwareRamp(self, factor, dur) == ZoomSendUnsupported) {
     clearHardwareZoom(self);
@@ -612,6 +615,7 @@ static void hookedRampToVideoZoomFactor(id self, SEL cmd, double factor, float r
 }
 
 static void hookedRampToVideoZoomFactorRateD(id self, SEL cmd, double factor, double rate) {
+  if (rate <= 0) return origRampToVideoZoomFactorRateD(self, cmd, factor, rate);
   double dur = rampDurationForRate(currentDisplayedZoom(self), factor, rate);
   if (startHardwareRamp(self, factor, dur) == ZoomSendUnsupported) {
     clearHardwareZoom(self);

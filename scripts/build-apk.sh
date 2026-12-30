@@ -241,6 +241,8 @@ for daemon in build/guest-daemon/idroid-daemon \
     echo "build-apk.sh: no $daemon"
   fi
 done
+# One taken from an upstream APK, for want of a Mac, does not have CameraZoom.m's latest fix.
+[ ! -f "$O/assets/daemons/idroid-camera-zoom.dylib" ] || python3 scripts/patch-camera-zoom.py "$O/assets/daemons/idroid-camera-zoom.dylib"
 (cd "$O" && zip -q -r base.apk assets/daemons)
 if [ -f build/guest-daemon/idroid-daemon-tvos ]; then
   mkdir -p "$O/assets/daemons-tv"
