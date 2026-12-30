@@ -14,7 +14,12 @@ permissions:
 
 jobs:
   camera:
-    runs-on: macos-26
+    # Whichever has a machine free: a kind that has none is given up after a quarter of an hour.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +27,7 @@ jobs:
       - run: scripts/build-camera.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: guest-parts
+          name: guest-parts-${{ matrix.os }}
           path: |
             build/camera/
             build/guest-gallery/
