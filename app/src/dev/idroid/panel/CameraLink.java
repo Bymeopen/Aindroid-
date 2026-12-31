@@ -182,7 +182,9 @@ final class CameraLink implements Closeable {
     private String teleId;
     private float teleRatio = 1;
     private long zoomedAt;
-    private volatile boolean zooming;  // a film's zoom is on its way: a step with every frame
+    private volatile boolean zooming;  // a zoom is on its way: a step with every frame
+    private static final String ZOOM_FRAME = "zoom";
+    private int zoomAhead;  // how many of those frames the camera has yet to give
     private int activeFlashCaptureMode;
     private boolean waitingForAePrecapture;
     private boolean deferredFocusRelease;
@@ -256,6 +258,7 @@ final class CameraLink implements Closeable {
             if (mode != null && !mode.equals(steadyLogged))
                 Log.i("iDroidCamera", "video stabilization now " + (steadyLogged = mode) + " (0 off, 1 on, 2 whole stream)");
             if (s != session) return;
+            if (ZOOM_FRAME.equals(req.getTag()) && zoomAhead > 0) zoomAhead--;
             if (zooming) applyPendingZoom();
             Long exposed = result.get(CaptureResult.SENSOR_EXPOSURE_TIME);
             if (exposed != null) lastExposure = exposed;
@@ -1175,16 +1178,33 @@ final class CameraLink implements Closeable {
         Float target = resolveZoom(cameraInfo, baseZoomRatio, requested);
         if (target == null) return;
         if (zoomRatio != null && Math.abs(zoomRatio - target) < 0.005f) return;
-        // Frames that come from the camera take the steps; what iOS asks meanwhile only moves their end.
-        float step = recordings == 0 || zoomRatio == null ? target : CameraSelection.zoomStep(zoomRatio, target);
-        zooming = step != target;
-        zoomRatio = step;
-        zoomedAt = android.os.SystemClock.uptimeMillis();
-        if (activeFlashCaptureMode != 0) {
-            client.userGuestZoom = requested;
-            return;
-        }
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean steps = activeFlashCaptureMode == 0;
+        java.util.List<CaptureRequest> frames = new ArrayList<>();
         try {
+            if (steps) {
+                // Each frame has a request of its own, some of them ahead: the camera takes over a repeating one with
+                // every other frame only, and films zoomed by two steps and none in turn.
+                if (now - zoomedAt > 300) zoomAhead = 0;  // some were lost
+                if (zoomRatio == null) zoomRatio = baseZoomRatio == null ? 1f : baseZoomRatio;
+                while (zoomAhead + frames.size() < CameraSelection.ZOOM_AHEAD && zoomRatio.floatValue() != target) {
+                    zoomRatio = CameraSelection.zoomStep(zoomRatio, target);
+                    CaptureRequest.Builder frame = requestBuilder(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface());
+                    frame.setTag(ZOOM_FRAME);
+                    frames.add(frame.build());
+                }
+                zooming = zoomRatio.floatValue() != target;
+                if (frames.isEmpty()) return;
+            } else zoomRatio = target;
+            zoomedAt = now;
+            if (activeFlashCaptureMode != 0) {
+                client.userGuestZoom = requested;
+                return;
+            }
+            if (steps) {
+                session.captureBurst(frames, previewCallback, handler);
+                zoomAhead += frames.size();
+            }
             session.setRepeatingRequest(request(CameraDevice.TEMPLATE_PREVIEW, reader.getSurface()),
                     previewCallback, handler);
             client.userGuestZoom = requested;

@@ -460,9 +460,11 @@ STUBS = {
         public static final Key<Integer> LENS_OPTICAL_STABILIZATION_MODE = new Key<>();
         public static final Key<Integer> NOISE_REDUCTION_MODE = new Key<>();
         public static final Key<Integer> SCALER_ROTATE_AND_CROP = new Key<>();
+        public Object getTag() { return null; }
         public static class Builder {
             public void addTarget(android.view.Surface s) {}
             public <T> void set(Key<T> k, T v) {}
+            public void setTag(Object t) {}
             public CaptureRequest build() { return new CaptureRequest(); }
         }
     """,
