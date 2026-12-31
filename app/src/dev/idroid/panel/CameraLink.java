@@ -1089,6 +1089,7 @@ final class CameraLink implements Closeable {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || info == null) return baseZoom;
         android.util.Range<Float> range = info.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
         if (range == null) return baseZoom;
+        if (guestZoom != null && baseZoom != null && GalleryErase.far) guestZoom = CameraSelection.shownZoom(guestZoom, baseZoom, 10);
         return CameraSelection.effectiveZoomRatio(baseZoom, guestZoom, range.getLower(), range.getUpper());
     }
 

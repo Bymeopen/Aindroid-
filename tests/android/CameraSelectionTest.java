@@ -32,6 +32,13 @@ public final class CameraSelectionTest {
             throw new AssertionError("enlargement");
     }
 
+    private static void shown() {
+        float[][] all = {{1, 0.7f}, {3.37222f, 3.004f}, {10, 10}, {1.4736842f, 1}};  // what iOS asks for, and the camera's ratio
+        for (float[] one : all)
+            if (Math.abs(0.7f * CameraSelection.shownZoom(one[0], 0.7f, 10) - one[1]) > 0.005) throw new AssertionError("shown as it is: " + one[0]);
+        if (CameraSelection.shownZoom(3, 1, 10) != 3) throw new AssertionError("the main lens is left alone");
+    }
+
     private static void zoomSteps() {
         for (float[] way : new float[][] {{1, 3}, {3, 1}, {0.7f, 10}}) {
             float z = way[0];
@@ -48,6 +55,7 @@ public final class CameraSelectionTest {
 
     public static void main(String[] args) {
         zoomSteps();
+        shown();
         lenses();
         String[] ids = {"back", "front", "wide-unusable", "back2", "wide", "wide2"};
         CameraSelection<String> inventory = scan(Request.INVENTORY, ids);

@@ -874,6 +874,8 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
     // VT holds source buffers while MediaCodec starts and returns its parameter sets.
     // Keep 18 buffers for 30 fps (~400 ms headroom) and allow 32 only for 60 fps (~500 ms).
     NSDictionary *startupLimits30 = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @18};
+    // A film's frames that waited in the app for a busy iOS come close together: with six some found no buffer and were left out.
+    NSDictionary *filmLimits = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @14};
     NSDictionary *startupLimits60 = @{(id)kCVPixelBufferPoolAllocationThresholdKey : @32};
     int drainFrames = 0;
     while (buf && active) {
@@ -923,6 +925,8 @@ static void pump(CFTypeRef stream, int fd, uint64_t session, CFStringRef port) {
           } else if (drainFrames) {
             --drainFrames;
             limits = startupLimits;
+          } else if (cameraEncoderActive()) {
+            limits = filmLimits;
           }
         }
         for (NSDictionary *output in outputs) {

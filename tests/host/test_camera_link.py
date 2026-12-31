@@ -584,7 +584,7 @@ STUBS = {
         void sent(byte[] picture, int at, int w, int h, long time) {}
         void close() {}
     """,
-    "dev.idroid.panel.GalleryErase": "static void serve(android.content.Context c, android.net.LocalSocket s, java.util.function.LongSupplier pause) {}",
+    "dev.idroid.panel.GalleryErase": "static volatile boolean far; static void serve(android.content.Context c, android.net.LocalSocket s, java.util.function.LongSupplier pause) {}",
     "dev.idroid.panel.DisplayLink": "static final boolean LOADED = false;",
     "dev.idroid.panel.CameraSteady": """
         static final int HELD = 8;

@@ -63,6 +63,17 @@ final class CameraSelection<T> {
         return Math.max(minZoom, Math.min(maxZoom, target));
     }
 
+    /**
+     * The guest zoom of the ultra wide lens for which its Camera shows what the phone's camera then does, once its limit is
+     * raised to `most` (GalleryErase.FAR_ZOOM): it shows 0.5 at 1 and `most` at `most`, and evenly in between. A 3x shown was
+     * 2.36x taken on a Xiaomi 17.
+     */
+    static float shownZoom(float guest, float base, float most) {
+        if (!(guest >= 1) || !(base > 0) || base >= 1 || !(most > 1)) return guest;
+        float shown = 0.5f + (guest - 1) * (most - 0.5f) / (most - 1);
+        return (shown >= 1 ? shown : base + (shown - 0.5f) * 2 * (1 - base)) / base;
+    }
+
     /** How long a photo waits for the camera to change lenses after the zoom changed, ms. */
     static final int LENS_WAIT = 800;
 
