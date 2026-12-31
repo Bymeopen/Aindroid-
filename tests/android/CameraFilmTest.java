@@ -40,6 +40,10 @@ public final class CameraFilmTest {
         }
         check(prints.find(CameraFilm.Prints.of(cut(sent[3]), 0, W, CUT), last) == -1, "none after the last");
         check(prints.find(new byte[128], 1003) == 1004, "of none alike, the next");
+        long awake = 257_461_232_000_000L, always = 466_634_583_000_000L;  // a phone that slept for two days
+        check(awake - 50_000_000 + CameraFilm.later(awake - 50_000_000, awake, always) == always - 50_000_000, "a time by the clock that stands still");
+        check(CameraFilm.later(always - 50_000_000, awake, always) == 0, "a time by the other");
+        check(CameraFilm.later(always - 50_000_000, always, always) == 0, "a phone that never slept");
         byte[] still = picture(0, noise);
         CameraFilm.Prints same = new CameraFilm.Prints();
         for (int i = 0; i < 5; i++) same.add(CameraFilm.Prints.of(still, AT, W, H), i);

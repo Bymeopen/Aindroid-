@@ -30,7 +30,7 @@ final class CameraFilm {
     /** Frames that wait for a busy iOS at most. */
     static final int WAITING = 14;
     /** Pictures of 12 MB kept for iOS to come back to: during a film, before one, and with those the camera and the encoder have. */
-    private static final int KEPT = 23, BEFORE = 10, ALL = KEPT + 4;
+    private static final int KEPT = 17, BEFORE = 6, ALL = KEPT + 4;
     /** Whether a film is made. */
     volatile boolean films;
     static volatile CameraFilm current;
@@ -79,6 +79,19 @@ final class CameraFilm {
 
     private final ImageReader reader;
     private final ArrayDeque<Image> images = new ArrayDeque<>();
+    /** What is added to their times for those of the pictures iOS gets, in ns. */
+    private long later;
+    private boolean told;
+
+    /**
+     * Pictures for a video encoder may have their time by the clock that stands still while the phone sleeps
+     * (OutputConfiguration.TIMESTAMP_BASE_DEFAULT), the others have it by the one that does not. 0 where this one has too.
+     */
+    static long later(long time, long awake, long always) {
+        return Math.abs(awake - time) < Math.abs(always - time) ? always - awake : 0;
+    }
+
+    private long time(Image i) { return i.getTimestamp() + later; }
     private final Prints prints = new Prints();
     private long last = Long.MIN_VALUE;
     private boolean closed;
@@ -114,6 +127,12 @@ final class CameraFilm {
         try {
             Image next = from.acquireNextImage();
             if (next == null) return;
+            // Once: the two are read one after the other, and a frame is told from the next by its time.
+            if (!told) {
+                told = true;
+                later = later(next.getTimestamp(), System.nanoTime(), SystemClock.elapsedRealtimeNanos());
+                Log.i("iDroidCamera", "4K films: the camera's pictures come, their times " + later / 1_000_000 + " ms behind");
+            }
             images.addLast(next);
             while (images.size() > (films ? KEPT : BEFORE)) images.removeFirst().close();
             notifyAll();
@@ -128,20 +147,20 @@ final class CameraFilm {
         long until = SystemClock.elapsedRealtime() + wait, time = given == null ? -1 : prints.find(Prints.of(given, 0, w, h), last);
         for (;;) {
             Image one = null;
-            for (Image i : images) if (i.getTimestamp() > last && (one == null || time < 0
-                    || Math.abs(i.getTimestamp() - time) < Math.abs(one.getTimestamp() - time))) one = i;
-            boolean right = one != null && (time < 0 || Math.abs(one.getTimestamp() - time) < 10_000_000);
+            for (Image i : images) if (time(i) > last && (one == null || time < 0
+                    || Math.abs(time(i) - time) < Math.abs(time(one) - time))) one = i;
+            boolean right = one != null && (time < 0 || Math.abs(time(one) - time) < 10_000_000);
             long left = until - SystemClock.elapsedRealtime();
             // Its own comes with the picture sent to iOS or soon after it: one that is not there after this long is gone.
             if (right || one != null && left < wait - 100 || closed || left <= 0) {
                 if (one == null || closed) return null;
                 if (given != null) {
                     if (right && time >= 0) exact++; else near++;
-                    last = one.getTimestamp();
+                    last = time(one);
                 }
                 for (Iterator<Image> i = images.iterator(); i.hasNext(); ) {
                     Image old = i.next();
-                    if (old != one && (given == null || old.getTimestamp() > last)) continue;
+                    if (old != one && (given == null || time(old) > last)) continue;
                     i.remove();
                     if (old != one) old.close();
                 }
