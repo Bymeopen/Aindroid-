@@ -22,6 +22,25 @@ public final class CameraAheadTest {
             }
             if (n >= CameraSteady.HELD) throw new AssertionError("more frames than there is room for");
         }
+        // A camera whose frames come up to 4 ms early or late, 80 ms old: once settled they go one with each that comes.
+        for (int first = 41; first < 160; first += 7) {
+            CameraSteady.Steps steps = new CameraSteady.Steps();
+            int waiting = 0, uneven = 0, seen = 0;
+            for (int i = 0; i < 600; i++) {
+                waiting++;
+                int gone = 0;
+                while (waiting > 0) {
+                    long age = (80 + 33L * (waiting - 1) + Math.round(4 * Math.sin(i * 2.4))) * 1_000_000, span = 33_000_000L * (waiting - 1);
+                    if (CameraSteady.due(age, first * 1_000_000L, span, waiting, 0)) steps.late(waiting);
+                    else if (!steps.due(waiting)) break;
+                    else steps.room(!CameraSteady.due(age + 50_000_000, first * 1_000_000L, span, waiting, 0));
+                    waiting--;
+                    gone++;
+                }
+                if (i >= 60) { seen++; if (gone != 1) uneven++; }
+            }
+            if (uneven > seen / 50) throw new AssertionError(uneven + " of " + seen + " steps uneven with " + first);
+        }
         if (held(80, 80) != 2) throw new AssertionError("two frames fit into what the viewfinder allows");
         if (held(80, 400) != 7) throw new AssertionError("no more than is looked ahead");
         if (CameraSteady.tooSlow(12e6) || !CameraSteady.tooSlow(20e6)) throw new AssertionError("20 ms a frame are too many, 12 are not");

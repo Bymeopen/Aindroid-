@@ -206,19 +206,32 @@ final class CameraLink implements Closeable {
     /** What the user set of the camera, as it was when this preview was opened. */
     private volatile CameraTune tune = CameraTune.now();
     /** Camera handler only. Frames sent, and how long iOS took to accept them, in ns. */
-    private int written, lagging;
-    private long writing, longestWrite, firstWrite;
+    private int written, lagging, uneven;
+    private long writing, longestWrite, firstWrite, lastWrite;
 
     /** What was sent to iOS since the last time this was asked. */
     private String sent() {
         if (written == 0) return "";
         double seconds = (System.nanoTime() - firstWrite) / 1e9;
-        String told = String.format(java.util.Locale.ROOT, "; before that %d frames sent in %.1f s, %d ms each and %d at most, %d over 100 ms late",
-                written, seconds, writing / written / 1_000_000, longestWrite / 1_000_000, lagging);
-        written = lagging = 0;
+        String told = String.format(java.util.Locale.ROOT, "; before that %d frames sent in %.1f s, %d ms each and %d at most, %d over 100 ms late, %d unevenly spaced",
+                written, seconds, writing / written / 1_000_000, longestWrite / 1_000_000, lagging, uneven);
+        written = lagging = uneven = 0;
         writing = longestWrite = 0;
         return told;
     }
+    /** When the preview was opened, and a photo last asked for, in uptime ms. */
+    private volatile long openedAt, shotAt;
+
+    /**
+     * How long to wait between photos deleted in iOS, in ms, or -1 for not now. With each iOS's Camera reads its library anew and
+     * the viewfinder stands still: not as it opens, nor beside a film or photos.
+     */
+    private long erasePause() {
+        if (current == null || paused) return 300;
+        long now = android.os.SystemClock.uptimeMillis();
+        return recordings > 0 || now - openedAt < 10_000 || now - shotAt < 8_000 ? -1 : 4000;
+    }
+
     private long lastExposure;
     // Camera handler only. The preview's sensitivity, and how many single JPEGs the still reader has yet to give.
     private Integer lastIso, lastBoost;
@@ -444,7 +457,7 @@ final class CameraLink implements Closeable {
                     if (closed) return;
                     encoders.add(socket);
                 }
-                try { GalleryErase.serve(activity.getApplicationContext(), socket, () -> recordings > 0); }
+                try { GalleryErase.serve(activity.getApplicationContext(), socket, this::erasePause); }
                 finally { synchronized (this) { encoders.remove(socket); } }
                 return;
             }
@@ -1429,6 +1442,7 @@ final class CameraLink implements Closeable {
     /** The preview stream's reader, larger than what the guest gets where it is steadied and the camera can. */
     private void openPreview(Client client, OutputStream out, Size preview) throws CameraAccessException {
         shown = preview;
+        openedAt = android.os.SystemClock.uptimeMillis();
         tune = CameraTune.load(activity);
         if (steady != null) { steady.close(); steady = null; }
         Size source = preview;
@@ -1441,7 +1455,8 @@ final class CameraLink implements Closeable {
         }
         reader = makeReader(client, out, source, 0);
         handler.removeCallbacks(coolEncoder);
-        VideoEncoderLink.warm();
+        handler.removeCallbacks(warmEncoder);
+        handler.postDelayed(warmEncoder, 2500);  // iOS's Camera is busy enough while it opens
     }
 
     /** The smallest stream of the same shape that makes up for the edges given up, as fast as the one it replaces. */
@@ -1973,11 +1988,17 @@ final class CameraLink implements Closeable {
                     held.addLast(next);
                 }
                 if (sending && !drawsAhead() || held.isEmpty()) return null;
-                long oldest = held.getFirst().getTimestamp();
-                boolean due = !steadier.looksAhead() || CameraSteady.due(android.os.SystemClock.elapsedRealtimeNanos() - oldest,
-                        client.firstAge, held.getLast().getTimestamp() - oldest, held.size(), work - firstWork);
-                return due ? held.pollFirst() : null;
+                if (!steadier.looksAhead()) return held.pollFirst();
+                long oldest = held.getFirst().getTimestamp(), age = android.os.SystemClock.elapsedRealtimeNanos() - oldest,
+                        span = held.getLast().getTimestamp() - oldest;
+                int n = held.size();
+                if (CameraSteady.due(age, client.firstAge, span, n, work - firstWork)) steps.late(n);
+                else if (!steps.due(n)) return null;
+                else steps.room(!CameraSteady.due(age + 50_000_000, client.firstAge, span, n, work - firstWork));
+                return held.pollFirst();
             }
+
+            private final CameraSteady.Steps steps = new CameraSteady.Steps();
 
             private boolean drawsAhead() {
                 return tag == 0 && ready == null && steadier.looksAhead() && pending == null && !client.previewShots.isBusyForNextFlash();
@@ -2094,6 +2115,8 @@ final class CameraLink implements Closeable {
                         }
                         if (tag == 0) {
                             if (written == 0) firstWrite = start;
+                            else if (targetFpsRange == null && Math.abs(start - lastWrite - 33_333_333L) > 16_666_666L) uneven++;
+                            lastWrite = start;
                             written++;
                             if (lags) lagging++;
                             writing += took;
@@ -2133,6 +2156,7 @@ final class CameraLink implements Closeable {
     }
 
     private void captureStill(Client client, int flashMode) {
+        shotAt = android.os.SystemClock.uptimeMillis();
         if (current != client || closed) return;
         if (activeClient != client || session == null || night != null) {
             // If a shutter arrives while paused/reopening, keep it queued on the surviving Client.
@@ -2453,7 +2477,7 @@ final class CameraLink implements Closeable {
         if (lost && !paused && !closed && client != null && errors < LIMIT) open(client);
     }
 
-    private final Runnable coolEncoder = VideoEncoderLink::cool;
+    private final Runnable coolEncoder = VideoEncoderLink::cool, warmEncoder = VideoEncoderLink::warm;
 
     private void releaseCameraIf(Client owner) {
         if (activeClient == owner) releaseCamera();
@@ -2463,6 +2487,7 @@ final class CameraLink implements Closeable {
         String told = sent();
         if (!told.isEmpty()) Log.i("iDroidCamera", "camera closes" + told);
         nightClosing();
+        handler.removeCallbacks(warmEncoder);
         handler.removeCallbacks(coolEncoder);
         handler.postDelayed(coolEncoder, 5000);  // not when only the lens or the mode is changed
         generation++;

@@ -573,7 +573,7 @@ STUBS = {
         static void cool() {}
     """,
     "dev.idroid.panel.GallerySync": "static boolean rescue(android.content.Context c, byte[] jpeg, int mount) { return false; }",
-    "dev.idroid.panel.GalleryErase": "static void serve(android.content.Context c, android.net.LocalSocket s, java.util.function.BooleanSupplier busy) {}",
+    "dev.idroid.panel.GalleryErase": "static void serve(android.content.Context c, android.net.LocalSocket s, java.util.function.LongSupplier pause) {}",
     "dev.idroid.panel.DisplayLink": "static final boolean LOADED = false;",
     "dev.idroid.panel.CameraSteady": """
         static final int HELD = 8;
@@ -581,6 +581,7 @@ STUBS = {
         static final String ENABLED = "steady";
         static volatile boolean refused;
         static boolean due(long age, long first, long span, int held, long more) { return true; }
+        static final class Steps { boolean due(int n) { return true; } void late(int n) {} void room(boolean enough) {} }
         static CameraSteady open(android.content.Context c, android.hardware.camera2.CameraCharacteristics i, boolean front,
                 int degrees, Float zoom, android.util.Size source, android.util.Size output) { return null; }
         byte[] scratch() { return null; }

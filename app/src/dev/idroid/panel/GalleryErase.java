@@ -22,7 +22,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 
 /**
  * Has iOS move the photos and videos that GallerySync copied to its Recently Deleted, where they stay for 30 days. iOS's own
@@ -122,22 +122,23 @@ final class GalleryErase {
         return f.isFile() ? Files.readAllLines(f.toPath(), StandardCharsets.UTF_8) : java.util.Collections.emptyList();
     }
 
-    /** For as long as iOS's Camera or Photos is connected. busy: a film is recorded; reading much would disturb it. */
-    static void serve(Context c, LocalSocket socket, BooleanSupplier busy) throws IOException {
+    /** For as long as iOS's Camera or Photos is connected. pause: how long to wait after each, in ms; below 0, none is deleted now. */
+    static void serve(Context c, LocalSocket socket, LongSupplier pause) throws IOException {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         OutputStream out = socket.getOutputStream();
         DataInputStream in = new DataInputStream(new LocalSocketInput(socket.getInputStream()));
         socket.setSoTimeout(90_000);  // iOS may ask the user first
         android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
-        boolean told = false, more = false;
-        for (long heard = SystemClock.elapsedRealtime(); ; SystemClock.sleep(more ? 300 : PERIOD_MS)) {
-            more = false;
+        boolean told = false;
+        long wait = PERIOD_MS;
+        for (long heard = SystemClock.elapsedRealtime(); ; SystemClock.sleep(wait)) {
+            wait = PERIOD_MS;
             if (SystemClock.elapsedRealtime() - heard > 15_000) {
                 out.write(0);
                 heard = SystemClock.elapsedRealtime();
             }
             Device device = Device.current(c);
-            if (!device.ios() || busy.getAsBoolean() || !prefs.getBoolean(GallerySync.ENABLED, true) || !prefs.getBoolean(ENABLED, true)) continue;
+            if (!device.ios() || pause.getAsLong() < 0 || !prefs.getBoolean(GallerySync.ENABLED, true) || !prefs.getBoolean(ENABLED, true)) continue;
             File home = device.home(c), root = new File(home, "root"), state = new File(home, STATE);
             synchronized (GalleryErase.class) {
                 if (refused) continue;
@@ -150,7 +151,7 @@ final class GalleryErase {
                         + " sizes in Android's, " + over.size() + " done with, first " + name);
                 told = true;
                 if (name == null) continue;
-                more = true;
+                wait = Math.max(300, pause.getAsLong());
                 File f = new File(new File(home, GalleryScan.DCIM), name);
                 String line = line(name, f.length(), f.lastModified());
                 if (!copied(c, root, f)) {

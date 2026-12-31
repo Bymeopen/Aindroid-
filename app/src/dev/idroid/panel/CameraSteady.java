@@ -49,6 +49,31 @@ final class CameraSteady implements SensorEventListener {
     static boolean due(long age, long first, long span, int held, long more) {
         return held >= HELD || span >= Math.min(AHEAD_NS, (long) CameraTune.of(CameraTune.Item.FILM_AHEAD) * 1_000_000) || age + FRAME_NS + Math.max(0, more) > first + LATE_NS;
     }
+    /**
+     * How many frames are held back, kept the same from frame to frame. Decided for each by its age alone it was one more here and
+     * one less there, as they come a few ms early or late: two frames together, then none, and the viewfinder jerked at 30 a second.
+     */
+    static final class Steps {
+        private int most = HELD, spare;
+
+        /** With n held the oldest is to go. */
+        boolean due(int n) { return n >= most; }
+
+        /** It had to go with n held, or it would have been late: so few from now on. */
+        void late(int n) {
+            if (n < most) most = n;
+            spare = 0;
+        }
+
+        /** It went in time. enough: one more could have been waited for. After two seconds of that, one more is. */
+        void room(boolean enough) {
+            spare = enough ? spare + 1 : 0;
+            if (spare < 60 || most >= HELD) return;
+            most++;
+            spare = 0;
+        }
+    }
+
     /** The gyroscope did not match the picture on this phone: not used again until the app restarts. */
     static volatile boolean refused;
     // Right, down and forward of an upright phone's picture as the sensor reads it (a quarter turn),
