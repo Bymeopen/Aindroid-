@@ -86,13 +86,13 @@ final class VideoEncoderLink {
                 Log.i(TAG, "encoder made ready ahead in " + (SystemClock.elapsedRealtime() - start) + " ms");
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "encoder not made ready ahead", e);
-                if (made != null) made.codec.release();
+                if (made != null) made.release();
                 made = null;
             }
             synchronized (READY) {
                 making = false;
                 if (wanted) ready = made;
-                else if (made != null) made.codec.release();
+                else if (made != null) made.release();
                 READY.notifyAll();
             }
         }, "encoder-warm");
@@ -107,7 +107,7 @@ final class VideoEncoderLink {
             left = ready;
             ready = null;
         }
-        if (left != null) left.codec.release();
+        if (left != null) left.release();
     }
 
     /** The one made ready, if it fits; else it gives way to the one that will be opened. */
@@ -123,14 +123,14 @@ final class VideoEncoderLink {
         }
         if (r == null) return null;
         try {
-            if (r.width == w && r.height == h && r.rate == rate) {
+            if (r.width == w && r.height == h && r.rate == rate && (r.surface != null) == direct(w, h, rate)) {
                 Bundle change = new Bundle();
-                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, AvcProtocol.clampBitrate(bits, r.minBits, r.maxBits));
+                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, AvcProtocol.clampBitrate(r.surface != null ? bits * DIRECT_BITS : bits, r.minBits, r.maxBits));
                 r.codec.setParameters(change);  // throws where the phone has taken it back meanwhile
                 return r;
             }
         } catch (RuntimeException e) { Log.w(TAG, "the encoder made ready is gone", e); }
-        r.codec.release();
+        r.release();
         return null;
     }
 
@@ -195,15 +195,79 @@ final class VideoEncoderLink {
         } catch (RuntimeException e) {
             Log.w(TAG, "Hardware encoder failed", e);
         } finally {
-            link.codec.release();
+            link.release();
             boolean more;
             synchronized (READY) { more = films && screen && wanted; }
             if (more) warm();  // for the next film
         }
     }
 
+    /** Whether a film of this size is made of the camera's 4K pictures instead of what iOS gives. */
+    private static boolean direct(int w, int h, int rate) { return CameraFilm.current != null && w == 1920 && h == 1080 && rate <= 30; }
+
+    /** An encoder that takes CameraFilm's pictures, or null when the phone has none. */
+    private static VideoEncoderLink openDirect(int w, int h, int rate, int bits) {
+        String mime = MediaFormat.MIMETYPE_VIDEO_HEVC;
+        int many = (int) Math.min(120_000_000L, bits * (long) DIRECT_BITS);
+        for (MediaCodecInfo entry : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+            MediaCodec codec = null;
+            android.view.Surface surface = null;
+            try {
+                if (!isHardware(entry, mime, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)) continue;
+                android.util.Range<Integer> can = entry.getCapabilitiesForType(mime).getVideoCapabilities().getBitrateRange();
+                MediaFormat format = makeFormat(mime, CameraFilm.WIDTH, CameraFilm.HEIGHT, rate, AvcProtocol.clampBitrate(many, can.getLower(), can.getUpper()), true, false, false);
+                format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                codec = MediaCodec.createByCodecName(entry.getName());
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                surface = codec.createInputSurface();
+                codec.start();
+                return new VideoEncoderLink(codec, w, h, rate, many, can.getLower(), can.getUpper(), surface);
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "4K films: " + entry.getName() + " unavailable", e);
+                if (codec != null) codec.release();
+                if (surface != null) surface.release();
+            }
+        }
+        return null;
+    }
+
+    /** Times the data of a film of 1080p. */
+    private static final int DIRECT_BITS = 3;
+    /** Added to the frames' times, in us: a picture's time cannot be 0. */
+    private static final long LATER_US = 1_000_000;
+    private final android.view.Surface surface;  // where CameraFilm's pictures go, or null for a film of what iOS gives
+    private final android.media.ImageWriter writer;
+
+    private VideoEncoderLink(MediaCodec codec, int w, int h, int rate, int bits, int minBits, int maxBits, android.view.Surface surface) {
+        flexible = carplay = cbr = false;
+        screen = films = true;
+        this.codec = codec;
+        this.rate = rate;
+        targetBits = bits;
+        waitUs = 1_800_000;
+        this.minBits = minBits;
+        this.maxBits = maxBits;
+        width = stride = w;
+        height = slice = h;
+        this.surface = surface;
+        writer = android.media.ImageWriter.newInstance(surface, 3, android.graphics.ImageFormat.PRIVATE);
+        pixels = new byte[w * h * 3 / 2];
+    }
+
+    private void release() {
+        if (writer != null) {
+            try { writer.close(); } catch (RuntimeException e) { Log.w(TAG, "4K films: not closed cleanly", e); }
+        }
+        codec.release();
+        if (surface != null) surface.release();
+    }
+
     /** Null when the phone has none for it. */
     private static VideoEncoderLink open(int w, int h, int rate, int bits, boolean screen, boolean carplay, boolean films) throws IOException {
+        if (screen && films && direct(w, h, rate)) {
+            VideoEncoderLink made = openDirect(w, h, rate, bits);
+            if (made != null) return made;
+        }
         String mime = screen ? MediaFormat.MIMETYPE_VIDEO_HEVC : MediaFormat.MIMETYPE_VIDEO_AVC;
         MediaCodecInfo[] infos;
         try {
@@ -329,6 +393,8 @@ final class VideoEncoderLink {
     private VideoEncoderLink(MediaCodec codec, int w, int h, int rate, int targetBits,
                              boolean screen, boolean carplay, boolean cbr, int minBits, int maxBits, boolean films,
                              boolean flexible) throws IOException {
+        surface = null;
+        writer = null;
         this.flexible = flexible;
         this.codec = codec;
         this.rate = rate;
@@ -386,7 +452,7 @@ final class VideoEncoderLink {
                     + " @" + rate + "fps " + (targetBits / 1000) + "kbps "
                     + (cbr ? "CBR" : "default") + " BT709");
         } else {
-            Log.i(TAG, codec.getName() + " ready " + width + "x" + height + " @" + rate + "fps " + targetBits / 1000 + " kbit/s in "
+            Log.i(TAG, codec.getName() + " ready " + (surface == null ? width + "x" + height : "from the camera " + CameraFilm.WIDTH + "x" + CameraFilm.HEIGHT) + " @" + rate + "fps " + targetBits / 1000 + " kbit/s in "
                     + (SystemClock.elapsedRealtime() - startMs) + " ms" + (ahead ? ", made ready ahead" : ""));
         }
         // Let the next input reach MediaCodec while the previous frame is encoding.
@@ -403,6 +469,7 @@ final class VideoEncoderLink {
                 Bundle change = new Bundle();
                 if (frames == 0 || request != 0) change.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
                 if (films) bits = filmBits(bits);
+                if (surface != null) bits = (int) Math.min(120_000_000L, bits * (long) DIRECT_BITS);
                 if (bits > 0)
                     change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,
                             AvcProtocol.clampBitrate(bits, minBits, maxBits));
@@ -474,12 +541,20 @@ final class VideoEncoderLink {
                         + " avgKbps=" + avgKbps + " idr=" + idrFrames + ")");
             } else {
                 Log.i(TAG, codec.getName() + " encoded " + frames + " frames, " + holes
-                        + " came late (up to " + longest + " ms), taken in " + slowest + " ms at most");
+                        + " came late (up to " + longest + " ms), taken in " + slowest + " ms at most" + (surface == null || CameraFilm.current == null ? "" : "; 4K: " + CameraFilm.current.told()));
             }
         }
     }
 
     private void submit(long pts, long waitUs) throws IOException {
+        if (surface != null) {
+            CameraFilm film = CameraFilm.current;
+            Image image = film == null ? null : film.take(pts == 0 ? null : pixels, width, height, waitUs / 1000);
+            if (image == null) throw new IOException("4K films: the camera gives no pictures");
+            image.setTimestamp((pts + LATER_US) * 1000);
+            writer.queueInputImage(image);  // its to close
+            return;
+        }
         int index = codec.dequeueInputBuffer(waitUs);
         if (index < 0) throw new IOException("Input stalled");
         if (flexible) {
@@ -519,7 +594,7 @@ final class VideoEncoderLink {
             if (index < 0) continue;
             try {
                 if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) continue;
-                if (info.size <= 0 || info.presentationTimeUs != pts) throw new IOException("Delayed output");
+                if (info.size <= 0 || info.presentationTimeUs != (surface == null ? pts : pts + LATER_US)) throw new IOException("Delayed output");
                 if (info.size > encoded.length) encoded = new byte[info.size];
                 codec.getOutputBuffer(index).get(encoded, 0, info.size);
                 return;

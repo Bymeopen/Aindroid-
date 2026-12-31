@@ -573,6 +573,13 @@ STUBS = {
         static void cool() {}
     """,
     "dev.idroid.panel.GallerySync": "static boolean rescue(android.content.Context c, byte[] jpeg, int mount) { return false; }",
+    "dev.idroid.panel.CameraFilm": """
+        static volatile boolean refused;
+        static CameraFilm open(android.content.SharedPreferences p, android.hardware.camera2.CameraCharacteristics c, android.os.Handler h) { return null; }
+        android.view.Surface surface() { return null; }
+        void sent(byte[] picture, int at, int w, int h, long time) {}
+        void close() {}
+    """,
     "dev.idroid.panel.GalleryErase": "static void serve(android.content.Context c, android.net.LocalSocket s, java.util.function.LongSupplier pause) {}",
     "dev.idroid.panel.DisplayLink": "static final boolean LOADED = false;",
     "dev.idroid.panel.CameraSteady": """

@@ -203,6 +203,8 @@ final class CameraLink implements Closeable {
     private static volatile boolean sourceRefused;
     /** Encoder sessions of the camera's own process: a recording is running while there is one. */
     private volatile int recordings;
+    /** Camera handler only. The 4K pictures for films, where the user wants them and the camera has them. */
+    private CameraFilm film;
     /** What the user set of the camera, as it was when this preview was opened. */
     private volatile CameraTune tune = CameraTune.now();
     /** Camera handler only. Frames sent, and how long iOS took to accept them, in ns. */
@@ -1384,6 +1386,8 @@ final class CameraLink implements Closeable {
             builder.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, aePrecaptureTrigger);
         applyMetering(activeClient, builder);
         builder.addTarget(target);
+        // Always, not from a film's start on: iOS begins it with pictures it already has.
+        if (!still && this.film != null) builder.addTarget(this.film.surface());
         return builder;
     }
 
@@ -1446,7 +1450,10 @@ final class CameraLink implements Closeable {
         tune = CameraTune.load(activity);
         if (steady != null) { steady.close(); steady = null; }
         Size source = preview;
-        if (activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraSteady.ENABLED, true)) {
+        if (film != null) { film.close(); film = null; }
+        // Films of the camera's own pictures are steadied by the camera; the gyroscope's stream beside them would be too much.
+        if (!client.front && copyRotation == 0) film = CameraFilm.open(activity.getSharedPreferences("panel", Context.MODE_PRIVATE), cameraInfo, handler);
+        if (film == null && activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraSteady.ENABLED, true)) {
             CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
             if (!sourceRefused) source = steadySource(c, preview);
             steady = CameraSteady.open(activity, c, client.front, turned, zoomRatio, source, preview);
@@ -1522,6 +1529,7 @@ final class CameraLink implements Closeable {
         List<Surface> targets = new ArrayList<>();
         targets.add(reader.getSurface());
         if (stillReader != null) targets.add(stillReader.getSurface());
+        if (film != null) targets.add(film.surface());
         final int opened = generation;
         camera.createCaptureSession(targets, new CameraCaptureSession.StateCallback() {
             @Override public void onConfigured(CameraCaptureSession configured) {
@@ -1600,6 +1608,14 @@ final class CameraLink implements Closeable {
      * Step 2 is also permitted after the dimensions handshake because the still dimensions stay fixed.
      */
     private boolean stepDownConfiguration(Client client) throws IOException, CameraAccessException {
+        if (film != null) {
+            Log.w("iDroidCamera", "4K films: the camera does not give the pictures beside the others");
+            CameraFilm.refused = true;
+            ImageReader old = reader;
+            openPreview(client, client.socket.getOutputStream(), shown);
+            old.close();
+            return true;
+        }
         // First give up the larger stream taken for the gyroscope's stabilization.
         if (shown != null && reader.getWidth() > shown.getWidth()) {
             Log.w("iDroidCamera", "stream of " + reader.getWidth() + "x" + reader.getHeight() + " for stabilization refused; trying " + shown);
@@ -2097,6 +2113,8 @@ final class CameraLink implements Closeable {
 
             private void write(ImageReader source, byte[] drawn) {
                 sending = true;
+                if (tag == 0 && film != null)
+                    film.sent(drawn, payload, width, height, ByteBuffer.wrap(drawn).order(ByteOrder.LITTLE_ENDIAN).getLong(1));
                 sender.post(() -> {
                     long start = System.nanoTime();
                     try { out.write(drawn); }
@@ -2532,6 +2550,7 @@ final class CameraLink implements Closeable {
         stillReaderIsJpeg = false;
         previewDowngraded = false;
         stillDowngradedToYuv = false;
+        if (film != null) { film.close(); film = null; }
         if (reader != null) { reader.close(); reader = null; }
         if (steady != null) { steady.close(); steady = null; }
         if (stillReader != null) { stillReader.close(); stillReader = null; }
