@@ -125,7 +125,7 @@ final class VideoEncoderLink {
         try {
             if (r.width == w && r.height == h && r.rate == rate && (r.surface != null) == direct(w, h, rate)) {
                 Bundle change = new Bundle();
-                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, AvcProtocol.clampBitrate(r.surface != null ? bits * DIRECT_BITS : bits, r.minBits, r.maxBits));
+                change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, AvcProtocol.clampBitrate(r.surface != null ? bits * more(w) : bits, r.minBits, r.maxBits));
                 r.codec.setParameters(change);  // throws where the phone has taken it back meanwhile
                 return r;
             }
@@ -203,12 +203,12 @@ final class VideoEncoderLink {
     }
 
     /** Whether a film of this size is made of the camera's 4K pictures instead of what iOS gives. */
-    private static boolean direct(int w, int h, int rate) { return CameraFilm.current != null && w == 1920 && h == 1080 && rate <= 30; }
+    private static boolean direct(int w, int h, int rate) { return CameraFilm.current != null && (w == 1920 && h == 1080 && rate <= 30 || w == CameraFilm.WIDTH && h == CameraFilm.HEIGHT && rate <= 60); }
 
     /** An encoder that takes CameraFilm's pictures, or null when the phone has none. */
     private static VideoEncoderLink openDirect(int w, int h, int rate, int bits) {
         String mime = MediaFormat.MIMETYPE_VIDEO_HEVC;
-        int many = (int) Math.min(120_000_000L, bits * (long) DIRECT_BITS);
+        int many = (int) Math.min(120_000_000L, bits * (long) more(w));
         for (MediaCodecInfo entry : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
             MediaCodec codec = null;
             android.view.Surface surface = null;
@@ -233,6 +233,8 @@ final class VideoEncoderLink {
 
     /** Times the data of a film of 1080p. */
     private static final int DIRECT_BITS = 3;
+    /** For a film of 4K iOS asks for enough itself. */
+    private static int more(int w) { return w == CameraFilm.WIDTH ? 1 : DIRECT_BITS; }
     /** Added to the frames' times, in us: a picture's time cannot be 0. */
     private static final long LATER_US = 1_000_000;
     private final android.view.Surface surface;  // where CameraFilm's pictures go, or null for a film of what iOS gives
@@ -469,7 +471,7 @@ final class VideoEncoderLink {
                 Bundle change = new Bundle();
                 if (frames == 0 || request != 0) change.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
                 if (films) bits = filmBits(bits);
-                if (surface != null) bits = (int) Math.min(120_000_000L, bits * (long) DIRECT_BITS);
+                if (surface != null) bits = (int) Math.min(120_000_000L, bits * (long) more(width));
                 if (bits > 0)
                     change.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,
                             AvcProtocol.clampBitrate(bits, minBits, maxBits));

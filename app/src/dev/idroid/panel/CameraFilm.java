@@ -27,8 +27,12 @@ final class CameraFilm {
     /** Settings switch, off by default. */
     static final String ENABLED = "camera_4k";
     static final int WIDTH = 3840, HEIGHT = 2160;
-    /** Pictures kept for iOS to come back to, a third of a second of them, and those the camera and the encoder have. */
-    private static final int KEPT = 10, ALL = KEPT + 4;
+    /** Frames that wait for a busy iOS at most. */
+    static final int WAITING = 14;
+    /** Pictures of 12 MB kept for iOS to come back to: during a film, before one, and with those the camera and the encoder have. */
+    private static final int KEPT = 23, BEFORE = 10, ALL = KEPT + 4;
+    /** Whether a film is made. */
+    volatile boolean films;
     static volatile CameraFilm current;
     /** This phone's camera does not give them beside the others. */
     static volatile boolean refused;
@@ -111,7 +115,7 @@ final class CameraFilm {
             Image next = from.acquireNextImage();
             if (next == null) return;
             images.addLast(next);
-            if (images.size() > KEPT) images.removeFirst().close();
+            while (images.size() > (films ? KEPT : BEFORE)) images.removeFirst().close();
             notifyAll();
         } catch (IllegalStateException e) { Log.w("iDroidCamera", "4K films: a picture was left out", e); }
     }

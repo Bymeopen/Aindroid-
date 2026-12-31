@@ -1456,6 +1456,7 @@ final class CameraLink implements Closeable {
         if (film != null) { film.close(); film = null; }
         // Films of the camera's own pictures are steadied by the camera; the gyroscope's stream beside them would be too much.
         if (!client.front && copyRotation == 0) film = CameraFilm.open(activity.getSharedPreferences("panel", Context.MODE_PRIVATE), cameraInfo, handler);
+        if (film != null) film.films = recordings > 0;
         if (film == null && activity.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CameraSteady.ENABLED, true)) {
             CameraCharacteristics c = activity.getSystemService(CameraManager.class).getCameraCharacteristics(camera.getId());
             if (!sourceRefused) source = steadySource(c, preview);
@@ -1493,6 +1494,7 @@ final class CameraLink implements Closeable {
         handler.post(() -> {
             // Here, not on the encoder's thread: openPreview() could undo it in between. Refused, it would only cut the edges off.
             if (steady != null) steady.calm(recordings == 0 || CameraSteady.refused);
+            if (film != null) film.films = recordings > 0;
             Client client = current;
             android.util.Range<Integer> film = filmFpsRange();
             Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")
@@ -2031,7 +2033,12 @@ final class CameraLink implements Closeable {
             private final CameraSteady.Steps steps = new CameraSteady.Steps();
 
             private boolean drawsAhead() {
-                return tag == 0 && waiting.size() < WAITING && steadier.looksAhead() && pending == null && !client.previewShots.isBusyForNextFlash();
+                return queues() && waiting.size() < (steadier == null ? CameraFilm.WAITING : WAITING) && pending == null && !client.previewShots.isBusyForNextFlash();
+            }
+
+            /** A film is made, of which no frame is to be left out. */
+            private boolean queues() {
+                return tag == 0 && (steadier != null ? steadier.looksAhead() : film != null && recordings > 0);
             }
 
             @Override public void onImageAvailable(ImageReader source) {
@@ -2050,9 +2057,9 @@ final class CameraLink implements Closeable {
                 boolean ordered = client.previewShots.awaitingFlash();
                 for (;;) {
                     Image next = steadier != null && (steadier.looksAhead() || !held.isEmpty()) ? nextHeld(source)
-                            : ordered ? source.acquireNextImage() : source.acquireLatestImage();
+                            : ordered || queues() ? source.acquireNextImage() : source.acquireLatestImage();
                     if (next == null) return;
-                    if (sending && steadier != null && drawsAhead()) {
+                    if (sending && drawsAhead()) {
                         shotAtAcquisition = false;
                         draw(next);
                         waiting.addLast(frame);
@@ -2120,7 +2127,7 @@ final class CameraLink implements Closeable {
             private void write(ImageReader source, byte[] drawn) {
                 sending = true;
                 going = drawn;
-                boolean films = tag == 0 && steadier != null && steadier.looksAhead();
+                boolean films = queues();
                 if (tag == 0 && film != null)
                     film.sent(drawn, payload, width, height, ByteBuffer.wrap(drawn).order(ByteOrder.LITTLE_ENDIAN).getLong(1));
                 sender.post(() -> {
@@ -2137,7 +2144,7 @@ final class CameraLink implements Closeable {
                     handler.post(() -> {
                         sending = false;
                         going = null;
-                        if (drawn != frame && steadier != null && steadier.looksAhead()) spare.addLast(drawn);
+                        if (drawn != frame && queues()) spare.addLast(drawn);
                         else if (waiting.isEmpty()) spare.clear();
                         backlog = Math.max(backlog, waiting.size());
                         Long from = begun.pollFirst();

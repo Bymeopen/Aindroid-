@@ -20,6 +20,7 @@
 #include "base.h"
 #include "encoder.h"
 #include "nv12.h"
+#include "twice.h"
 
 extern bool cameraEncoderStarting(void);
 
@@ -727,6 +728,8 @@ static bool scale_nv12(vImage_Buffer planes[2], uint8_t *bytes, size_t width, si
     if (src.width == dst.width && src.height == dst.height) {
       for (size_t y = 0; y < src.height; ++y)
         memcpy((uint8_t *)dst.data + y * dst.rowBytes, start + y * width, cropWidth);
+    } else if (dst.width == 2 * src.width && dst.height == 2 * src.height) {
+      twice(start, width, src.width, src.height, dst.data, dst.rowBytes, p ? 2 : 1);
     } else {
       err = p ? vImageScale_CbCr8(&src, &dst, NULL, kvImageNoFlags)
               : vImageScale_Planar8(&src, &dst, NULL, kvImageNoFlags);

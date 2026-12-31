@@ -261,6 +261,7 @@ final class CameraSteady implements SensorEventListener {
     private Boolean calmly;
 
     private long begin(long timestamp) {
+        turned();
         boolean calm = this.calm;
         if (calmly == null || calmly != calm) {
             calmly = calm;
@@ -325,10 +326,43 @@ final class CameraSteady implements SensorEventListener {
         logged = frames;
     }
 
-    @Override public synchronized void onSensorChanged(SensorEvent e) {
+    /** What the gyroscope told and the native side has not got yet. */
+    static final class Turns {
+        interface To { void turn(long time, float x, float y, float z); }
+        private final long[] times = new long[256];
+        private final float[] values = new float[3 * 256];
+        private int first, count;
+
+        /** False when there is no room: the oldest are to be taken first. */
+        synchronized boolean add(long time, float x, float y, float z) {
+            if (count == times.length) return false;
+            int i = (first + count++) % times.length;
+            times[i] = time;
+            values[3 * i] = x;
+            values[3 * i + 1] = y;
+            values[3 * i + 2] = z;
+            return true;
+        }
+
+        synchronized void take(To to) {
+            for (; count > 0; count--, first = (first + 1) % times.length)
+                to.turn(times[first], values[3 * first], values[3 * first + 1], values[3 * first + 2]);
+        }
+    }
+    private final Turns turns = new Turns();
+
+    /** With this object's lock. */
+    private void turned() {
+        turns.take((t, x, y, z) -> { if (handle != 0) gyro(handle, t, x, y, z); });
+    }
+
+    /** Not with this object's lock: while frames are drawn one after the other it was not to be had for a third of a second. */
+    @Override public void onSensorChanged(SensorEvent e) {
         double speed = Math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]);
         turning += (speed - turning) * 0.05;  // over a tenth of a second
-        if (handle != 0) gyro(handle, e.timestamp, e.values[0], e.values[1], e.values[2]);
+        if (turns.add(e.timestamp, e.values[0], e.values[1], e.values[2])) return;
+        synchronized (this) { turned(); }
+        turns.add(e.timestamp, e.values[0], e.values[1], e.values[2]);
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { }
