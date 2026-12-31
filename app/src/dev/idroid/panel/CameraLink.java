@@ -1185,7 +1185,7 @@ final class CameraLink implements Closeable {
             if (steps) {
                 // Each frame has a request of its own, some of them ahead: the camera takes over a repeating one with
                 // every other frame only, and films zoomed by two steps and none in turn.
-                if (now - zoomedAt > 300) zoomAhead = 0;  // some were lost
+                if (now - zoomedAt > 1000) zoomAhead = 0;  // some were lost
                 if (zoomRatio == null) zoomRatio = baseZoomRatio == null ? 1f : baseZoomRatio;
                 while (zoomAhead + frames.size() < CameraSelection.ZOOM_AHEAD && zoomRatio.floatValue() != target) {
                     zoomRatio = CameraSelection.zoomStep(zoomRatio, target);

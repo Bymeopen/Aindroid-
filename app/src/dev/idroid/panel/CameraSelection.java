@@ -81,8 +81,9 @@ final class CameraSelection<T> {
         return zoom != null && tele > 1.2f && zoom >= tele * 1.15f && !onTele && sinceZoom >= 0 && sinceZoom < LENS_WAIT;
     }
 
-    /** So many of a zoom's frames are asked for before the camera has given them: their results come two at a time. */
-    static final int ZOOM_AHEAD = 4;
+    /** So many of a zoom's frames are asked for before the camera has given them. A result comes eight frames after its request
+     * on a Xiaomi 17, and two of them at a time: with fewer the camera ran out of them, and the zoom stood still in between. */
+    static final int ZOOM_AHEAD = 12;
 
     /**
      * The next frame's zoom on the way to what iOS asks for. iOS asks unevenly, by nothing in one frame and 15 % in the next,
