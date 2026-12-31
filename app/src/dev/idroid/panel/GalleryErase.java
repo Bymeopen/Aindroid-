@@ -42,9 +42,12 @@ final class GalleryErase {
     /** For this run of the app: iOS refused, or keeps the one. */
     private static final Set<String> kept = new HashSet<>();
     private static boolean refused;
-    /** Settings switch, off by default: iOS's Camera zooms to 10x where an iPhone 14 stops at 5x (guest/gallery/Zoom.m). */
+    /** Settings switch, on by default: iOS's Camera zooms to 10x where an iPhone 14 stops at 5x (guest/gallery/Zoom.m). */
     static final String FAR_ZOOM = "camera_far_zoom";
     private static volatile boolean named;
+    /** How often in a row Camera was gone within ten seconds of it. The third time the switch is turned off. */
+    private static final String FAR_ZOOM_LOST = "camera_far_zoom_lost";
+    private static final int LOST = 3;
 
     /** What the guest says to a request without a photo. */
     private static String ask(OutputStream out, DataInputStream in, int what) throws IOException {
@@ -141,7 +144,22 @@ final class GalleryErase {
         DataInputStream in = new DataInputStream(new LocalSocketInput(socket.getInputStream()));
         socket.setSoTimeout(90_000);  // iOS may ask the user first
         android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
-        if (prefs.getBoolean(FAR_ZOOM, false)) Log.i(TAG, "camera zoom: raised " + ask(out, in, 3));
+        long raised = 0;
+        if (prefs.getBoolean(FAR_ZOOM, true)) {
+            int lost = prefs.getInt(FAR_ZOOM_LOST, 0);
+            if (lost >= LOST) {
+                prefs.edit().putBoolean(FAR_ZOOM, false).remove(FAR_ZOOM_LOST).apply();
+                Log.w(TAG, "camera zoom: Camera closed soon after it " + lost + " times, left at iOS's own from now on");
+            } else {
+                prefs.edit().putInt(FAR_ZOOM_LOST, lost + 1).apply();  // before it: Camera may go at once
+                String what = ask(out, in, 3);
+                if (what.isEmpty()) prefs.edit().putInt(FAR_ZOOM_LOST, lost).apply();  // Photos has none, or Camera has it already
+                else {
+                    Log.i(TAG, "camera zoom: raised " + what);
+                    raised = SystemClock.elapsedRealtime();
+                }
+            }
+        }
         if (!named) {
             String[] names = ask(out, in, 2).split("\n");
             named = names.length > 1;  // Photos has none
@@ -151,9 +169,11 @@ final class GalleryErase {
         long wait = PERIOD_MS;
         for (long heard = SystemClock.elapsedRealtime(); ; SystemClock.sleep(wait)) {
             wait = PERIOD_MS;
-            if (SystemClock.elapsedRealtime() - heard > 15_000) {
-                out.write(0);
+            if (SystemClock.elapsedRealtime() - heard > (raised != 0 ? 10_000 : 15_000)) {
+                out.write(0);  // fails once Camera is gone
                 heard = SystemClock.elapsedRealtime();
+                if (raised != 0) prefs.edit().remove(FAR_ZOOM_LOST).apply();
+                raised = 0;
             }
             Device device = Device.current(c);
             if (!device.ios() || pause.getAsLong() < 0 || !prefs.getBoolean(GallerySync.ENABLED, true) || !prefs.getBoolean(ENABLED, true)) continue;

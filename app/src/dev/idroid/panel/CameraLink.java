@@ -208,16 +208,19 @@ final class CameraLink implements Closeable {
     /** What the user set of the camera, as it was when this preview was opened. */
     private volatile CameraTune tune = CameraTune.now();
     /** Camera handler only. Frames sent, and how long iOS took to accept them, in ns. */
-    private int written, lagging, uneven;
+    private int written, lagging, uneven, backlog;
+    /** The most drawn frames of a recording that wait for iOS, 4 MB each, and how far apart they go to it then. */
+    private static final int WAITING = 14;
+    private static final long CATCH_UP_NS = 16_000_000;
     private long writing, longestWrite, firstWrite, lastWrite;
 
     /** What was sent to iOS since the last time this was asked. */
     private String sent() {
         if (written == 0) return "";
         double seconds = (System.nanoTime() - firstWrite) / 1e9;
-        String told = String.format(java.util.Locale.ROOT, "; before that %d frames sent in %.1f s, %d ms each and %d at most, %d over 100 ms late, %d unevenly spaced",
-                written, seconds, writing / written / 1_000_000, longestWrite / 1_000_000, lagging, uneven);
-        written = lagging = uneven = 0;
+        String told = String.format(java.util.Locale.ROOT, "; before that %d frames sent in %.1f s, %d ms each and %d at most, %d over 100 ms late, %d unevenly spaced, up to %d waiting",
+                written, seconds, writing / written / 1_000_000, longestWrite / 1_000_000, lagging, uneven, backlog);
+        written = lagging = uneven = backlog = 0;
         writing = longestWrite = 0;
         return told;
     }
@@ -1983,18 +1986,29 @@ final class CameraLink implements Closeable {
         images.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
             private final Runnable drain = () -> onImageAvailable(images);
             private boolean sending;
+            private long sentAt = System.nanoTime() - CATCH_UP_NS;  // the sender's thread only
             private Image pending;
             private boolean shotAtAcquisition;
             private boolean pendingIsShot;
             /** Pictures of a recording, oldest first, until the gyroscope has told what comes after them. */
             private final java.util.ArrayDeque<Image> held = new java.util.ArrayDeque<>();
-            /** Drawn here next. While a recording's frame is on its way to iOS the one after it is drawn into the other. */
-            private byte[] frame = firstFrame, other;
+            /** Drawn here next, and the one on its way to iOS. */
+            private byte[] frame = firstFrame, going;
             /** When the frames on their way were begun to be drawn, and how long that takes until they are sent: the first, and lately. */
             private final java.util.ArrayDeque<Long> begun = new java.util.ArrayDeque<>();
             private long firstWork = -1, work;
-            /** Drawn, and sent as soon as the one before it is. */
-            private byte[] ready;
+            /**
+             * Frames of a recording that are drawn and wait for iOS, oldest first, and those to draw into again. A busy iOS takes
+             * none for up to a second; the camera has only a few pictures to give meanwhile and leaves out the rest.
+             */
+            private final java.util.ArrayDeque<byte[]> waiting = new java.util.ArrayDeque<>(), spare = new java.util.ArrayDeque<>();
+
+            /** Not into the one that is still being sent. */
+            private void another() {
+                if (frame != going) return;
+                frame = spare.pollLast();
+                if (frame == null) frame = new byte[going.length];
+            }
 
             /** The next picture whose turn it is, or null. After a recording those still held go first. */
             private Image nextHeld(ImageReader source) {
@@ -2017,7 +2031,7 @@ final class CameraLink implements Closeable {
             private final CameraSteady.Steps steps = new CameraSteady.Steps();
 
             private boolean drawsAhead() {
-                return tag == 0 && ready == null && steadier.looksAhead() && pending == null && !client.previewShots.isBusyForNextFlash();
+                return tag == 0 && waiting.size() < WAITING && steadier.looksAhead() && pending == null && !client.previewShots.isBusyForNextFlash();
             }
 
             @Override public void onImageAvailable(ImageReader source) {
@@ -2039,15 +2053,11 @@ final class CameraLink implements Closeable {
                             : ordered ? source.acquireNextImage() : source.acquireLatestImage();
                     if (next == null) return;
                     if (sending && steadier != null && drawsAhead()) {
-                        if (other == null) {  // the only one there was is on its way
-                            other = frame;
-                            frame = new byte[other.length];
-                        }
                         shotAtAcquisition = false;
                         draw(next);
-                        ready = frame;
-                        frame = other;
-                        other = ready;
+                        waiting.addLast(frame);
+                        frame = spare.pollLast();
+                        if (frame == null) frame = new byte[waiting.getLast().length];
                         return;
                     }
                     int action = client.previewShots.onFrameAcquired(next.getTimestamp(), sending);
@@ -2079,6 +2089,7 @@ final class CameraLink implements Closeable {
             }
 
             private void draw(Image next) {
+                another();
                 begun.addLast(System.nanoTime());
                 try (Image image = next) {
                     retries = errors = 0;
@@ -2103,20 +2114,20 @@ final class CameraLink implements Closeable {
 
             private void send(ImageReader source, Image next) {
                 draw(next);
-                byte[] drawn = frame;
-                if (other != null) {
-                    frame = other;
-                    other = drawn;
-                }
-                write(source, drawn);
+                write(source, frame);
             }
 
             private void write(ImageReader source, byte[] drawn) {
                 sending = true;
+                going = drawn;
+                boolean films = tag == 0 && steadier != null && steadier.looksAhead();
                 if (tag == 0 && film != null)
                     film.sent(drawn, payload, width, height, ByteBuffer.wrap(drawn).order(ByteOrder.LITTLE_ENDIAN).getLong(1));
                 sender.post(() -> {
-                    long start = System.nanoTime();
+                    // Those that had to wait not all at once: iOS has buffers for six (guest/camera/provider.m).
+                    long early = films ? sentAt + CATCH_UP_NS - System.nanoTime() : 0;
+                    if (early > 0) java.util.concurrent.locks.LockSupport.parkNanos(Math.min(early, CATCH_UP_NS));
+                    long start = sentAt = System.nanoTime();
                     try { out.write(drawn); }
                     catch (IOException e) { disconnect(client.socket); }
                     long took = System.nanoTime() - start;
@@ -2125,8 +2136,12 @@ final class CameraLink implements Closeable {
                             - ByteBuffer.wrap(drawn).order(ByteOrder.LITTLE_ENDIAN).getLong(1) > client.firstAge + 100_000_000L;
                     handler.post(() -> {
                         sending = false;
+                        going = null;
+                        if (drawn != frame && steadier != null && steadier.looksAhead()) spare.addLast(drawn);
+                        else if (waiting.isEmpty()) spare.clear();
+                        backlog = Math.max(backlog, waiting.size());
                         Long from = begun.pollFirst();
-                        if (from != null) {
+                        if (from != null && waiting.size() < 2) {  // else it is iOS that takes long, and to hold back less would not help
                             long worked = start + took - from;
                             if (firstWork < 0) firstWork = worked;
                             work = worked > work ? worked : work + (worked - work) / 10;
@@ -2140,10 +2155,10 @@ final class CameraLink implements Closeable {
                             writing += took;
                             longestWrite = Math.max(longestWrite, took);
                         }
-                        if (ready != null) {
-                            byte[] turn = ready;
-                            ready = null;
-                            if (current == client && source == reader) {
+                        if (!waiting.isEmpty()) {
+                            byte[] turn = waiting.pollFirst();
+                            if (current != client || source != reader) waiting.clear();
+                            else {
                                 write(source, turn);
                                 onImageAvailable(source);
                             }

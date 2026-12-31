@@ -536,9 +536,9 @@
     <string name="camera_gyro">Gyroscope video stabilization</string>
     <string name="camera_gyro_detail">Steadies recordings with the phone\'s gyroscope; the edges of the picture are given up while recording. Takes effect when the camera is next opened.</string>
     <string name="camera_far_zoom">10x zoom (experimental)</string>
-    <string name="camera_far_zoom_detail">iOS\'s Camera stops at 5x, as on an iPhone 14. With this on it is asked to go to 10x, where the phone\'s camera can. Turn it off if Camera closes by itself. Takes effect when iOS\'s Camera is started anew.</string>
+    <string name="camera_far_zoom_detail">iOS\'s Camera stops at 5x, as on an iPhone 14. With this on it is asked to go to 10x, where the phone\'s camera can. It turns itself off if Camera closes soon after opening three times in a row. Takes effect when iOS\'s Camera is started anew.</string>
     <string name="camera_4k">4K video (experimental)</string>
-    <string name="camera_4k_detail">Videos of the back camera at 30 fps are made of its own 4K pictures. The phone\'s camera steadies them, not aiDroid; colours are the phone\'s, and the files are three times as large. Choose 1080p or 4K at 30 fps in iOS. Turn this off if a video fails. Takes effect when the camera is next opened.</string>
+    <string name="camera_4k_detail">Videos of the back camera at 30 fps are made of its own 4K pictures. The phone\'s camera steadies them, not aiDroid; colours are the phone\'s, and the files are three times as large. Choose 1080p or 4K at 30 fps in iOS, not 4K at 60. Turn this off if a video fails. Takes effect when the camera is next opened.</string>
     <string name="camera_fast_films">60 fps video</string>
     <string name="camera_fast_films_detail">For videos iOS records at 60 fps. Off, they get an even 30 fps, which is smoother where the phone cannot keep up. Takes effect when the camera is next opened.</string>
     <string name="camera_tune">Camera quality settings</string>

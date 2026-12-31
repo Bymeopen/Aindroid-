@@ -2537,7 +2537,7 @@ public final class SettingsActivity extends Activity {
                     prefs.getBoolean(CameraSteady.ENABLED, true),
                     (button, checked) -> prefs.edit().putBoolean(CameraSteady.ENABLED, checked).apply());
             ui.switchRow(g, getString(R.string.camera_far_zoom), getString(R.string.camera_far_zoom_detail),
-                    prefs.getBoolean(GalleryErase.FAR_ZOOM, false),
+                    prefs.getBoolean(GalleryErase.FAR_ZOOM, true),
                     (button, checked) -> prefs.edit().putBoolean(GalleryErase.FAR_ZOOM, checked).apply());
             if (android.os.Build.VERSION.SDK_INT >= 29)
                 ui.switchRow(g, getString(R.string.camera_4k), getString(R.string.camera_4k_detail),
