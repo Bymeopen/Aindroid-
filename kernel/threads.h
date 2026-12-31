@@ -59,6 +59,8 @@ void registered();
 extern bool g_qos_nice;
 void qos_nice_init();
 void qos_nice_reset_self(uint32_t initial_qos = 0);
+// The niceness of every thread that runs the program's code again, after start_order::goes_first() changed.
+void qos_nice_apply_again();
 void qos_nice_apply(uint32_t qos);
 void qos_nice_background(bool background);
 void qos_nice_realtime_self();  // until the thread asks for another priority, or takes its next work

@@ -60,6 +60,7 @@
 #include "sandbox.h"
 #include "shm.h"
 #include "signals.h"
+#include "start_order.h"
 #include "swap_warm.h"
 #include "sysv_sem.h"
 #include "sysv_shm.h"
@@ -168,6 +169,7 @@ pid_t fork_guest(int32_t inherit_shm_child_pid = 0) {
     readahead::reset_launch_window();
     g_reaper.store(kIdle, std::memory_order_relaxed);
     g_frame_thread_sent = false;
+    start_order::after_fork();
   }
   gpu::after_fork(child == 0);
   if (child < 0 && inherit_shm_child_pid > 0) sysv_shm::release(inherit_shm_child_pid);
@@ -1492,6 +1494,7 @@ static void clear_assumed_identity();
   record_exec_image(path_buf, resolved, sizeof resolved, argc, argv);
   launch_boost::end();
   g_frame_thread_sent = false;
+  start_order::end();
   exec_affinity(resolved);
   snprintf(g_exe_path, 1024, "%s", resolved);
   // Opt-in rootless ElleKit / TweakInject injection into SpringBoard, UIKit apps and the
@@ -1794,6 +1797,7 @@ static void clear_assumed_identity();
   // libpthread learns this class at bsdthread_register and need never set it again.
   // Initialize it only on exec so a later registration cannot replace an explicit policy.
   threads::qos_nice_reset_self(qos_nice::main_class(spawned_as_app() || is_ui_shell(resolved)));
+  start_order::begin(resolved);
 
   uint64_t lo, hi;
   auto stack = [&] { return loader::build_stack(exe, resolved, argc, argv, envp, &lo, &hi, th->thread_port); };
@@ -3914,6 +3918,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
   } else {
     stay_if_ending();
     threads::kill_others();
+    start_order::end();
     trap::reset_sync_after_fork();
     gpu::reset_after_fork();
     iokit::forget_credentials();
@@ -4187,6 +4192,7 @@ static void prepare_exec_replace() {
   // Other threads of the old image end with it (exec keeps only the calling thread).
   stay_if_ending();
   threads::kill_others();
+  start_order::end();
   kevent::reset_after_exec();
   gpu::reset_after_fork();
   iosurface::reset_after_fork();
