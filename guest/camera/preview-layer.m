@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "half.h"
 #include "nv12.h"
 #import <CoreMedia/CMSync.h>
 #import <Foundation/Foundation.h>
@@ -11,11 +12,14 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
     CMSampleBufferRef sample, CVPixelBufferRef image, CMVideoFormatDescriptionRef *format,
     CMSampleBufferRef *copy);
 
+extern bool cameraEncoderActive(void);
+
 @interface IDroidPreviewConverter : NSObject {
   VTPixelTransferSessionRef _transfer;
   CVPixelBufferPoolRef _pool;
   CMVideoFormatDescriptionRef _format;
   size_t _width, _height;
+  uint8_t *_half;  // room for a picture of _width by _height, while a film is recorded
   double _lastPreview;
   double _lastPts;
   double _frameInterval;
@@ -26,7 +30,7 @@ extern OSStatus BWCMSampleBufferCreateCopyWithNewPixelBuffer(
 
 // A synchronous VideoToolbox transfer can wait on the same GPU that is
 // processing the capture graph. Convert only the preview copy on the CPU.
-static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
+static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image, uint8_t *room) {
   CFTypeRef matrix = CVBufferCopyAttachment(source, kCVImageBufferYCbCrMatrixKey, NULL);
   const vImage_YpCbCrToARGBMatrix *coefficients = kvImage_YpCbCrToARGBMatrix_ITU_R_601_4;
   if (matrix) {
@@ -49,6 +53,12 @@ static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
                                CVPixelBufferGetHeightOfPlane(source, i),
                                CVPixelBufferGetWidthOfPlane(source, i),
                                CVPixelBufferGetBytesPerRowOfPlane(source, i)};
+  if (room) {
+    size_t w = planes[0].width, h = planes[0].height;
+    half(planes[0].data, planes[0].rowBytes, planes[1].data, planes[1].rowBytes, w, h, room);
+    planes[0] = (vImage_Buffer){room, h / 2, w / 2, w / 2};
+    planes[1] = (vImage_Buffer){room + w / 2 * (h / 2), h / 4, w / 4, w / 2};
+  }
   bool converted = nv12_to_bgra(planes, image, coefficients, full);
   CVPixelBufferUnlockBaseAddress(image, 0);
   CVPixelBufferUnlockBaseAddress(source, kCVPixelBufferLock_ReadOnly);
@@ -74,7 +84,14 @@ static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
 
 - (CMSampleBufferRef)copyPreview:(CMSampleBufferRef)sample image:(CVPixelBufferRef)source {
   size_t width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source);
-  if (!_pool || width != _width || height != _height) {
+  // Beside a film a viewfinder of a quarter of the pixels: the phone has the film to steady and to record, and as BGRA each
+  // frame is 11 MB for the GPU. The film itself is not made of this copy.
+  bool smaller = cameraEncoderActive() && width >= 1440 && height >= 1000 && !(width % 4) && !(height % 4);
+  if (smaller) {
+    width /= 2;
+    height /= 2;
+  }
+  if (!_pool || width != _width || height != _height || smaller != (_half != NULL)) {
     NSDictionary *attributes = @{(id)kCVPixelBufferWidthKey: @(width),
                                  (id)kCVPixelBufferHeightKey: @(height),
                                  (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
@@ -85,12 +102,14 @@ static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
     _pool = pool;
     _width = width;
     _height = height;
+    free(_half);
+    _half = smaller ? malloc(half_size(width * 2, height * 2)) : NULL;
   }
 
   CVPixelBufferRef image = NULL;
   if (CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &image)) return NULL;
   CMSampleBufferRef copy = NULL;
-  bool converted = convertPreview(source, image);
+  bool converted = (!smaller || _half) && convertPreview(source, image, smaller ? _half : NULL);
   if (!converted && (_transfer || !VTPixelTransferSessionCreate(NULL, &_transfer)))
     converted = !VTPixelTransferSessionTransferImage(_transfer, source, image);
   if (converted)
@@ -102,6 +121,7 @@ static bool convertPreview(CVPixelBufferRef source, CVPixelBufferRef image) {
 - (void)dealloc {
   if (_format) CFRelease(_format);
   if (_pool) CVPixelBufferPoolRelease(_pool);
+  free(_half);
   if (_transfer) {
     VTPixelTransferSessionInvalidate(_transfer);
     CFRelease(_transfer);

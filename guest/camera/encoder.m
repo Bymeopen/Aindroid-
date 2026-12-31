@@ -37,6 +37,13 @@ static atomic_uint configuring;
 bool cameraEncoderStarting(void) {
   return atomic_load_explicit(&configuring, memory_order_relaxed) != 0;
 }
+
+// Sessions that have the phone's encoder: a film is recorded.
+static atomic_uint recording;
+
+bool cameraEncoderActive(void) {
+  return atomic_load_explicit(&recording, memory_order_relaxed) != 0;
+}
 #endif
 
 struct Encoder {
@@ -52,6 +59,7 @@ struct Encoder {
   pthread_mutex_t submitLock;
   bool lockReady;
 #else
+  atomic_bool counted;  // in `recording`
   // The screen's alone, as its session sets them. The rate changes as it streams.
   bool screen;
   bool features;        // the receiver takes the end of a frame for flags (accessUnit)
@@ -108,6 +116,7 @@ static int invalidate(CFTypeRef object) {
   if (e->queue) dispatch_sync(e->queue, ^{});
   if (e->socket >= 0) close(e->socket);
   e->socket = -1;
+  if (atomic_exchange(&e->counted, false)) atomic_fetch_sub_explicit(&recording, 1, memory_order_relaxed);
 #endif
   return 0;
 }
@@ -230,6 +239,7 @@ static int start(CFTypeRef object, void *session, CMVideoDimensions size) {
     return kVTVideoEncoderNotAvailableNowErr;
   }
   e->queue = dispatch_queue_create("dev.idroid.video-encoder", DISPATCH_QUEUE_SERIAL);
+  if (!atomic_exchange(&e->counted, true)) atomic_fetch_add_explicit(&recording, 1, memory_order_relaxed);
 #endif
   // Accept a full capture pool while the first encoded replies are pending.
   e->slots = dispatch_semaphore_create(6);
