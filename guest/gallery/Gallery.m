@@ -3,6 +3,7 @@
 // names them, one at a time, over /dev/idroid-gallery (GalleryErase.java), and is told what became of each.
 //   app:  0, to see whether anyone is there, or 1, the length (u16) and the path in the Media folder
 //   here: what became of it, the length (u16) and a word on it
+//   app:  2, to be told what limits Camera's zoom, or 3, to have it raised to 10x; answered like a photo (Zoom.m)
 #import <Foundation/Foundation.h>
 #import <Photos/Photos.h>
 #include <dlfcn.h>
@@ -10,6 +11,9 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <unistd.h>
+
+extern NSString *zoomNames(void);
+extern NSString *raiseZoom(double most);
 
 enum { KEPT = 0, DELETED = 1, REFUSED = 2 };
 
@@ -31,7 +35,7 @@ static BOOL readAll(int fd, void *to, size_t n) {
 
 static BOOL answer(int fd, uint8_t what, NSString *why) {
   NSData *text = [why dataUsingEncoding:NSUTF8StringEncoding];
-  uint16_t n = (uint16_t)MIN(text.length, 500u);
+  uint16_t n = (uint16_t)MIN(text.length, 60000u);
   NSMutableData *all = [NSMutableData dataWithBytes:&what length:1];
   [all appendBytes:&n length:2];
   [all appendBytes:text.bytes length:n];
@@ -105,6 +109,13 @@ static uint8_t erase(NSString *path, NSString **why) {
 static void serve(int fd) {
   for (uint8_t what; readAll(fd, &what, 1);) @autoreleasepool {
     if (!what) continue;
+    if (what == 2 || what == 3) {
+      NSString *told = @"";
+      @try { told = what == 2 ? zoomNames() : raiseZoom(10); }
+      @catch (NSException *e) { told = [NSString stringWithFormat:@"%@: %@", e.name, e.reason]; }
+      if (!answer(fd, KEPT, told)) return;
+      continue;
+    }
     uint16_t n;
     char path[1024];
     if (what != 1 || !readAll(fd, &n, 2) || n >= sizeof path || !readAll(fd, path, n)) return;

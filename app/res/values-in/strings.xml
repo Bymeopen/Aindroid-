@@ -536,6 +536,8 @@
     <string name="about_patch">Patch keamanan Android</string>
     <string name="camera_gyro">Stabilisasi video dengan giroskop</string>
     <string name="camera_gyro_detail">Menstabilkan rekaman dengan giroskop ponsel; tepi gambar terpotong selama merekam. Berlaku saat kamera dibuka lagi.</string>
+    <string name="camera_far_zoom">Zoom 10x (percobaan)</string>
+    <string name="camera_far_zoom_detail">Kamera iOS berhenti di 5x, seperti iPhone 14. Kalau ini nyala, batasnya dicoba dinaikkan ke 10x sejauh kamera ponsel mampu. Matikan kalau Kamera iOS menutup sendiri. Berlaku setelah aplikasi Kamera iOS ditutup lalu dibuka lagi.</string>
     <string name="camera_4k">Video 4K (percobaan)</string>
     <string name="camera_4k_detail">Video kamera belakang pada 30 fps dibuat dari gambar 4K asli kamera ponsel. Stabilisasinya dari kamera ponsel, bukan aiDroid; warnanya asli ponsel, dan ukuran berkasnya tiga kali lebih besar. Di iOS pilih 1080p atau 4K pada 30 fps. Matikan kalau video gagal. Berlaku saat kamera dibuka lagi.</string>
     <string name="camera_fast_films">Video 60 fps</string>

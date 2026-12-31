@@ -42,6 +42,18 @@ final class GalleryErase {
     /** For this run of the app: iOS refused, or keeps the one. */
     private static final Set<String> kept = new HashSet<>();
     private static boolean refused;
+    /** Settings switch, off by default: iOS's Camera zooms to 10x where an iPhone 14 stops at 5x (guest/gallery/Zoom.m). */
+    static final String FAR_ZOOM = "camera_far_zoom";
+    private static volatile boolean named;
+
+    /** What the guest says to a request without a photo. */
+    private static String ask(OutputStream out, DataInputStream in, int what) throws IOException {
+        out.write(what);
+        in.readUnsignedByte();
+        byte[] text = new byte[in.readUnsignedByte() | in.readUnsignedByte() << 8];
+        in.readFully(text);
+        return new String(text, StandardCharsets.UTF_8);
+    }
 
     private GalleryErase() {}
 
@@ -129,6 +141,12 @@ final class GalleryErase {
         DataInputStream in = new DataInputStream(new LocalSocketInput(socket.getInputStream()));
         socket.setSoTimeout(90_000);  // iOS may ask the user first
         android.content.SharedPreferences prefs = c.getSharedPreferences("panel", Context.MODE_PRIVATE);
+        if (prefs.getBoolean(FAR_ZOOM, false)) Log.i(TAG, "camera zoom: raised " + ask(out, in, 3));
+        if (!named) {
+            String[] names = ask(out, in, 2).split("\n");
+            named = names.length > 1;  // Photos has none
+            if (named) for (String name : names) Log.i(TAG, "camera zoom: " + name);
+        }
         boolean told = false;
         long wait = PERIOD_MS;
         for (long heard = SystemClock.elapsedRealtime(); ; SystemClock.sleep(wait)) {
