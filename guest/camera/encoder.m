@@ -44,6 +44,9 @@ static atomic_uint recording;
 bool cameraEncoderActive(void) {
   return atomic_load_explicit(&recording, memory_order_relaxed) != 0;
 }
+// Marks this encoder's own serial queue, so a call made from inside one of its blocks can tell
+// that it must not wait for the queue it is already running on.
+static char cameraQueueKey;
 #endif
 
 struct Encoder {
@@ -113,7 +116,12 @@ static int invalidate(CFTypeRef object) {
   closeDisplayStream(e);
   pthread_mutex_unlock(&e->submitLock);
 #else
-  if (e->queue) dispatch_sync(e->queue, ^{});
+  // An emit callback can release the last reference to this encoder, which invalidates it from
+  // the very queue this would wait on: the same hazard the CarPlay branch above drains around.
+  if (e->queue && dispatch_get_specific(&cameraQueueKey) != e) dispatch_sync(e->queue, ^{});
+  // Mark the session failed before the socket goes: a frame still outstanding then reads the
+  // failure rather than the success its own reply had already recorded.
+  if (e->socket >= 0) failSession(e, kVTInvalidSessionErr);
   if (e->socket >= 0) close(e->socket);
   e->socket = -1;
   if (atomic_exchange(&e->counted, false)) atomic_fetch_sub_explicit(&recording, 1, memory_order_relaxed);
@@ -240,6 +248,7 @@ static int start(CFTypeRef object, void *session, CMVideoDimensions size) {
   }
   e->queue = dispatch_queue_create("dev.idroid.video-encoder", DISPATCH_QUEUE_SERIAL);
   if (!atomic_exchange(&e->counted, true)) atomic_fetch_add_explicit(&recording, 1, memory_order_relaxed);
+  dispatch_queue_set_specific(e->queue, &cameraQueueKey, e, NULL);
 #endif
   // Accept a full capture pool while the first encoded replies are pending.
   e->slots = dispatch_semaphore_create(6);
@@ -448,9 +457,10 @@ static int encode(CFTypeRef object, void *source, CVPixelBufferRef pixel, CMTime
     return failure;
   }
   if (flags) *flags = kVTEncodeInfo_Asynchronous;
-#ifdef IDROID_FTVC_ENCODER
+  // The block outlives this call and can be the encoder's last owner: hold it until the block
+  // ends, so a finalize reached from inside the emit callback cannot free what the block still
+  // touches (the semaphore, the storage) after emit returns.
   CFRetain(object);
-#endif
   dispatch_async(e->queue, ^{
     @autoreleasepool {
       CMSampleBufferRef sample = NULL;
@@ -467,9 +477,7 @@ static int encode(CFTypeRef object, void *source, CVPixelBufferRef pixel, CMTime
 #endif
       if (sample) CFRelease(sample);
       dispatch_semaphore_signal(e->slots);
-#ifdef IDROID_FTVC_ENCODER
       CFRelease(object);
-#endif
     }
   });
 #ifdef IDROID_FTVC_ENCODER
@@ -483,6 +491,10 @@ static int complete(CFTypeRef object, CMTime until) {
 #ifdef IDROID_FTVC_ENCODER
   if (!e->queue) return kVTInvalidSessionErr;
   if (dispatch_get_specific(&displayQueueKey) == e) return atomic_load(&e->failure);
+#else
+  // A session that never started has no queue to drain, and no frames to finish.
+  if (!e->queue) return kVTInvalidSessionErr;
+  if (dispatch_get_specific(&cameraQueueKey) == e) return atomic_load(&e->failure);
 #endif
   dispatch_sync(e->queue, ^{});
   return atomic_load(&e->failure);
