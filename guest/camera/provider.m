@@ -23,6 +23,7 @@
 #include "twice.h"
 
 extern bool cameraEncoderStarting(void);
+extern bool cameraEncoderActive(void);
 
 #define TORCH_DEVICE "/dev/idroid-torch"
 #define TORCH_REQUEST_MAGIC 0x52544449u /* 'IDTR' */
