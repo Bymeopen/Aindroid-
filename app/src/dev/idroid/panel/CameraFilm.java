@@ -33,6 +33,7 @@ final class CameraFilm {
     private static final int KEPT = 17, BEFORE = 6, ALL = KEPT + 4;
     /** Whether a film is made. */
     volatile boolean films;
+    private volatile boolean ending;
     static volatile CameraFilm current;
     /** This phone's camera does not give them beside the others. */
     static volatile boolean refused;
@@ -117,13 +118,15 @@ final class CameraFilm {
     private CameraFilm(Handler handler) {
         reader = ImageReader.newInstance(WIDTH, HEIGHT, ImageFormat.PRIVATE, ALL, HardwareBuffer.USAGE_VIDEO_ENCODE);
         reader.setOnImageAvailableListener(this::come, handler);
+        CameraFilm before = current;
         current = this;
+        if (before != null) before.finish();
     }
 
     Surface surface() { return reader.getSurface(); }
 
     private synchronized void come(ImageReader from) {
-        if (closed) return;
+        if (closed || ending) return;
         try {
             Image next = from.acquireNextImage();
             if (next == null) return;
@@ -177,7 +180,25 @@ final class CameraFilm {
     /** For the log: how many frames were the very ones iOS meant. */
     synchronized String told() { return exact + " frames found, " + near + " by the nearest"; }
 
+    /**
+     * The camera gives no more. In the middle of a film iOS still has frames to be encoded: their pictures stay until those of the
+     * camera opened next come, or the film ends. Closed at once, the encoder failed and the whole film was lost.
+     */
     synchronized void close() {
+        if (films && !closed && current == this) {
+            ending = true;
+            reader.setOnImageAvailableListener(null, null);
+        } else finish();
+    }
+
+    /** The film ended. */
+    static void ended() {
+        CameraFilm left = current;
+        if (left != null && left.ending) left.finish();
+    }
+
+    private synchronized void finish() {
+        if (closed) return;
         closed = true;
         if (current == this) current = null;
         for (Image i : images) i.close();

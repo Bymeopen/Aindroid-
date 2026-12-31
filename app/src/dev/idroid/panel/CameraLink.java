@@ -1516,6 +1516,7 @@ final class CameraLink implements Closeable {
             // Here, not on the encoder's thread: openPreview() could undo it in between. Refused, it would only cut the edges off.
             if (steady != null) steady.calm(recordings == 0 || CameraSteady.refused);
             if (film != null) film.films = recordings > 0;
+            if (recordings == 0) CameraFilm.ended();
             Client client = current;
             android.util.Range<Integer> film = filmFpsRange();
             Log.i("iDroidCamera", "recording " + (films ? "starts" : "ends") + (client == null ? "" : client.front ? ", front" : client.wide ? ", ultra wide" : ", back")

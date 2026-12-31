@@ -578,6 +578,7 @@ STUBS = {
     "dev.idroid.panel.CameraFilm": """
         static final int WAITING = 14;
         volatile boolean films;
+        static void ended() {}
         static volatile boolean refused;
         static CameraFilm open(android.content.SharedPreferences p, android.hardware.camera2.CameraCharacteristics c, android.os.Handler h) { return null; }
         android.view.Surface surface() { return null; }
