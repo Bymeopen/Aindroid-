@@ -548,6 +548,8 @@
     <string name="camera_tune_film">Video</string>
     <string name="camera_tune_photo">Photos</string>
     <string name="camera_tune_night">Photos in the dark</string>
+    <string name="camera_tune_tone">Colours and contrast made by</string>
+    <string name="camera_tune_tone_steps">The phone\'s camera|Plain, nothing added|As an iPhone\'s</string>
     <string name="camera_tune_style">Style</string>
     <string name="camera_tune_style_steps">As the phone’s camera|Natural and a little warm|Vivid</string>
     <string name="camera_tune_contrast">Contrast</string>
@@ -592,7 +594,7 @@
     <string name="camera_tune_profile">Profile</string>
     <string name="camera_tune_profiles">aiDroid’s usual|iPhone standard|Samsung S26 Ultra standard|The phone’s own camera</string>
     <string name="camera_tune_own">Your own settings</string>
-    <string name="camera_tune_profile_note">Sets all 22 settings below at once, for you to change any of them after. Apple and Samsung do not publish theirs: these come from what camera tests found.</string>
+    <string name="camera_tune_profile_note">Sets all 23 settings below at once, for you to change any of them after. Apple and Samsung do not publish theirs: these come from what camera tests found.</string>
     <string name="camera_tune_shadows">Shadows</string>
     <string name="camera_tune_shadows_steps">Much darker|Darker|Normal|Lighter|Much lighter</string>
     <string name="camera_tune_highlights">Brightest parts</string>

@@ -2465,6 +2465,7 @@ public final class SettingsActivity extends Activity {
         });
         ui.footer(g, getString(R.string.camera_tune_profile_note));
         g = group(getString(R.string.camera_tune_look));
+        tuned(g, prefs, CameraTune.Item.TONE, R.string.camera_tune_tone, R.string.camera_tune_tone_steps);
         tuned(g, prefs, CameraTune.Item.STYLE, R.string.camera_tune_style, R.string.camera_tune_style_steps);
         tuned(g, prefs, CameraTune.Item.CONTRAST, R.string.camera_tune_contrast, R.string.camera_tune_less_more);
         tuned(g, prefs, CameraTune.Item.COLOUR, R.string.camera_tune_colour, R.string.camera_tune_less_more);

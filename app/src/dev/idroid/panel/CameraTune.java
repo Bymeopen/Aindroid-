@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 final class CameraTune {
     /** One setting: its key, its steps' values and which of them is meant for everyone. */
     enum Item {
+        TONE("tone", 0, 0, 1, 2),  // who makes the picture of the sensor's light: the phone's camera, or tone() plain or as an iPhone's
         STYLE("style", 1, 0, 1, 2),
         CONTRAST("contrast", 2, -.16, -.08, 0, .08, .16),
         COLOUR("colour", 2, -.2, -.1, 0, .1, .2),
@@ -112,6 +113,29 @@ final class CameraTune {
         byte[] made = null;
         if (prefs != null && DisplayLink.LOADED && !java.util.Arrays.equals(l, new double[] {0, 1, 0, 0, 0, 0})) make(made = new byte[768], l[0], l[1], l[2], l[3], l[4], l[5]);
         tables = made;
+    }
+
+    /**
+     * The brightness of a picture, 0 to 1, for the light x that the sensor measured. Camera2 has the camera use it in place of its
+     * maker's own (TONEMAP_MODE_CONTRAST_CURVE), which makes the contrast and much of the colours. kind 1: sRGB's and nothing
+     * else. 2: with dark places lifted and bright ones held back, as an iPhone's pictures look; Apple does not publish its own.
+     */
+    static double tone(double x, int kind) {
+        if (kind == 2) x = x * 1.6 / (1 + x * 0.6);
+        double y = x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+        if (kind == 2) y -= 0.08 * Math.sin(2 * Math.PI * y) / (2 * Math.PI);
+        return Math.max(0, Math.min(1, y));
+    }
+
+    /** tone() at `n` places, close together in the dark where it is steep: x, y, x, y and so on. */
+    static float[] curve(int n, int kind) {
+        float[] all = new float[2 * n];
+        for (int i = 0; i < n; i++) {
+            double at = (double) i / (n - 1), x = at * at;
+            all[2 * i] = (float) x;
+            all[2 * i + 1] = (float) tone(x, kind);
+        }
+        return all;
     }
 
     /** The style with the single settings on top. */

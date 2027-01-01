@@ -549,6 +549,8 @@
     <string name="camera_tune_film">Video</string>
     <string name="camera_tune_photo">Foto</string>
     <string name="camera_tune_night">Foto di tempat gelap</string>
+    <string name="camera_tune_tone">Pengolah warna dan kontras</string>
+    <string name="camera_tune_tone_steps">Kamera ponsel (Xiaomi)|Polos, tanpa olahan|Mirip iPhone</string>
     <string name="camera_tune_style">Gaya warna</string>
     <string name="camera_tune_style_steps">Asli kamera ponsel|Alami sedikit hangat|Cerah mencolok</string>
     <string name="camera_tune_contrast">Kontras</string>
@@ -593,7 +595,7 @@
     <string name="camera_tune_profile">Profil lengkap</string>
     <string name="camera_tune_profiles">Bawaan aiDroid|Standar iPhone|Standar Samsung S26 Ultra|Asli kamera ponsel</string>
     <string name="camera_tune_own">Setelan Anda sendiri</string>
-    <string name="camera_tune_profile_note">Mengisi ke-22 setelan di bawah sekaligus, dan tiap setelan tetap bisa Anda ubah. Apple dan Samsung tidak menerbitkan angkanya: ini disusun dari hasil uji kamera.</string>
+    <string name="camera_tune_profile_note">Mengisi ke-23 setelan di bawah sekaligus, dan tiap setelan tetap bisa Anda ubah. Apple dan Samsung tidak menerbitkan angkanya: ini disusun dari hasil uji kamera.</string>
     <string name="camera_tune_shadows">Bayangan</string>
     <string name="camera_tune_shadows_steps">Jauh lebih gelap|Lebih gelap|Normal|Lebih terang|Jauh lebih terang</string>
     <string name="camera_tune_highlights">Bagian paling terang</string>

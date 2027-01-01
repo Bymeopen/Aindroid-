@@ -6,14 +6,27 @@ package dev.idroid.panel;
 public final class CameraTuneTest {
     private static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
+    private static void tones() {
+        for (int kind = 1; kind <= 2; kind++) {
+            float[] c = CameraTune.curve(128, kind);
+            if (c[0] != 0 || c[1] != 0 || c[254] != 1 || Math.abs(c[255] - 1) > 1e-4) throw new AssertionError("black and white stay, " + kind);
+            for (int i = 2; i < c.length; i += 2)
+                if (c[i] <= c[i - 2] || c[i + 1] < c[i - 1]) throw new AssertionError("never darker for more light, " + kind + " at " + i);
+        }
+        if (Math.abs(CameraTune.tone(0.18, 1) - 0.4614) > 0.001) throw new AssertionError("sRGB's middle grey");
+        if (!(CameraTune.tone(0.02, 2) > CameraTune.tone(0.02, 1)) || !(1 - CameraTune.tone(0.9, 2) < 1 - CameraTune.tone(0.9, 1)))
+            throw new AssertionError("dark places lifted");
+    }
+
     public static void main(String[] args) {
+        tones();
         java.util.Set<String> keys = new java.util.HashSet<>();
         for (CameraTune.Item i : CameraTune.Item.values()) {
             check(i.usual >= 0 && i.usual < i.steps.length && i.steps.length >= 2, i + " has its usual step");
             check(keys.add(i.key), i + " has a key of its own");
             check(CameraTune.of(i) == i.steps[i.usual], i + " is as usual at first");
         }
-        check(keys.size() == 22, "22 settings");
+        check(keys.size() == 23, "23 settings");
         for (CameraTune.Profile p : CameraTune.Profile.values()) for (CameraTune.Item i : CameraTune.Item.values())
             check(p.step(i) >= 0 && p.step(i) < i.steps.length && (p != CameraTune.Profile.USUAL || p.step(i) == i.usual), p + " sets " + i);
         // By how the hand moves: still, unknown, shaking.

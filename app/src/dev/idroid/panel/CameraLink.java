@@ -1400,6 +1400,13 @@ final class CameraLink implements Closeable {
             if (noise >= 0 && supportsMode(cameraInfo, CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES, noise))
                 builder.set(CaptureRequest.NOISE_REDUCTION_MODE, noise);
         }
+        int tone = (int) CameraTune.of(CameraTune.Item.TONE);
+        Integer points = tone == 0 || cameraInfo == null ? null : cameraInfo.get(CameraCharacteristics.TONEMAP_MAX_CURVE_POINTS);
+        if (points != null && points >= 64 && supportsMode(cameraInfo, CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES, CaptureRequest.TONEMAP_MODE_CONTRAST_CURVE)) {
+            float[] curve = CameraTune.curve(Math.min(points, 128), tone);
+            builder.set(CaptureRequest.TONEMAP_MODE, CaptureRequest.TONEMAP_MODE_CONTRAST_CURVE);
+            builder.set(CaptureRequest.TONEMAP_CURVE, new android.hardware.camera2.params.TonemapCurve(curve, curve, curve));
+        }
         int flicker = (int) CameraTune.of(CameraTune.Item.FLICKER);
         if (supportsMode(cameraInfo, CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES, flicker))
             builder.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, flicker);

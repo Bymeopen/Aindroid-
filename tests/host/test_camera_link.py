@@ -376,8 +376,11 @@ STUBS = {
         }
     """,
     "android.hardware.camera2.CameraAccessException": "extends Exception",
+    "android.hardware.camera2.params.TonemapCurve": "public TonemapCurve(float[] r, float[] g, float[] b) {}",
     "android.hardware.camera2.CameraCharacteristics": """
         public static final class Key<T> {}
+        public static final Key<int[]> TONEMAP_AVAILABLE_TONE_MAP_MODES = new Key<>();
+        public static final Key<Integer> TONEMAP_MAX_CURVE_POINTS = new Key<>();
         public static final int LENS_FACING_FRONT = 0, LENS_FACING_BACK = 1;
         public static final int REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE = 6,
                 REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR = 1;
@@ -452,6 +455,9 @@ STUBS = {
         public static final Key<android.hardware.camera2.params.MeteringRectangle[]> CONTROL_AF_REGIONS = new Key<>();
         public static final Key<Integer> CONTROL_AF_TRIGGER = new Key<>();
         public static final Key<Integer> CONTROL_AWB_MODE = new Key<>();
+        public static final Key<Integer> TONEMAP_MODE = new Key<>();
+        public static final Key<android.hardware.camera2.params.TonemapCurve> TONEMAP_CURVE = new Key<>();
+        public static final int TONEMAP_MODE_CONTRAST_CURVE = 0;
         public static final Key<Float> CONTROL_ZOOM_RATIO = new Key<>();
         public static final Key<Integer> EDGE_MODE = new Key<>();
         public static final Key<Integer> FLASH_MODE = new Key<>();
