@@ -236,7 +236,7 @@ final class CameraLink implements Closeable {
     private long erasePause() {
         if (current == null || paused) return 300;
         long now = android.os.SystemClock.uptimeMillis();
-        return recordings > 0 || now - openedAt < 10_000 || now - shotAt < 8_000 ? -1 : 4000;
+        return recordings > 0 || now - openedAt < 30_000 || now - shotAt < 15_000 ? -1 : 4000;
     }
 
     private long lastExposure;
@@ -1471,6 +1471,7 @@ final class CameraLink implements Closeable {
     private void openPreview(Client client, OutputStream out, Size preview) throws CameraAccessException {
         shown = preview;
         openedAt = android.os.SystemClock.uptimeMillis();
+        AppLog.camera = true;
         tune = CameraTune.load(activity);
         if (steady != null) { steady.close(); steady = null; }
         Size source = preview;
@@ -1590,7 +1591,13 @@ final class CameraLink implements Closeable {
                     for (Size src : new Size[]{shown, still})
                         dimensions.putInt(swap ? src.getHeight() : src.getWidth()).putInt(swap ? src.getWidth() : src.getHeight());
                     if (client.sentPreview == null) {
-                        client.socket.getOutputStream().write(dimensions.array());
+                        // With the frames, by the one thread that writes there: not in the middle of one still on its way (#6114).
+                        byte[] handshake = dimensions.array();
+                        sender.post(() -> {
+                            if (current != client || closed) return;
+                            try { client.socket.getOutputStream().write(handshake); }
+                            catch (IOException e) { disconnect(client.socket); }
+                        });
                         client.sentCameraId = camera.getId();
                         client.sentPreview = shown;
                         client.sentStill = still;
@@ -1611,7 +1618,6 @@ final class CameraLink implements Closeable {
                         drainDeferredStillShots(client);
                     }
                 } catch (CameraAccessException | IllegalStateException e) { lose(); }
-                catch (IOException e) { disconnect(client.socket); }
             }
             @Override public void onConfigureFailed(CameraCaptureSession failed) {
                 if (opened != generation || current != client || closed || paused) return;
@@ -2548,6 +2554,7 @@ final class CameraLink implements Closeable {
     private void releaseCamera() {
         String told = sent();
         if (!told.isEmpty()) Log.i("iDroidCamera", "camera closes" + told);
+        AppLog.camera = false;
         nightClosing();
         handler.removeCallbacks(warmEncoder);
         handler.removeCallbacks(coolEncoder);

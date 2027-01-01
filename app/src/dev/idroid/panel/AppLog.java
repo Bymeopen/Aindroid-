@@ -329,6 +329,8 @@ final class AppLog {
 
     private static volatile Batches batches;
     private static volatile boolean away;
+    /** iOS's camera is in use: each writing to Download takes the phone up to 0.4 s, and the film and the viewfinder need those. */
+    static volatile boolean camera;
     private static boolean turned;  // since the last batch began; guarded by turn
     private static final Object turn = new Object();
 
@@ -368,7 +370,7 @@ final class AppLog {
                 batches = null;
             }
             synchronized (turn) {
-                try { if (!turned) turn.wait(away ? 120_000 : 5000); } catch (InterruptedException e) { return; }
+                try { if (!turned) turn.wait(away ? 120_000 : camera ? 60_000 : 15_000); } catch (InterruptedException e) { return; }
                 turned = false;
             }
         }
