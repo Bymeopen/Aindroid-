@@ -59,8 +59,8 @@ final class CameraTune {
      */
     enum Profile {
         USUAL(),
-        /** Natural, fine detail rather than no noise, nothing sharpened much, strong steadying, lights that keep their detail. */
-        IPHONE(Item.HIGHLIGHTS, 4, Item.FILM_STEADY, 2, Item.FILM_SHARP, 0, Item.PHOTO_SHARP, 1, Item.PHOTO_NOISE, 1, Item.NIGHT_SMOOTH, 0),
+        /** Natural, photos not sharpened much, lights that keep their detail. */
+        IPHONE(Item.HIGHLIGHTS, 3, Item.PHOTO_SHARP, 1),
         /** Bright, strong colours, lifted shadows, sharpened, and films without noise. */
         SAMSUNG(Item.STYLE, 2, Item.SHADOWS, 3, Item.HIGHLIGHTS, 3, Item.FILM_SHARP, 2, Item.NIGHT_LIFT, 2, Item.NIGHT_SMOOTH, 0, Item.NIGHT_DETAIL, 2),
         /** The phone's camera as it is. */
@@ -122,7 +122,22 @@ final class CameraTune {
                 values[Item.SHADOWS.ordinal()], values[Item.HIGHLIGHTS.ordinal()]};
     }
 
-    static CameraTune load(Context context) { return now = new CameraTune(context.getSharedPreferences("panel", Context.MODE_PRIVATE)); }
+    static CameraTune load(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences("panel", Context.MODE_PRIVATE);
+        renew(prefs);
+        return now = new CameraTune(prefs);
+    }
+
+    /** The iPhone profile as it was up to coba52: it took the noise reduction back, and dark places swarmed with grain. */
+    private static final Object[] GRAINY = {Item.HIGHLIGHTS, 4, Item.FILM_STEADY, 2, Item.FILM_SHARP, 0, Item.PHOTO_SHARP, 1, Item.PHOTO_NOISE, 1, Item.NIGHT_SMOOTH, 0};
+
+    /** Who had chosen that one gets it as it is now. Anything else is the user's own. */
+    static void renew(SharedPreferences prefs) {
+        java.util.EnumMap<Item, Integer> was = new java.util.EnumMap<>(Item.class);
+        for (int i = 0; i < GRAINY.length; i += 2) was.put((Item) GRAINY[i], (Integer) GRAINY[i + 1]);
+        for (Item i : Item.values()) if (i.step(prefs) != was.getOrDefault(i, i.usual)) return;
+        Profile.IPHONE.set(prefs);
+    }
     static CameraTune now() { return now; }
     static double of(Item i) { return now.values[i.ordinal()]; }
 

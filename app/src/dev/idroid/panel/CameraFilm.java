@@ -24,8 +24,8 @@ import java.util.Iterator;
  * iOS leaves some out and sends no time along.
  */
 final class CameraFilm {
-    /** Settings switch, off by default. */
-    static final String ENABLED = "camera_4k";
+    /** Settings switch, off by default. The one before it, camera_4k, no longer counts: it was turned on for a test and left on. */
+    static final String ENABLED = "camera_4k_films";
     static final int WIDTH = 3840, HEIGHT = 2160;
     /** Frames that wait for a busy iOS at most. */
     static final int WAITING = 14;

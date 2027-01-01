@@ -1180,7 +1180,7 @@ final class CameraLink implements Closeable {
         if (target == null) return;
         if (zoomRatio != null && Math.abs(zoomRatio - target) < 0.005f) return;
         long now = android.os.SystemClock.uptimeMillis();
-        boolean steps = activeFlashCaptureMode == 0;
+        boolean steps = recordings > 0 && activeFlashCaptureMode == 0;  // the viewfinder alone is to follow the finger at once
         java.util.List<CaptureRequest> frames = new ArrayList<>();
         try {
             if (steps) {
@@ -1488,7 +1488,7 @@ final class CameraLink implements Closeable {
         reader = makeReader(client, out, source, 0);
         handler.removeCallbacks(coolEncoder);
         handler.removeCallbacks(warmEncoder);
-        handler.postDelayed(warmEncoder, 2500);  // iOS's Camera is busy enough while it opens
+        handler.postDelayed(warmEncoder, 8000);  // iOS's Camera is busy enough while it opens: on a phone just started it took five seconds of that
     }
 
     /** The smallest stream of the same shape that makes up for the edges given up, as fast as the one it replaces. */

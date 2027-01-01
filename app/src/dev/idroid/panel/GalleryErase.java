@@ -44,7 +44,6 @@ final class GalleryErase {
     private static boolean refused;
     /** Settings switch, on by default: iOS's Camera zooms to 10x where an iPhone 14 stops at 5x (guest/gallery/Zoom.m). */
     static final String FAR_ZOOM = "camera_far_zoom";
-    private static volatile boolean named;
     /** iOS's Camera has its limit raised. */
     static volatile boolean far;
     /** How often in a row Camera was gone within ten seconds of it. The third time the switch is turned off. */
@@ -162,11 +161,6 @@ final class GalleryErase {
                     raised = SystemClock.elapsedRealtime();
                 }
             }
-        }
-        if (!named) {
-            String[] names = ask(out, in, 2).split("\n");
-            named = names.length > 1;  // Photos has none
-            if (named) for (String name : names) Log.i(TAG, "camera zoom: " + name);
         }
         boolean told = false;
         long wait = PERIOD_MS;
