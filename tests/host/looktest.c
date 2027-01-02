@@ -21,7 +21,7 @@ int main(void) {
     int up = 1;
     for (int i = 1; i < 256; i++) up &= l.y[i] >= l.y[i - 1];
     check(up, "brighter stays brighter");
-    check(l.y[16] == 16 && l.y[235] == 235, "black and white stay");
+    check(l.y[0] == 0 && l.y[255] == 255, "black and white stay");
    }
   }
   look_make(&l, 0.2, 1, 0, 0, 0, 0);

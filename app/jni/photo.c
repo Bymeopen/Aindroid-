@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "photo.h"
 
-static inline uint8_t within(int v, int most) { return (uint8_t)(v < 16 ? 16 : v > most ? most : v); }
-
+// JFIF's full range, as CameraYuv.argbRowPairToNv12.
 static void brightness(const uint8_t* restrict p, uint8_t* restrict out, int w) {
   for (int x = 0; x < w; x++)
-    out[x] = within(16 + ((16829 * p[4 * x] + 33039 * p[4 * x + 1] + 6416 * p[4 * x + 2] + 32768) >> 16), 235);
+    out[x] = (uint8_t)((19595 * p[4 * x] + 38470 * p[4 * x + 1] + 7471 * p[4 * x + 2] + 32768) >> 16);
 }
 
 static void colour(const uint8_t* restrict p, const uint8_t* restrict q, uint8_t* restrict out, int w) {
   for (int x = 0; x < w / 2; x++) {
     const uint8_t *a = p + 8 * x, *b = q + 8 * x;
     int r = (a[0] + a[4] + b[0] + b[4] + 2) >> 2, g = (a[1] + a[5] + b[1] + b[5] + 2) >> 2, l = (a[2] + a[6] + b[2] + b[6] + 2) >> 2;
-    out[2 * x] = within(((-9714 * r - 19070 * g + 28784 * l + 32768) >> 16) + 128, 240);
-    out[2 * x + 1] = within(((28784 * r - 24103 * g - 4681 * l + 32768) >> 16) + 128, 240);
+    int u = ((-11059 * r - 21709 * g + 32768 * l + 32768) >> 16) + 128, v = ((32768 * r - 27439 * g - 5329 * l + 32768) >> 16) + 128;
+    out[2 * x] = (uint8_t)(u > 255 ? 255 : u);
+    out[2 * x + 1] = (uint8_t)(v > 255 ? 255 : v);
   }
 }
 

@@ -3,6 +3,15 @@
 #include <Accelerate/Accelerate.h>
 #include <CoreVideo/CoreVideo.h>
 
+// Android's cameras give JFIF's full range. One row of it, in place, for a 420v buffer.
+static inline void nv12_video_range(uint8_t *row, size_t bytes, bool chroma) {
+  const uint16_t span = chroma ? 224 : 219;
+  for (size_t i = 0; i < bytes; ++i) {  // divided by 255 in 16 bits, for the compiler to do many at once
+    uint16_t v = (uint16_t)(row[i] * span + 127);
+    row[i] = (uint8_t)(16 + ((uint16_t)(v + 1 + (v >> 8)) >> 8));
+  }
+}
+
 // The caller locks the BGRA destination and supplies equally sized NV12 input.
 static inline bool nv12_to_bgra(const vImage_Buffer planes[2], CVPixelBufferRef image,
                                const vImage_YpCbCrToARGBMatrix *coefficients, bool full) {

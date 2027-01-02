@@ -92,17 +92,23 @@ static void test_dynamic_outputs(void) {
       assert(CVPixelBufferGetWidth(image) == 640 && CVPixelBufferGetHeight(image) == 480);
       assert(CMTIME_IS_VALID(pts) && CMTimeCompare(pts, previewTime) == 0);
       assert(!CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly));
-      assert(*(uint8_t *)CVPixelBufferGetBaseAddressOfPlane(image, 0) == 42);
+      // 420v: the wire's full range, 42 of 255, in video range.
+      assert(*(uint8_t *)CVPixelBufferGetBaseAddressOfPlane(image, 0) == 52);
       CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
       if (++frames == 2)
         set(stream, CFSTR("VideoOutputsEnabled"), (CFTypeRef)previewOnly);
     };
-    FrameHandler photo = ^(CVPixelBufferRef image, CMTime pts) { photos++; };
+    FrameHandler photo = ^(CVPixelBufferRef image, CMTime pts) {
+      assert(!CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly));
+      assert(*(uint8_t *)CVPixelBufferGetBaseAddressOfPlane(image, 0) == 42);  // 420f: as it came
+      CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
+      photos++;
+    };
     NSDictionary *handlers = @{@"PrimaryScaler": @{@"PixelBufferHandler": [[preview copy] autorelease]},
                                @"Extra": @{@"PixelBufferHandler": [[data copy] autorelease]},
                                @"StillImage": @{@"PixelBufferHandler": [[photo copy] autorelease]}};
     NSDictionary *configs = @{@"PrimaryScaler": configuration(1440, 1080),
-                              @"Extra": configuration(640, 480), @"StillImage": configuration(16, 16)};
+                              @"Extra": configuration(640, 480), @"StillImage": pool_config(16, 16, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)};
     set(stream, CFSTR("VideoOutputHandlers"), (CFTypeRef)handlers);
     set(stream, CFSTR("VideoOutputConfigurations"), (CFTypeRef)configs);
     set(stream, CFSTR("VideoOutputsEnabled"), (CFTypeRef)previewOnly);
@@ -267,13 +273,13 @@ static void test_bgra_output(bool native) {
   assert(input);
   struct FrameSize sizes[] = {{32, 16}, {16, 16}};
   assert(fwrite(sizes, sizeof sizes, 1, input) == 1);
-  // BT.601 video-range red. In the resized case, the dark sides must be cropped.
+  // BT.601 full-range red. In the resized case, the dark sides must be cropped.
   uint8_t pixels[32 * 16 * 3 / 2];
   for (int i = 0; i < 32 * 16; ++i)
-    pixels[i] = (native || (i % 32 >= 8 && i % 32 < 24)) ? 81 : 16;
+    pixels[i] = (native || (i % 32 >= 8 && i % 32 < 24)) ? 76 : 0;
   for (int i = 32 * 16; i < sizeof pixels; i += 2) {
-    pixels[i] = 90;
-    pixels[i + 1] = 240;
+    pixels[i] = 85;
+    pixels[i + 1] = 255;
   }
   for (int i = 1; i <= 3; ++i) {
     int64_t ts = i * 33333333LL;

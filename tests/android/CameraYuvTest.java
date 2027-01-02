@@ -108,17 +108,36 @@ public final class CameraYuvTest {
         if (frame[w * h + w + 7] != 99) throw new AssertionError("fallback Cr");
     }
 
+    // One colour through both streams of a camera: Android's YUV_420_888 (JFIF's equations) and
+    // the decoded JPEG. The guest cannot tell the two apart, so the samples must be the same.
+    private static void previewMatchesStill() {
+        byte[] yuv = new byte[HEADER + 6], still = new byte[HEADER + 6];
+        for (int rgb = 0; rgb < 1 << 24; rgb += 0x0b0d11) {
+            int r = rgb >> 16, g = rgb >> 8 & 255, b = rgb & 255;
+            byte y = (byte) Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+            byte cb = (byte) Math.min(255, Math.round(128 - 0.168736 * r - 0.331264 * g + 0.5 * b));
+            byte cr = (byte) Math.min(255, Math.round(128 + 0.5 * r - 0.418688 * g - 0.081312 * b));
+            new CameraYuv(2, 2, 0).copy(yuv, HEADER, ByteBuffer.wrap(new byte[]{y, y, y, y}), 2, 1,
+                    ByteBuffer.wrap(new byte[]{cb}), 1, 1, ByteBuffer.wrap(new byte[]{cr}), 1, 1);
+            CameraYuv.argbRowPairToNv12(new int[]{rgb, rgb, rgb, rgb}, 2, still, HEADER, HEADER + 4);
+            for (int i = HEADER; i < yuv.length; i++)
+                if (Math.abs((yuv[i] & 255) - (still[i] & 255)) > 1)
+                    throw new AssertionError(String.format("#%06x sample %d: %d, still %d",
+                            rgb, i - HEADER, yuv[i] & 255, still[i] & 255));
+        }
+    }
+
     private static void argbToNv12AndExif() {
         int[][] cases = new int[][]{
-            // {r, g, b, expectedY (16..235), expectedCb (16..240), expectedCr (16..240)}
-            {0, 0, 0, 16, 128, 128},
-            {255, 255, 255, 235, 128, 128},
-            {128, 128, 128, 126, 128, 128},
-            {255, 0, 0, 81, 90, 240},
-            {0, 255, 0, 145, 54, 34},
-            {0, 0, 255, 41, 240, 110},
-            {255, 255, 0, 210, 16, 146},
-            {0, 255, 255, 170, 166, 16},
+            // {r, g, b, expectedY, expectedCb, expectedCr}, JFIF's equations
+            {0, 0, 0, 0, 128, 128},
+            {255, 255, 255, 255, 128, 128},
+            {128, 128, 128, 128, 128, 128},
+            {255, 0, 0, 76, 85, 255},
+            {0, 255, 0, 150, 44, 21},
+            {0, 0, 255, 29, 255, 107},
+            {255, 255, 0, 226, 1, 149},
+            {0, 255, 255, 179, 171, 1},
         };
         for (int[] c : cases) {
             int argb = (0xff << 24) | (c[0] << 16) | (c[1] << 8) | c[2];
@@ -145,6 +164,7 @@ public final class CameraYuvTest {
             nativeAvailable = true;
         }
         separateChroma();
+        previewMatchesStill();
         argbToNv12AndExif();
         for (int rotation : new int[]{0, 90, 180, 270}) {
             for (int[] size : new int[][]{{2, 2}, {4, 4}, {18, 14}, {32, 32}, {34, 38}, {640, 480}}) {

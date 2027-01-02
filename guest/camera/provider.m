@@ -750,6 +750,10 @@ static bool fill_nv12(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size
                                  CVPixelBufferGetWidthOfPlane(pixel, p),
                                  CVPixelBufferGetBytesPerRowOfPlane(pixel, p)};
   bool ok = scale_nv12(planes, bytes, width, height, cropW, cropH);
+  if (ok && CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+    for (size_t p = 0; p < 2; ++p)
+      for (size_t y = 0; y < planes[p].height; ++y)
+        nv12_video_range((uint8_t *)planes[p].data + y * planes[p].rowBytes, planes[p].width << p, p);
   CVPixelBufferUnlockBaseAddress(pixel, 0);
   return ok;
 }
@@ -799,7 +803,7 @@ static bool fill_bgra(CVPixelBufferRef pixel, uint8_t *bytes, size_t width, size
     if (!scale_nv12(planes, bytes, width, height, cropW, cropH)) return false;
   }
   if (CVPixelBufferLockBaseAddress(pixel, 0)) return false;
-  bool ok = nv12_to_bgra(planes, pixel, kvImage_YpCbCrToARGBMatrix_ITU_R_601_4, false);
+  bool ok = nv12_to_bgra(planes, pixel, kvImage_YpCbCrToARGBMatrix_ITU_R_601_4, true);
   CVPixelBufferUnlockBaseAddress(pixel, 0);
   return ok;
 }

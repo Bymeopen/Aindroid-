@@ -198,8 +198,8 @@ final class CameraYuv {
 
     /**
      * Converts two consecutive ARGB_8888 rows of even width {@code w} into two Y rows and
-     * one interleaved CbCr row using video-range (420v) ITU-R BT.601 coefficients
-     * (Y in [16, 235], Cb/Cr in [16, 240]) to match the guest's StillImage format.
+     * one interleaved CbCr row in JFIF's full range (ITU-R BT.601 coefficients, 0 to 255), as
+     * Android gives a camera's YUV_420_888. The guest's provider knows its buffers' range.
      */
     static void argbRowPairToNv12(int[] twoRows, int w, byte[] dst, int yOff, int uvOff) {
         int yOff2 = yOff + w;
@@ -223,19 +223,15 @@ final class CameraYuv {
             int ga = (g00 + g01 + g10 + g11 + 2) >> 2;
             int ba = (b00 + b01 + b10 + b11 + 2) >> 2;
 
-            int cb = ((-9714 * ra - 19070 * ga + 28784 * ba + 32768) >> 16) + 128;
-            int cr = ((28784 * ra - 24103 * ga - 4681 * ba + 32768) >> 16) + 128;
+            int cb = ((-11059 * ra - 21709 * ga + 32768 * ba + 32768) >> 16) + 128;
+            int cr = ((32768 * ra - 27439 * ga - 5329 * ba + 32768) >> 16) + 128;
 
-            dst[uvOff + x] = (byte) clampRange(cb, 16, 240);
-            dst[uvOff + x + 1] = (byte) clampRange(cr, 16, 240);
+            dst[uvOff + x] = (byte) Math.min(cb, 255);
+            dst[uvOff + x + 1] = (byte) Math.min(cr, 255);
         }
     }
 
     private static int luma(int r, int g, int b) {
-        return clampRange(16 + ((16829 * r + 33039 * g + 6416 * b + 32768) >> 16), 16, 235);
-    }
-
-    private static int clampRange(int v, int lo, int hi) {
-        return v < lo ? lo : (v > hi ? hi : v);
+        return (19595 * r + 38470 * g + 7471 * b + 32768) >> 16;
     }
 }

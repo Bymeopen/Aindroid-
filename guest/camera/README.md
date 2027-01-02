@@ -9,7 +9,9 @@ configured file so later upgrades can regenerate either lens. It selects JPEG
 when the guest user has not previously chosen an encoding. A first camera request prompts for
 Android camera access.
 
-The bridge sends NV12 preview and still buffers over a local socket. If Camera2
+The bridge sends NV12 preview and still buffers over a local socket, in the full
+range (JFIF) of Android's YUV_420_888. The provider converts them to video range for
+`420v` buffers. If Camera2
 rejects the paired streams, it uses preview frames for still capture. During a
 socket write, the bridge keeps just the most recent waiting preview. Still
 images are delivered in order. Frame-rate updates cross the stream control socket
